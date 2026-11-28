@@ -749,6 +749,15 @@ def _find_ls2_gap_divergence(
     return None
 
 
+def _tail_segment_advances_previous_same_direction(previous_same: Segment, tail: Segment) -> bool:
+    """forming 专用门控：未确认尾段至少要继续同向推进。"""
+    if previous_same.is_up() and tail.is_up():
+        return tail.high > previous_same.high
+    if previous_same.is_down() and tail.is_down():
+        return tail.low < previous_same.low
+    return False
+
+
 def _find_lb2_gap_divergence_including_tail(
     segments: list[Segment],
     segment_strengths: dict[int, dict[str, float]],
@@ -774,6 +783,8 @@ def _find_lb2_gap_divergence_including_tail(
     ai, ai1, ai2 = segments[-3], segments[-2], segments[-1]
     if not (ai.is_down() and ai1.is_up() and ai2.is_down()):
         return None
+    if not _tail_segment_advances_previous_same_direction(ai, ai2):
+        return None
     anchor = _bi_by_id(ai2.end_bi_id, bis)
     if anchor is None or not anchor.is_confirmed:
         return None
@@ -797,6 +808,8 @@ def _find_ls2_gap_divergence_including_tail(
         return None
     ai, ai1, ai2 = segments[-3], segments[-2], segments[-1]
     if not (ai.is_up() and ai1.is_down() and ai2.is_up()):
+        return None
+    if not _tail_segment_advances_previous_same_direction(ai, ai2):
         return None
     anchor = _bi_by_id(ai2.end_bi_id, bis)
     if anchor is None or not anchor.is_confirmed:

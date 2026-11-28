@@ -2432,6 +2432,56 @@ def test_analyze_chanlun_signals_sell_2like_tail_segment_forming_before_segment_
     assert signals["signal_gate_anchors"]["sell2like_anchor"] == 32
 
 
+def test_analyze_chanlun_signals_sell_2like_tail_forming_requires_tail_up_extension() -> None:
+    """类二卖尾段 forming 需满足同向推进：未确认上行尾段未越过 A_i 高点则不发。"""
+    segments = [
+        _segment(1, BiDirection.UP, high=11.0, low=9.9, start_day=1),
+        _segment(2, BiDirection.DOWN, high=10.4, low=9.6, start_day=3),
+        _segment(3, BiDirection.UP, high=10.8, low=10.1, start_day=5, is_confirmed=False),  # 未越过 A_i 高点
+    ]
+    zhongshus = _up_trend_zhongshus()
+    bis = [
+        _bi(12, BiDirection.UP, high=11.0, low=9.9, day=1),
+        _bi(22, BiDirection.DOWN, high=10.4, low=9.6, day=3),
+        _bi(32, BiDirection.UP, high=10.8, low=10.1, day=5),
+        _bi(33, BiDirection.DOWN, high=10.6, low=10.2, day=6),
+    ]
+    macd_points = [
+        SimpleNamespace(ts=segments[0].end_ts, macd=5.0, dif=1.0),
+        SimpleNamespace(ts=segments[2].end_ts, macd=1.0, dif=0.4),
+    ]
+
+    signals = analyze_chanlun_signals([], bis, zhongshus, macd_points, segments=segments)
+
+    assert "sell_2like" not in signals["sell_points"]
+    assert not any(payload["point"] == "sell2like" for payload in signals["signal_points"])
+
+
+def test_analyze_chanlun_signals_buy_2like_tail_forming_requires_tail_down_extension() -> None:
+    """类二买尾段 forming 需满足同向推进：未确认下行尾段未跌破 A_i 低点则不发。"""
+    segments = [
+        _segment(1, BiDirection.DOWN, high=11.2, low=9.8, start_day=1),
+        _segment(2, BiDirection.UP, high=11.0, low=10.4, start_day=3),
+        _segment(3, BiDirection.DOWN, high=10.9, low=10.0, start_day=5, is_confirmed=False),  # 未跌破 A_i 低点
+    ]
+    zhongshus = _down_trend_zhongshus()
+    bis = [
+        _bi(12, BiDirection.DOWN, high=11.2, low=9.8, day=1),
+        _bi(22, BiDirection.UP, high=11.0, low=10.4, day=3),
+        _bi(32, BiDirection.DOWN, high=10.9, low=10.0, day=5),
+        _bi(33, BiDirection.UP, high=10.5, low=10.1, day=6),
+    ]
+    macd_points = [
+        SimpleNamespace(ts=segments[0].end_ts, macd=-5.0, dif=-1.0),
+        SimpleNamespace(ts=segments[2].end_ts, macd=-1.0, dif=-0.4),
+    ]
+
+    signals = analyze_chanlun_signals([], bis, zhongshus, macd_points, segments=segments)
+
+    assert "buy_2like" not in signals["buy_points"]
+    assert not any(payload["point"] == "buy2like" for payload in signals["signal_points"])
+
+
 def test_analyze_chanlun_signals_tail_2like_forming_requires_confirmed_anchor_bi() -> None:
     """尾段 forming 的锚点仍守 §3.3：锚点笔未确认 → 连 forming 都不发。"""
     segments = _lb2_tail_gap_segments()
