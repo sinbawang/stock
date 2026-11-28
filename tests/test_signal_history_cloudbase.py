@@ -28,7 +28,11 @@ def _payload() -> dict:
         "generated_at": "2026-11-14T15:30:00",
         "code_fingerprint": "fp-1",
         "summary": {
-            "lifecycle_frame": {"data_window": "2026-11-01T09:30:00"},
+            "lifecycle_frame": {
+                "data_window": "2026-11-01T09:30:00",
+                "last_bar_ts": "2026-11-14T15:00:00",
+                "last_bar_close": 27.66,
+            },
             "signal_points": [
                 {
                     "point": "buy_1",
@@ -79,6 +83,9 @@ def test_build_event_records_emits_forming_confirmed_and_invalidated() -> None:
     assert confirmed["confirmed_price"] == 27.31
     assert confirmed["forming_price"] == 27.25
     assert confirmed["from_state"] == "forming"
+    # 结算超时需要「最新 bar 时间 + 同 bar 收盘价」配对。
+    assert confirmed["last_bar_ts"] == "2026-11-14T15:00:00"
+    assert confirmed["last_bar_close"] == 27.66
 
     invalidated = records[-1]
     assert invalidated["invalidated_at"] == "2026-11-14T11:02:00"

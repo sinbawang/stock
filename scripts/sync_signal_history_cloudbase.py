@@ -6,7 +6,8 @@
 输入：`data/reports/<symbol>/<timeframe>/tech.json`（由 `batch_prepare_chanlun_reports.py` 产出）。
 输出：
 1. `build/miniapp-publish/signal-history.jsonl`（始终写，便于审计 / 断点重放；
-   含 `dropped` / `superseded` 审计事件，供 `signal_state` 区分自然终止与自然更替）；
+   含 `dropped` / `superseded` 审计事件，供 `signal_state` 区分自然终止与自然更替；
+   并携带 `last_bar_ts` / `last_bar_close`，供云函数 `forming_expired` 结算）；
 2. 可选：POST 到云函数 `signalHistory` 的 HTTP 访问服务（`SIGNAL_HISTORY_URL`）。
 
 幂等：每条事件 `_id = <symbol>|<timeframe>|<point>|<anchor_key>|<event>`（非法字符替换为 `-`，
@@ -108,6 +109,14 @@ def _base_record(
         safe_text(event_at) if event == "confirmed" else ""
     ) or None
     confirmed_price = point.get("confirmed_price")
+    # `forming_expired` settlement needs a time-paired latest bar close. The
+    # value already exists in tech.json summary.lifecycle_frame; carry it
+    # explicitly so older consumers do not need to parse the lifecycle frame.
+    lifecycle_frame = (payload.get("summary") or {}).get("lifecycle_frame") or {}
+    last_bar_ts = payload.get("_last_bar_ts") or lifecycle_frame.get("last_bar_ts")
+    last_bar_close = payload.get("_last_bar_close")
+    if last_bar_close is None:
+        last_bar_close = lifecycle_frame.get("last_bar_close")
     # spec §2.8.4 不变量：确认不得早于检出（引擎已夹紧；这里兜住旧 tech.json）。
     # 夹紧后两者同属一根事件 K 线，价格改取 forming_price 保持配对。
     if forming_at and confirmed_at and confirmed_at < forming_at:
@@ -143,6 +152,8 @@ def _base_record(
         "related_zs_low": maybe_float(point.get("related_zs_low")),
         "related_zs_high": maybe_float(point.get("related_zs_high")),
         "data_window": safe_text(payload.get("_data_window")) or None,
+        "last_bar_ts": safe_text(last_bar_ts) or None,
+        "last_bar_close": maybe_float(last_bar_close),
         "code_fingerprint": safe_text(payload.get("code_fingerprint")) or None,
         "run_id": run_id,
     }
@@ -268,6 +279,8 @@ def iter_tech_payloads(reports_root: Path, symbols: Iterable[str] | None = None)
         # 供事件记录保留窗口标识（tech.json 顶层未必有该字段）。
         lifecycle_frame = (payload.get("summary") or {}).get("lifecycle_frame") or {}
         payload.setdefault("_data_window", lifecycle_frame.get("data_window"))
+        payload.setdefault("_last_bar_ts", lifecycle_frame.get("last_bar_ts"))
+        payload.setdefault("_last_bar_close", lifecycle_frame.get("last_bar_close"))
         yield payload
 
 

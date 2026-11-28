@@ -1,0 +1,375 @@
+# 买卖点理论胜率（Spec + Design）
+
+> 状态：**待实现复核**（2026-11-28 口径已确认）
+> 目标页面：`westock/miniprogram/pages/signalConfirmation/index`（页面名「信号质量」，Tab：确认率 / 理论胜率）
+> 数据源：CloudBase `signal_state`（由 `signal_events` 派生）
+> 关联文档：
+> - [signal-confirmation-rate-analysis-design.md](signal-confirmation-rate-analysis-design.md)（确认率口径）
+> - [buy-sell-multi-level-spec.md](buy-sell-multi-level-spec.md) §2.8.4（事件六字段）
+> - [signal-realtime-lifecycle-design.md](signal-realtime-lifecycle-design.md) §6.2（事件存储）
+> - `westock/cloudfunctions/signalHistory/README.md`
+
+本文只定义**理论胜率**口径。实际执行跟踪、滑点、手续费、仓位、实际成交价不在本期范围。
+
+---
+
+## 0. 已确认口径
+
+| # | 决策 | 结论 |
+| --- | --- | --- |
+| 1 | 结算时机 | 至少包含 `invalidated`、`reverse_signal`、`forming_expired`。**不再用 `resolved_kind`**（首次解决 ≠ 最终了结）。 |
+| 2 | 胜率分母 | **只含 `settled`**（已了结且价格可用的信号），衡量「已了结信号的胜负」。 |
+| 3 | 持平 | `flat` 计入分母，但不计为赢。 |
+| 4 | 结算价 | **必须落库 `settle_price`**，并与 `settle_at` 同 bar 配对。 |
+| 5 | 日聚合 | 按 `forming_at` 归属，与确认率同 cohort；每桶返回 `settled` / `evaluated` / `unsettled` 与 `maturity`。 |
+| 6 | 页面 | 保留 `pages/signalConfirmation` 路径，标题/入口改为「信号质量」，Tab 切换不重新请求。 |
+
+---
+
+## 1. 目标与非目标
+
+### 1.1 目标
+
+- 为每个信号计算理论盈亏：入场价用 `forming_price`（检出声称那根 K 线收盘价），出场价按结算时机取事件 K 线收盘价。
+- 在 `signal_state` 上落一份可审计的结算记录。
+- `analyze` / `listSignals` 返回胜率、已结算/未结算、成熟度。
+- 小程序同一页用 Tab 展示「确认率」与「理论胜率」。
+- 日/周/月桶提供 `maturity`，近期桶数据未完全结算时可识别。
+
+### 1.2 非目标
+
+- 不做实际执行跟踪、不引入 `execution_status` / `entry_price_actual`。
+- 不做逐笔复盘页面、不改造飞书推送。
+- 不修改买卖点判定算法。
+- 不采购实时行情接口；只使用 `tech.json` 已有的 `lifecycle_frame.last_bar_ts/last_bar_close`。
+- 不计手续费、印花税、滑点、仓位；所有收益均为**毛收益**。
+- 卖点胜率衡量方向判断/出场时机，不代表 A 股实际做空收益。
+
+---
+
+## 2. 数据模型：`signal_state` 结算字段
+
+不新增集合。保留 `signal_events` 为事实源；`signal_state` 仍是「一信号一行」的派生投影。新增：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `settle_status` | string | `open` / `settled` / `missing_price` / `void` |
+| `settle_reason` | string/null | `invalidated` / `reverse_signal` / `forming_expired` |
+| `settle_at` | string/null | 结算事件时间（naive 北京时间），与 `settle_price` 同 bar |
+| `settle_price` | number/null | 结算价（事件 K 线收盘价） |
+| `settle_return_pct` | number/null | 方向调整后的毛收益，百分数（`2.31` = +2.31%） |
+| `settle_outcome` | string/null | `win` / `loss` / `flat` |
+| `settle_version` | string | 结算规则版本，当前 `chronological_v1` |
+| `last_bar_ts` | string/null | 最近一次同步的 K 线时间（来自 `lifecycle_frame`） |
+| `last_bar_close` | number/null | 该 K 线收盘价，与 `last_bar_ts` 配对 |
+
+不新增 `entry_price`：入场价复用 `forming_price`。`settle_price` 是**结算输出**，不是 `confirmed_price` / `invalidated_price` 的重复字段，因为 `reverse_signal` / `forming_expired` 没有对应的事件价格字段。
+
+### 2.1 不可复用的字段
+
+| 字段 | 为什么不能直接用 |
+| --- | --- |
+| `resolved_kind` / `resolved_at` | 首次解决类型/时间。`confirmed → invalidated` 的首次解决是 `confirmed`，会把它按确认价记成盈利；本口径必须用最终了结事件。 |
+| `anchor_price` / `price` | 锚点笔极值，不是事件 K 线收盘价（spec §2.8.4 明确禁止混用）。 |
+| `event_price` | 事件层已有，值与六字段中的对应事件价一致；结算需要的是「最终了结事件」，不是任意事件。 |
+| `ever_confirmed` | 只说明曾确认，不代表已了结，也不代表盈利。 |
+| `superseded_at` / `closed_by` | 审计更替，不是出场。 |
+
+---
+
+## 3. 结算状态机
+
+```mermaid
+stateDiagram-v2
+  [*] --> open: forming / confirmed
+  open --> settled: invalidated（失效价）
+  open --> settled: reverse_signal（反向信号检出价）
+  open --> settled: forming_expired（超时，最新 bar 收盘价）
+  open --> void: dropped
+  open --> missing_price: 有结算时机但价格缺失
+  settled --> [*]
+  missing_price --> [*]
+  void --> [*]
+```
+
+### 3.1 结算时机与优先级
+
+对每个 `(symbol, timeframe)` 分组，按 `forming_at` 升序回放，对每个信号收集**入场之后**的候选出场：
+
+1. `invalidated`：`invalidated_at` + `invalidated_price`。
+2. `reverse_signal`：同组中**严格晚于入场**的第一条反向信号（`side` 相反）的 `forming_at` + `forming_price`。
+3. `forming_expired`：仅 `state=forming` 且未确认、未失效、未遇反向信号；超过 TTL 后取 `last_bar_close`。
+
+选择**时间最早**的候选；同一时刻按 `invalidated > reverse_signal > forming_expired` 排序。
+
+关键约定：
+
+- **不看最终 `state` 决定出场**，而是按时间找第一个了结事件。`confirmed` 但尚未失效/反向的信号是 `open`，**不进胜率分母**。
+- `reverse_signal` 用**检出**（forming）而非确认；人工交易在信号出现时就会反应。
+- 第一条反向信号即使缺价也**不跳过**（跳过会引入未来信息）；缺价 → `missing_price`。
+- `superseded` 不是出场；同侧更替不改变 `open` 状态。
+- `dropped` 是作废，不是亏损；`void` 排除。
+- 价格/时间必须同 bar 配对；缺任一 → `missing_price`，不计入胜率。
+- **结算单调性**：已 `settled` / `void` 的信号不会因后续重算退回 `open`；若之后补到更早的出场事件（例如迟到的失效/反向信号），按更早者更新；同一时刻按 `invalidated > reverse_signal > forming_expired` 取优先级。
+
+### 3.2 `forming_expired` TTL
+
+| 周期 | 默认 TTL（自然日） | 含义 |
+| --- | --- | --- |
+| `1m` | 3 | 约 720 根 1m bar |
+| `5m` | 10 | 约 480 根 5m bar |
+| `30m` | 30 | 约 240 根 30m bar |
+| `day` | 90 | 约 60 根日线 |
+
+- 可通过环境变量覆盖：`SIGNAL_FORMING_TTL_DAYS_1M` / `_5M` / `_30M` / `_DAY`，或统一 `SIGNAL_FORMING_TTL_DAYS`。
+- 只有 `state=forming` 会超时；`confirmed` 不会因超时被了结（可以长期 `open`，但会拉低桶成熟度）。
+- 超时价格取「TTL 之后最近一次同步的 `last_bar_close`」；若最近 bar 早于 TTL，则 `missing_price`（不拿过期价格冒充）。
+- `settle_at` 记录价格所在 bar 的时间，保证时间-价格配对；TTL 时刻只作审计推导。
+
+### 3.3 收益公式
+
+设：
+
+- \(P^{entry} = forming\_price\)
+- \(P^{exit} = settle\_price\)
+- \(side \in \{buy, sell\}\)
+
+$$
+r =
+\begin{cases}
+\dfrac{P^{exit} - P^{entry}}{P^{entry}} \times 100, & side = buy \\[6pt]
+\dfrac{P^{entry} - P^{exit}}{P^{entry}} \times 100, & side = sell
+\end{cases}
+$$
+
+- \(r > 0\) → `win`
+- \(r < 0\) → `loss`
+- \(r = 0\) → `flat`
+
+`settle_return_pct` 存 4 位小数；页面展示 2 位。
+
+---
+
+## 4. 理论胜率公式
+
+设筛选后的信号集合为 \(S\)：
+
+$$
+settled = \{s \in S : settle\_status_s = settled\}
+$$
+
+$$
+wins = \{s \in settled : r_s > 0\}, \quad
+losses = \{s \in settled : r_s < 0\}, \quad
+flats = \{s \in settled : r_s = 0\}
+$$
+
+$$
+\boxed{\text{winRate} = \frac{|wins|}{|settled|} \quad (|settled| > 0)}
+$$
+
+- **`open`（未了结）、`missing_price`、`void` 不进分母**。
+- `flat` **进分母、不计为赢**。
+- `settled = 0` → `winRate = null`，页面显示 `--`。
+
+扩展指标：
+
+$$
+avgReturnPct = \frac{1}{|settled|}\sum_{s \in settled} r_s
+$$
+
+$$
+evaluated = settled + missingPrice
+$$
+
+$$
+unsettled = open
+$$
+
+$$
+maturity = \frac{settled}{evaluated + unsettled}
+$$
+
+- `evaluated` = 已到达了结时机（含缺价）的信号数。
+- `unsettled` = 尚未了结（forming 未超时 + confirmed 未被证伪/未被反向信号了结）。
+- `maturity` 取值 0–1；`>=0.8` 高、`0.5–0.8` 中、`<0.5` 低。近期桶因 `open` 多，成熟度自然低。
+
+---
+
+## 5. 日/周/月聚合
+
+沿用现有 `forming_day / forming_week / forming_month` 作为 cohort（与确认率一致），桶内新增：
+
+| 字段 | 含义 |
+| --- | --- |
+| `settled` | 已了结且价格可用（胜率分母） |
+| `evaluated` | `settled + missingPrice`（已到达了结时机） |
+| `unsettled` | 未了结（`open`） |
+| `missingPrice` | 有结算时机但缺价 |
+| `wins` / `losses` / `flats` | 胜负结构 |
+| `winRate` | `wins / settled`；`settled=0` → null |
+| `avgReturnPct` | `sum(settle_return_pct) / settled` |
+| `maturity` | `settled / (evaluated + unsettled)` |
+| `maturityLevel` | `high` / `medium` / `low` / `unknown` |
+| `maWinRate` | 4 期样本加权 `Σwins / Σsettled`；不足 4 期或分母 0 → null |
+
+- 现有 `sample` / `confirmRate` / `ma` 不变。
+- 空桶保留，`winRate=null`，不画 0%。
+- 页面在 `maturityLevel=low` 的桶使用浅色柱 + 琥珀虚线描边，并在选中面板显示「成熟度偏低」提示。
+
+---
+
+## 6. API
+
+### 6.1 `analyze`
+
+`summary` 新增：
+
+```json
+{
+  "settled": 5,
+  "evaluated": 6,
+  "unsettled": 3,
+  "openForming": 1,
+  "openConfirmed": 2,
+  "missingPrice": 1,
+  "wins": 2,
+  "losses": 2,
+  "flats": 1,
+  "winRate": 0.4,
+  "avgReturnPct": 0.8,
+  "maturity": 0.5556,
+  "maturityLevel": "medium"
+}
+```
+
+`trend.buckets[]` 新增：`settled` / `evaluated` / `unsettled` / `missingPrice` / `wins` / `losses` / `flats` / `winRate` / `avgReturnPct` / `maturity` / `maturityLevel` / `maWinRate`。
+
+`dataQuality` 新增：
+
+- `settledSignals` / `openSignals` / `openForming` / `openConfirmed`
+- `winRateMissingPrice`
+- `settleUnknown`（迁移前没有 `settle_status` 的行）
+- `winRateOutcomeMissing`（`settled` 但缺 `settle_outcome`，正常应为 0）
+
+### 6.2 `listSignals`
+
+每个 item 新增：
+
+```json
+{
+  "settleStatus": "settled",
+  "settleReason": "reverse_signal",
+  "settleAt": "2026-11-04T09:30:00",
+  "settlePrice": 110,
+  "settleReturnPct": 10,
+  "settleOutcome": "win",
+  "settleVersion": "chronological_v1",
+  "settlement": {
+    "status": "settled",
+    "reason": "reverse_signal",
+    "at": "2026-11-04T09:30:00",
+    "price": 110,
+    "returnPct": 10,
+    "outcome": "win",
+    "win": true
+  },
+  "lastBarTs": "2026-11-15T15:00:00",
+  "lastBarClose": 104
+}
+```
+
+### 6.3 `settleStates`（新增，token 保护）
+
+- 入参：`{ cursor?, maxGroups?, token }`。
+- 按 `(symbol, timeframe)` 分组重算全部 `signal_state` 的结算字段。
+- 返回：`{ processedGroups, totalGroups, updatedSignals, settledSignals, missingPriceSignals, openSignals, voidSignals, failedSignals, nextCursor, done }`。
+- 定时导入 / EOD 同步结束后自动跑一次 **forming-only expiry sweep**（只扫描 `state=forming`，处理 `forming_expired`）；`settleStates` 动作做全量 group 重算，用于回填/修复。手动调用时重复传 `nextCursor` 直到 `done=true`。
+
+---
+
+## 7. 页面
+
+- 路径保持 `pages/signalConfirmation/index`。
+- 标题/入口：「信号质量」；Tab：「确认率」/「理论胜率」。
+- 两个 Tab 共用时间范围、周期、方向、类型筛选；**切换 Tab 不重新请求**。
+- 理论胜率 Tab：
+  - 6 张卡：理论胜率、已结算、胜负结构、未结算、平均收益、整体成熟度。
+  - 趋势：盈利/亏损/持平堆叠柱 + 胜率线 + 4 期加权 MA；低成熟度桶浅色 + 虚线描边。
+  - 选中桶：`settled` / `evaluated` / `unsettled`、胜负结构、胜率/MA、平均收益、成熟度与提示。
+  - 明细：结算状态、结算时间、入场→结算价、收益、结果、最近 bar；缺价/超时/待了结用行标记。
+- 确认率 Tab 保持原内容不变。
+
+---
+
+## 8. 数据质量与限制
+
+| 情况 | 处理 |
+| --- | --- |
+| `forming_price` 缺失 | `missing_price`，不计入胜率，`dataQuality.winRateMissingPrice +1` |
+| 出场价缺失 | `missing_price`，不伪造价格 |
+| `forming_at` 缺失 | 现有分析已排除；结算不参与 |
+| 旧行无 `settle_status` | `open` + `settleUnknown` 计数；跑 `rebuildStates` / `settleStates` 回填 |
+| `confirmed` 长期未了结 | `open`；不进胜率分母，但拉低成熟度 |
+| `dropped` | `void`；不计入任何分母 |
+| 多信号重叠 | 每个信号独立结算；不做组合/仓位层面胜率 |
+| 费用/滑点 | 不计；页面注明毛收益 |
+| 跨周期比较 | 过滤周期后再比较；1m 与 day 的持有期差异很大 |
+
+---
+
+## 9. 迁移与部署
+
+1. 部署 `signalHistory` 云函数（含 `settleStates`）。
+2. 如身份/投影口径变更：先 `rebuildStates`，反复调用直到 `done=true`；该调用结束时自动跑结算。
+3. 再调用 `settleStates`，直到 `done=true`，回填 `settle_*` 与 `last_bar_*`。
+4. `diagnose` 检查 `settle_version_missing=0`、`settle_status_counts` 合理。
+5. 发布小程序。
+6. 旧 `tech.json` 缺六字段/`last_bar_*` 的，重跑 EOD / 技术刷新 → 重新同步 → `rebuildStates` → `settleStates`。
+
+建议索引（控制台手动创建）：
+
+| 索引字段 | 顺序 | 用途 |
+| --- | --- | --- |
+| `symbol`, `timeframe`, `forming_ts` | 升, 升, 升 | `settleStates` 按组回放 |
+| `settle_status`, `forming_ts` | 升, 降 | 结算状态统计 |
+| `forming_day`, `settle_status` | 升, 升 | 日桶胜率 |
+
+---
+
+## 10. 示例
+
+### 10.1 基本胜率
+
+- 5 条 settled：2 赢、2 亏、1 平
+- 3 条 open；1 条 missing_price
+
+则：
+
+- `winRate = 2 / 5 = 40%`
+- `avgReturnPct = (r1+...+r5)/5`
+- `evaluated = 5 + 1 = 6`
+- `unsettled = 3`
+- `maturity = 5 / (6 + 3) = 55.6%`（medium）
+
+### 10.2 确认后失效
+
+买点：entry 100，confirmed 105，invalidated 95。
+
+- 若反向信号/失效发生在确认之后，按时间最早者结算；
+- 若失效早于反向信号：`settle_reason=invalidated`，`settle_price=95`，收益 **-5%**，`loss`；
+- 不会因为 `resolved_kind=confirmed` 而记成 +5% 盈利。
+
+### 10.3 反向信号
+
+买点 entry 100（11-03），卖点 forming 110（11-04）：
+
+- `settle_reason=reverse_signal`，`settle_price=110`，收益 **+10%**，`win`。
+- 该买点即使仍 `confirmed`，也已 `settled`；后续失效不会再改结算（除非失效时间更早，按最早候选处理）。
+
+### 10.4 超时
+
+1m forming entry 100（11-01），TTL 3 天；11-05 最新 bar 收盘 103：
+
+- `settle_reason=forming_expired`，`settle_price=103`，收益 **+3%**，`win`。
+- 若最新 bar 仍早于 11-04，则 `missing_price`，不拿过期价格结算。
