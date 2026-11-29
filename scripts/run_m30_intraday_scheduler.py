@@ -108,30 +108,47 @@ DEFAULT_M5_INTRADAY_SLOTS = tuple(
 )
 
 
-# m1 盘中：交易时段逐分钟触发，但去掉 m5 / m30 已经覆盖的整 5 分钟档位，避免重复刷新。
+# m1 盘中：交易时段按固定步长触发（默认每 3 分钟，env `M1_INTRADAY_SCHEDULER_STEP_MINUTES` 可调），
+# 并去掉 m5 / m30 已经覆盖的档位，避免重复刷新、降低分钟线数据源的调用频率与限流风险。
 _M1_INTRADAY_WINDOWS = (
     (time(9, 30), time(12, 0)),
     (time(13, 0), time(16, 0)),
 )
 _M5_M30_COVERED_SLOTS = frozenset(DEFAULT_INTRADAY_SLOTS) | frozenset(DEFAULT_M5_INTRADAY_SLOTS)
+DEFAULT_M1_INTRADAY_STEP_MINUTES = 3
 
 
-def _session_minutes(start: time, end: time) -> list[time]:
+def _resolve_m1_step_minutes() -> int:
+    raw = os.environ.get("M1_INTRADAY_SCHEDULER_STEP_MINUTES")
+    if raw is None or not raw.strip():
+        return DEFAULT_M1_INTRADAY_STEP_MINUTES
+    try:
+        step = int(raw.strip())
+    except ValueError:
+        return DEFAULT_M1_INTRADAY_STEP_MINUTES
+    return step if step >= 1 else DEFAULT_M1_INTRADAY_STEP_MINUTES
+
+
+def _session_minutes(start: time, end: time, step_minutes: int = 1) -> list[time]:
     cursor = datetime(2000, 1, 1, start.hour, start.minute)
     stop = datetime(2000, 1, 1, end.hour, end.minute)
     minutes: list[time] = []
     while cursor <= stop:
         minutes.append(cursor.time())
-        cursor += timedelta(minutes=1)
+        cursor += timedelta(minutes=step_minutes)
     return minutes
 
 
-DEFAULT_M1_INTRADAY_SLOTS = tuple(
-    minute
-    for start, end in _M1_INTRADAY_WINDOWS
-    for minute in _session_minutes(start, end)
-    if minute not in _M5_M30_COVERED_SLOTS
-)
+def _build_m1_intraday_slots(step_minutes: int) -> tuple[time, ...]:
+    return tuple(
+        minute
+        for start, end in _M1_INTRADAY_WINDOWS
+        for minute in _session_minutes(start, end, step_minutes)
+        if minute not in _M5_M30_COVERED_SLOTS
+    )
+
+
+DEFAULT_M1_INTRADAY_SLOTS = _build_m1_intraday_slots(_resolve_m1_step_minutes())
 
 
 def parse_args() -> argparse.Namespace:

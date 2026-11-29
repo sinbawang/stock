@@ -64,6 +64,52 @@ def test_resolve_due_slot_supports_m5_intraday_profile_slots_and_skips_half_hour
     assert module.resolve_due_slot(_dt("2026-08-17T15:56:00"), 150, module.DEFAULT_M5_INTRADAY_SLOTS) == _dt("2026-08-17T15:55:00")
 
 
+def test_default_m1_intraday_slots_use_three_minute_step_without_m5_m30_overlap() -> None:
+    slots = module.DEFAULT_M1_INTRADAY_SLOTS
+
+    # 默认步长 3 分钟：9:33 / 9:36 命中，逐分钟的 9:34 / 9:35 不再触发。
+    assert module.time(9, 33) in slots
+    assert module.time(9, 36) in slots
+    assert module.time(9, 34) not in slots
+    assert module.time(9, 35) not in slots
+
+    # 仍然排除 m5 / m30 已覆盖的档位（整点 / 半点 / 5 分钟网格）。
+    assert not (set(slots) & module._M5_M30_COVERED_SLOTS)
+    assert module.time(9, 30) not in slots
+    assert module.time(9, 45) not in slots
+    assert module.time(13, 0) not in slots
+
+    # 全部落在交易窗口内，且较逐分钟方案显著减少触发次数。
+    assert all(
+        any(start <= slot <= end for start, end in module._M1_INTRADAY_WINDOWS)
+        for slot in slots
+    )
+    assert 0 < len(slots) < 120
+
+
+def test_build_m1_intraday_slots_respects_custom_step() -> None:
+    every_two = module._build_m1_intraday_slots(2)
+
+    assert module.time(9, 32) in every_two
+    assert module.time(9, 34) in every_two
+    assert module.time(9, 33) not in every_two
+    assert not (set(every_two) & module._M5_M30_COVERED_SLOTS)
+
+
+def test_resolve_m1_step_minutes_env_override(monkeypatch) -> None:
+    monkeypatch.setenv("M1_INTRADAY_SCHEDULER_STEP_MINUTES", "5")
+    assert module._resolve_m1_step_minutes() == 5
+
+    monkeypatch.setenv("M1_INTRADAY_SCHEDULER_STEP_MINUTES", "0")
+    assert module._resolve_m1_step_minutes() == module.DEFAULT_M1_INTRADAY_STEP_MINUTES
+
+    monkeypatch.setenv("M1_INTRADAY_SCHEDULER_STEP_MINUTES", "abc")
+    assert module._resolve_m1_step_minutes() == module.DEFAULT_M1_INTRADAY_STEP_MINUTES
+
+    monkeypatch.delenv("M1_INTRADAY_SCHEDULER_STEP_MINUTES", raising=False)
+    assert module._resolve_m1_step_minutes() == module.DEFAULT_M1_INTRADAY_STEP_MINUTES
+
+
 def test_next_slot_after_supports_eod_profile_weekday_and_weekend() -> None:
     assert module.next_slot_after(_dt("2026-08-17T15:40:00"), module.DEFAULT_EOD_SLOTS) == _dt("2026-08-17T16:10:00")
     assert module.next_slot_after(_dt("2026-08-14T16:20:00"), module.DEFAULT_EOD_SLOTS) == _dt("2026-08-17T16:10:00")
