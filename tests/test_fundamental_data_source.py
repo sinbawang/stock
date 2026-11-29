@@ -2481,6 +2481,12 @@ def test_fetch_cn_fundamental_snapshot_builds_snapshot(monkeypatch):
             {"report_date": "2024-12-31", "metric_name": "lease_debt", "value": 2_000_000_000.0},
             {"report_date": "2025-12-31", "metric_name": "lease_debt", "value": 2_500_000_000.0},
             {"report_date": "2026-03-31", "metric_name": "lease_debt", "value": 2_600_000_000.0},
+            {"report_date": "2024-12-31", "metric_name": "goodwill", "value": 1_800_000_000.0},
+            {"report_date": "2025-12-31", "metric_name": "goodwill", "value": 2_000_000_000.0},
+            {"report_date": "2026-03-31", "metric_name": "goodwill", "value": 2_050_000_000.0},
+            {"report_date": "2024-12-31", "metric_name": "parent_holder_equity_total", "value": 36_000_000_000.0},
+            {"report_date": "2025-12-31", "metric_name": "parent_holder_equity_total", "value": 40_000_000_000.0},
+            {"report_date": "2026-03-31", "metric_name": "parent_holder_equity_total", "value": 41_000_000_000.0},
         ]
     )
     cash_df = pd.DataFrame(
@@ -2498,6 +2504,9 @@ def test_fetch_cn_fundamental_snapshot_builds_snapshot(monkeypatch):
             {"report_date": "2024-12-31", "metric_name": "parent_holder_net_profit", "value": 8_000_000_000.0},
             {"report_date": "2025-12-31", "metric_name": "parent_holder_net_profit", "value": 9_600_000_000.0},
             {"report_date": "2026-03-31", "metric_name": "parent_holder_net_profit", "value": 3_000_000_000.0},
+            {"report_date": "2024-12-31", "metric_name": "index_deduct_holder_net_profit", "value": 7_200_000_000.0, "yoy": 0.18},
+            {"report_date": "2025-12-31", "metric_name": "index_deduct_holder_net_profit", "value": 9_000_000_000.0, "yoy": 0.25},
+            {"report_date": "2026-03-31", "metric_name": "index_deduct_holder_net_profit", "value": 2_800_000_000.0, "yoy": 0.10},
         ]
     )
     pe_series = pd.DataFrame(
@@ -2509,6 +2518,8 @@ def test_fetch_cn_fundamental_snapshot_builds_snapshot(monkeypatch):
     )
     pb_series = pd.DataFrame(
         [
+            {"date": "2024-01-01", "value": 2.0},
+            {"date": "2025-01-01", "value": 4.0},
             {"date": "2026-05-09", "value": 3.2},
         ]
     )
@@ -2544,6 +2555,9 @@ def test_fetch_cn_fundamental_snapshot_builds_snapshot(monkeypatch):
     assert result.snapshot.pe_ttm == 15.0
     assert result.snapshot.peg == 1.0
     assert result.snapshot.pb == 3.2
+    assert result.snapshot.pb_percentile_5y is not None
+    assert result.snapshot.deduct_net_profit_growth == 25.0
+    assert result.snapshot.goodwill_to_equity == 0.05
     assert result.snapshot.market_cap == 520.0
     assert result.snapshot.gross_margin == 47.0
     assert result.snapshot.gross_margin_trend == "improving"

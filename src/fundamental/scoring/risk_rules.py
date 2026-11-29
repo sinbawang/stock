@@ -165,6 +165,36 @@ def _commodity_sensitivity_high(snapshot: FundamentalSnapshot) -> Optional[Trigg
     return None
 
 
+def _goodwill_impairment_risk(snapshot: FundamentalSnapshot) -> Optional[TriggeredRule]:
+    if snapshot.goodwill_to_equity is not None and snapshot.goodwill_to_equity > 0.3:
+        severity = "red_flag" if snapshot.goodwill_to_equity > 0.5 else "risk"
+        return TriggeredRule(
+            rule_id="goodwill_impairment_risk",
+            severity=severity,
+            message="商誉占归母净资产比偏高，存在减值风险敞口。",
+            automated=True,
+        )
+    return None
+
+
+def _earnings_quality_divergence(snapshot: FundamentalSnapshot) -> Optional[TriggeredRule]:
+    # 纯符号判定，规避扣非增速与归母增速口径（小数/百分比）差异：
+    # 归母利润在增长但扣非利润在萎缩，提示利润靠非经常性损益支撑。
+    if (
+        snapshot.net_profit_growth is not None
+        and snapshot.deduct_net_profit_growth is not None
+        and snapshot.net_profit_growth > 0
+        and snapshot.deduct_net_profit_growth < 0
+    ):
+        return TriggeredRule(
+            rule_id="earnings_quality_divergence",
+            severity="risk",
+            message="归母净利润增长但扣非净利润下滑，利润质量受非经常性损益扰动。",
+            automated=True,
+        )
+    return None
+
+
 RULE_HANDLERS: Dict[str, Callable[[FundamentalSnapshot], Optional[TriggeredRule]]] = {
     "ocf_profit_history_low": _ocf_profit_history_low,
     "inventory_pressure_single_period": _inventory_pressure_single_period,
@@ -179,6 +209,8 @@ RULE_HANDLERS: Dict[str, Callable[[FundamentalSnapshot], Optional[TriggeredRule]
     "unit_cost_position_weak": _unit_cost_position_weak,
     "reserve_life_short": _reserve_life_short,
     "commodity_sensitivity_high": _commodity_sensitivity_high,
+    "goodwill_impairment_risk": _goodwill_impairment_risk,
+    "earnings_quality_divergence": _earnings_quality_divergence,
 }
 
 

@@ -1,6 +1,6 @@
 """Non-financial sector submodel configurations for additional holdings."""
 
-from .models import ExplanationConfig, DimensionConfig, FieldPolicy, RiskRuleConfig, SubmodelConfig
+from .models import DimensionConfig, EARNINGS_QUALITY_RISK_RULES, ExplanationConfig, FieldPolicy, RiskRuleConfig, SubmodelConfig
 
 V1_BASE_REQUIRED_FIELDS = (
     "symbol",
@@ -74,6 +74,7 @@ UTILITY_OPERATOR_V1 = SubmodelConfig(
         ),
     ),
     risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
         RiskRuleConfig(
             rule_id="ocf_profit_history_low",
             severity="red_flag",
@@ -174,6 +175,7 @@ DIGITAL_INFRA_V1 = SubmodelConfig(
         ),
     ),
     risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
         RiskRuleConfig(
             rule_id="ocf_profit_history_low",
             severity="red_flag",
@@ -271,6 +273,7 @@ HOME_APPLIANCE_V1 = SubmodelConfig(
         ),
     ),
     risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
         RiskRuleConfig(
             rule_id="inventory_pressure_single_period",
             severity="risk",
@@ -392,6 +395,7 @@ AUTO_MANUFACTURING_V1 = SubmodelConfig(
         ),
     ),
     risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
         RiskRuleConfig(
             rule_id="inventory_pressure_single_period",
             severity="risk",
@@ -517,6 +521,7 @@ ENERGY_RESOURCE_V1 = SubmodelConfig(
         ),
     ),
     risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
         RiskRuleConfig(
             rule_id="ocf_profit_history_low",
             severity="red_flag",

@@ -105,6 +105,7 @@
 - `pe_ttm`: 市盈率 TTM
 - `pe_percentile_5y`: PE 历史分位
 - `pb`: 市净率
+- `pb_percentile_5y`: PB 历史分位（近五年百度估值分位，取数口径与 `pe_percentile_5y` 对称）
 - `ps_ttm`: 市销率 TTM
 - `peg`: PEG
 - `dividend_yield`: 股息率
@@ -112,10 +113,12 @@
 - `roe_3y_mean`: 近 3 年平均 ROE
 - `roe_3y_cv`: 近 3 年 ROE 变异系数
 - `dupont_driver`: ROE 驱动类型，例如 `margin_turnover`、`mixed`、`leverage`
+- `goodwill_to_equity`: 商誉 / 归母净资产（A 股商誉减值风险敞口信号，来自 THS 资产负债表）
 - `gross_margin`: 毛利率
 - `net_margin`: 净利率
 - `revenue_growth`: 营收同比增速
 - `net_profit_growth`: 归母净利润同比增速
+- `deduct_net_profit_growth`: 扣非净利润同比增速（百分比口径，与归母增速背离时提示利润质量受非经常性损益扰动）
 - `debt_to_asset`: 资产负债率
 - `current_ratio`: 流动比率
 - `operating_cashflow_to_profit`: 经营现金流 / 净利润
@@ -413,6 +416,13 @@
 - `debt_to_asset > 75`
 - `operating_cashflow_to_profit < 0.5`
 - `pe_ttm <= 0` 或 `peg >= 2.0`
+- `goodwill_to_equity > 0.3`（商誉占净资产偏高 → 减值敞口；`> 0.5` 升级为红线）
+- `net_profit_growth > 0` 且 `deduct_net_profit_growth < 0`（归母增长但扣非下滑 → 利润质量背离）
+
+> 后两条已作为自动化规则 `goodwill_impairment_risk` / `earnings_quality_divergence` 落地，
+> 统一注入全部 A 股非金融子模型（科技 / 制造 / 公用 / 能源）；金融子模型不含商誉与扣非背离的
+> 典型风险，因此不纳入这组通用规则。扣非增速与归母增速存在口径差异（小数 vs 百分比），
+> 背离规则按「符号判定」实现，与具体量纲无关。
 
 这样可以避免“某些维度得分尚可，但关键财务质量明显恶化”被总分掩盖。
 

@@ -703,6 +703,7 @@ def fetch_cn_fundamental_snapshot(
     pb = _coerce_float(pb_series.iloc[-1]["value"]) if not pb_series.empty else None
     market_cap = _coerce_float(market_cap_series.iloc[-1]["value"]) if not market_cap_series.empty else None
     pe_percentile_5y = _compute_percentile(pe_series)
+    pb_percentile_5y = _compute_percentile(pb_series)
     latest_net_profit = _abstract_series_float(latest_abstract, "net_profit")
     latest_revenue = _abstract_series_float(latest_abstract, "revenue")
     latest_net_profit_growth = _abstract_series_float(latest_abstract, "net_profit_growth")
@@ -738,6 +739,17 @@ def fetch_cn_fundamental_snapshot(
     operating_cashflow_to_profit = ocf_profit_history[0] if ocf_profit_history else None
     latest_operating_cashflow = _latest_value(cash_df, "act_cash_flow_net", annual_only=annual_only)
     operating_cashflow_growth = _growth_from_metric_history(cash_df, "act_cash_flow_net", annual_only=annual_only)
+    # 扣非净利润同比增速：THS benefit 表 yoy 为小数口径，统一换算成百分比与归母增速可比。
+    deduct_growth_raw = _latest_yoy(benefit_df, "index_deduct_holder_net_profit", annual_only=annual_only)
+    if deduct_growth_raw is None:
+        deduct_growth_raw = _growth_from_metric_history(benefit_df, "index_deduct_holder_net_profit", annual_only=annual_only)
+    deduct_net_profit_growth = round(deduct_growth_raw * 100, 4) if deduct_growth_raw is not None else None
+    # 商誉占归母净资产比：两者同为资产负债表绝对金额，比值天然无量纲。
+    goodwill_value = _latest_value(debt_df, "goodwill", annual_only=annual_only)
+    parent_equity_value = _latest_value(debt_df, "parent_holder_equity_total", annual_only=annual_only)
+    goodwill_to_equity = None
+    if goodwill_value is not None and parent_equity_value not in (None, 0) and parent_equity_value > 0:
+        goodwill_to_equity = round(goodwill_value / parent_equity_value, 4)
     interest_bearing_debt_growth = None
     if _should_include_interest_bearing_debt_growth(code):
         interest_bearing_debt_growth = _derive_interest_bearing_debt_growth(debt_df, annual_only=annual_only)
@@ -757,6 +769,12 @@ def fetch_cn_fundamental_snapshot(
     ]
     if gross_margin_trend is not None:
         assumptions.append("gross_margin_trend is derived from THS A-share abstract gross margin history.")
+    if pb_percentile_5y is not None:
+        assumptions.append("pb_percentile_5y uses Baidu PB valuation history percentile over the recent five-year window.")
+    if deduct_net_profit_growth is not None:
+        assumptions.append("deduct_net_profit_growth comes from the THS benefit table ex-nonrecurring net profit YoY, rescaled to percent.")
+    if goodwill_to_equity is not None:
+        assumptions.append("goodwill_to_equity = THS balance-sheet goodwill / parent-holder equity total.")
     for valuation_fetch_error in (pe_fetch_error, pb_fetch_error, market_cap_fetch_error):
         if valuation_fetch_error:
             assumptions.append(valuation_fetch_error)
@@ -781,6 +799,7 @@ def fetch_cn_fundamental_snapshot(
         pe_ttm=pe_ttm,
         pe_percentile_5y=pe_percentile_5y,
         pb=pb,
+        pb_percentile_5y=pb_percentile_5y,
         peg=peg,
         roe=latest_roe,
         roe_3y_mean=round(roe_mean, 4) if roe_mean is not None else None,
@@ -790,6 +809,8 @@ def fetch_cn_fundamental_snapshot(
         equity_multiplier=equity_multiplier,
         revenue_growth=_abstract_series_float(latest_abstract, "revenue_growth"),
         net_profit_growth=latest_net_profit_growth,
+        deduct_net_profit_growth=deduct_net_profit_growth,
+        goodwill_to_equity=goodwill_to_equity,
         gross_margin=latest_gross_margin,
         gross_margin_trend=gross_margin_trend,
         net_margin=net_margin,

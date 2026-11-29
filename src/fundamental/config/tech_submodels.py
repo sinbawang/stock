@@ -1,6 +1,6 @@
 """Technology-sector submodel configurations."""
 
-from .models import ExplanationConfig, DimensionConfig, FieldPolicy, RiskRuleConfig, SubmodelConfig
+from .models import DimensionConfig, EARNINGS_QUALITY_RISK_RULES, ExplanationConfig, FieldPolicy, RiskRuleConfig, SubmodelConfig
 
 V1_BASE_REQUIRED_FIELDS = (
     "symbol",
@@ -78,6 +78,7 @@ PLATFORM_INTERNET_V1 = SubmodelConfig(
         ),
     ),
     risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
         RiskRuleConfig(
             rule_id="ocf_profit_history_low",
             severity="red_flag",
@@ -194,6 +195,7 @@ SEMICONDUCTOR_HARDTECH_V1 = SubmodelConfig(
         ),
     ),
     risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
         RiskRuleConfig(
             rule_id="inventory_pressure_single_period",
             severity="risk",
@@ -321,6 +323,7 @@ INDUSTRIAL_AUTOMATION_V1 = SubmodelConfig(
         ),
     ),
     risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
         RiskRuleConfig(
             rule_id="inventory_pressure_single_period",
             severity="risk",
@@ -437,6 +440,7 @@ GAME_CONTENT_V1 = SubmodelConfig(
         ),
     ),
     risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
         RiskRuleConfig(
             rule_id="ocf_profit_history_low",
             severity="red_flag",

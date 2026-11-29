@@ -25,6 +25,7 @@ class FundamentalSnapshot(BaseModel):
     pe_ttm: Optional[float] = None
     pe_percentile_5y: Optional[float] = None
     pb: Optional[float] = None
+    pb_percentile_5y: Optional[float] = None
     ps_ttm: Optional[float] = None
     peg: Optional[float] = None
     dividend_yield: Optional[float] = None
@@ -41,7 +42,12 @@ class FundamentalSnapshot(BaseModel):
     net_margin: Optional[float] = None
     revenue_growth: Optional[float] = None
     net_profit_growth: Optional[float] = None
+    # 扣非净利润同比增速（百分比口径）：与归母净利润增速背离时提示利润质量受非经常性损益扰动。
+    deduct_net_profit_growth: Optional[float] = None
     overseas_revenue_share: Optional[float] = None
+
+    # 商誉占归母净资产比：A 股商誉减值是重灾区，占比过高提示潜在减值敞口。
+    goodwill_to_equity: Optional[float] = None
 
     debt_to_asset: Optional[float] = None
     current_ratio: Optional[float] = None

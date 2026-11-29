@@ -1044,6 +1044,48 @@ def test_analyze_snapshot_flags_bank_capital_and_asset_quality_risks():
     assert any("不良与拨备缓冲同步转弱" in risk for risk in result.risks)
 
 
+def test_analyze_snapshot_flags_goodwill_impairment_risk():
+    snapshot = make_industrial_snapshot(goodwill_to_equity=0.42)
+
+    result = analyze_snapshot(snapshot, "industrial_automation_v1")
+
+    triggered_rule_ids = {rule.rule_id for rule in result.triggered_rules}
+    assert "goodwill_impairment_risk" in triggered_rule_ids
+    assert any("商誉" in risk for risk in result.risks)
+
+
+def test_analyze_snapshot_goodwill_impairment_red_flag_when_extreme():
+    snapshot = make_industrial_snapshot(goodwill_to_equity=0.61)
+
+    result = analyze_snapshot(snapshot, "industrial_automation_v1")
+
+    goodwill_rule = next(
+        rule for rule in result.triggered_rules if rule.rule_id == "goodwill_impairment_risk"
+    )
+    assert goodwill_rule.severity == "red_flag"
+    assert result.red_flag is True
+
+
+def test_analyze_snapshot_flags_earnings_quality_divergence():
+    snapshot = make_industrial_snapshot(net_profit_growth=28.0, deduct_net_profit_growth=-12.0)
+
+    result = analyze_snapshot(snapshot, "industrial_automation_v1")
+
+    triggered_rule_ids = {rule.rule_id for rule in result.triggered_rules}
+    assert "earnings_quality_divergence" in triggered_rule_ids
+    assert any("扣非" in risk for risk in result.risks)
+
+
+def test_analyze_snapshot_no_earnings_quality_divergence_when_both_positive():
+    snapshot = make_industrial_snapshot(net_profit_growth=28.0, deduct_net_profit_growth=24.0)
+
+    result = analyze_snapshot(snapshot, "industrial_automation_v1")
+
+    triggered_rule_ids = {rule.rule_id for rule in result.triggered_rules}
+    assert "earnings_quality_divergence" not in triggered_rule_ids
+    assert "goodwill_impairment_risk" not in triggered_rule_ids
+
+
 def test_render_scorecard_text_outputs_readable_summary():
     snapshot = make_platform_snapshot(guidance_attainment=None, dupont_driver=None)
     result = analyze_snapshot(snapshot, "platform_internet_v1")

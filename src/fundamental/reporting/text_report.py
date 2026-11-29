@@ -28,6 +28,9 @@ DIMENSION_LABELS = {
 
 METRIC_DISPLAY_NAMES = {
     "peg": "PEG",
+    "pb_percentile_5y": "5年PB分位",
+    "deduct_net_profit_growth": "扣非净利增速",
+    "goodwill_to_equity": "商誉/净资产",
     "dupont_driver": "杜邦驱动",
     "guidance_attainment": "指引兑现",
     "user_growth": "用户增长",
@@ -201,10 +204,10 @@ def _render_snapshot_metric_lines(
         return []
 
     groups = (
-        ("关键指标", ("pe_ttm", "pb", "ps_ttm", "peg", "dividend_yield")),
+        ("关键指标", ("pe_ttm", "pb", "pb_percentile_5y", "ps_ttm", "peg", "dividend_yield")),
         (
             "成长兑现指标",
-            ("revenue_growth", "net_profit_growth", "guidance_attainment"),
+            ("revenue_growth", "net_profit_growth", "deduct_net_profit_growth", "guidance_attainment"),
         ),
         (
             "质量与稳健指标",
@@ -212,6 +215,7 @@ def _render_snapshot_metric_lines(
                 "roe",
                 "roe_3y_mean",
                 "roe_3y_cv",
+                "goodwill_to_equity",
                 "gross_margin",
                 "gross_margin_trend",
                 "operating_cashflow_to_profit",
