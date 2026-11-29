@@ -48,6 +48,8 @@ class FundamentalSnapshot(BaseModel):
 
     # 商誉占归母净资产比：A 股商誉减值是重灾区，占比过高提示潜在减值敞口。
     goodwill_to_equity: Optional[float] = None
+    # 控股股东/全体股东质押比例（百分比）：A 股控制权与平仓风险信号，缺数据为 None，无质押为 0。
+    pledge_ratio: Optional[float] = None
 
     debt_to_asset: Optional[float] = None
     current_ratio: Optional[float] = None

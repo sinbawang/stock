@@ -60,9 +60,10 @@ class SubmodelConfig:
     explanation: ExplanationConfig = field(default_factory=ExplanationConfig)
 
 
-# A 股非金融行业通用的利润质量 / 商誉风险规则：
-# 商誉占净资产过高提示减值敞口；归母增长但扣非下滑提示利润靠非经常性损益支撑。
-# 金融子模型（银行/保险/券商）不含商誉与扣非背离的典型风险，故不纳入这组通用规则。
+# A 股非金融行业通用的利润质量 / 商誉 / 股权质押风险规则：
+# 商誉占净资产过高提示减值敞口；归母增长但扣非下滑提示利润靠非经常性损益支撑；
+# 股权质押比例过高提示控制权与平仓风险。金融子模型（银行/保险/券商，多为国资控股）
+# 不含这组典型风险，故不纳入通用规则。
 EARNINGS_QUALITY_RISK_RULES: Tuple[RiskRuleConfig, ...] = (
     RiskRuleConfig(
         rule_id="goodwill_impairment_risk",
@@ -79,5 +80,13 @@ EARNINGS_QUALITY_RISK_RULES: Tuple[RiskRuleConfig, ...] = (
         automated=True,
         required_metrics=("net_profit_growth", "deduct_net_profit_growth"),
         description="Reported net profit grows while ex-nonrecurring profit declines.",
+    ),
+    RiskRuleConfig(
+        rule_id="pledge_ratio_high",
+        severity="risk",
+        enabled=True,
+        automated=True,
+        required_metrics=("pledge_ratio",),
+        description="Share pledge ratio is elevated, raising control and forced-liquidation risk.",
     ),
 )

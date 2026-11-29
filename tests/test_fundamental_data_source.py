@@ -96,6 +96,7 @@ def _stub_supplemental_network_fetchers(monkeypatch):
         "_fetch_cn_financial_analysis_indicator_df",
         "_fetch_cn_dividend_history_df",
         "_fetch_cn_daily_price_df",
+        "_fetch_cn_pledge_ratio_snapshot",
     ):
         monkeypatch.setattr(cn_fetcher, name, _raise_network_unavailable)
 
@@ -127,6 +128,50 @@ def test_clear_proxy_env_sets_socket_default_timeout():
         assert socket.getdefaulttimeout() == fetcher._HK_NETWORK_TIMEOUT_SECONDS
     finally:
         socket.setdefaulttimeout(original)
+
+
+def test_safe_fetch_cn_pledge_ratio_returns_value_from_snapshot(monkeypatch):
+    monkeypatch.setattr(cn_fetcher, "_recent_pledge_candidate_dates", lambda reference=None: ["20260516"])
+    monkeypatch.setattr(
+        cn_fetcher,
+        "_fetch_cn_pledge_ratio_snapshot",
+        lambda date_str: pd.DataFrame([{"股票代码": "300124", "质押比例": 36.8}]),
+    )
+
+    pledge_ratio, note = cn_fetcher._safe_fetch_cn_pledge_ratio("300124")
+
+    assert pledge_ratio == 36.8
+    assert note == "股权质押比例来自东方财富质押统计(20260516)"
+
+
+def test_safe_fetch_cn_pledge_ratio_defaults_zero_when_symbol_absent(monkeypatch):
+    monkeypatch.setattr(cn_fetcher, "_recent_pledge_candidate_dates", lambda reference=None: ["20260516"])
+    monkeypatch.setattr(
+        cn_fetcher,
+        "_fetch_cn_pledge_ratio_snapshot",
+        lambda date_str: pd.DataFrame([{"股票代码": "000001", "质押比例": 12.5}]),
+    )
+
+    pledge_ratio, note = cn_fetcher._safe_fetch_cn_pledge_ratio("300124")
+
+    assert pledge_ratio == 0.0
+    assert note == "标的未出现在 20260516 质押统计中，按无质押(0)处理"
+
+
+def test_safe_fetch_cn_pledge_ratio_returns_none_on_all_failures(monkeypatch):
+    monkeypatch.setattr(cn_fetcher, "_recent_pledge_candidate_dates", lambda reference=None: ["20260516", "20260509"])
+
+    def _boom(date_str):
+        raise RuntimeError(f"downstream unavailable: {date_str}")
+
+    monkeypatch.setattr(cn_fetcher, "_fetch_cn_pledge_ratio_snapshot", _boom)
+
+    pledge_ratio, note = cn_fetcher._safe_fetch_cn_pledge_ratio("300124")
+
+    assert pledge_ratio is None
+    assert note is not None
+    assert "股权质押比例补充失败" in note
+    assert "20260509" in note
 
 
 def test_manual_supplement_helpers_resolve_and_apply_shared_logic(tmp_path):
@@ -2535,6 +2580,11 @@ def test_fetch_cn_fundamental_snapshot_builds_snapshot(monkeypatch):
     monkeypatch.setattr(cn_fetcher, "_fetch_cn_financial_benefit_df", lambda symbol: benefit_df)
     monkeypatch.setattr(
         cn_fetcher,
+        "_safe_fetch_cn_pledge_ratio",
+        lambda symbol, reference=None: (34.2, "股权质押比例来自东方财富质押统计(20260516)"),
+    )
+    monkeypatch.setattr(
+        cn_fetcher,
         "_fetch_cn_valuation_series",
         lambda symbol, indicator, period="近五年": {
             "市盈率(TTM)": pe_series,
@@ -2558,6 +2608,7 @@ def test_fetch_cn_fundamental_snapshot_builds_snapshot(monkeypatch):
     assert result.snapshot.pb_percentile_5y is not None
     assert result.snapshot.deduct_net_profit_growth == 25.0
     assert result.snapshot.goodwill_to_equity == 0.05
+    assert result.snapshot.pledge_ratio == 34.2
     assert result.snapshot.market_cap == 520.0
     assert result.snapshot.gross_margin == 47.0
     assert result.snapshot.gross_margin_trend == "improving"
@@ -2574,6 +2625,9 @@ def test_fetch_cn_fundamental_snapshot_builds_snapshot(monkeypatch):
     assert result.field_sources["inventory_growth"] == "ths.debt"
     assert result.field_sources["interest_bearing_debt_growth"] == "derived.ths.debt"
     assert result.field_sources["peg"] == "derived.pe_ttm+net_profit_growth"
+    assert result.field_sources["deduct_net_profit_growth"] == "ths.benefit"
+    assert result.field_sources["goodwill_to_equity"] == "derived.ths.debt"
+    assert result.field_sources["pledge_ratio"] == "eastmoney.pledge_ratio_snapshot"
     assert result.field_sources["gross_margin"] == "ths.abstract"
     assert result.field_sources["gross_margin_trend"] == "derived.ths.abstract.gross_margin_history"
     assert result.field_sources["operating_cashflow_growth"] == "derived.ths.cash"
@@ -2583,6 +2637,7 @@ def test_fetch_cn_fundamental_snapshot_builds_snapshot(monkeypatch):
     assert result.field_sources["equity_multiplier"] == "derived.debt_to_asset"
     assert result.field_sources["asset_turnover"] == "derived.roe+net_margin+debt_to_asset"
     assert any("gross_margin_trend is derived" in item for item in result.assumptions)
+    assert any("股权质押比例来自东方财富质押统计(20260516)" in item for item in result.assumptions)
     assert any("latest annual report period" in item for item in result.assumptions)
 
 

@@ -114,6 +114,7 @@
 - `roe_3y_cv`: 近 3 年 ROE 变异系数
 - `dupont_driver`: ROE 驱动类型，例如 `margin_turnover`、`mixed`、`leverage`
 - `goodwill_to_equity`: 商誉 / 归母净资产（A 股商誉减值风险敞口信号，来自 THS 资产负债表）
+- `pledge_ratio`: 股权质押比例（百分比；东方财富质押统计，命中快照但无标的时按 0 处理）
 - `gross_margin`: 毛利率
 - `net_margin`: 净利率
 - `revenue_growth`: 营收同比增速
@@ -418,11 +419,14 @@
 - `pe_ttm <= 0` 或 `peg >= 2.0`
 - `goodwill_to_equity > 0.3`（商誉占净资产偏高 → 减值敞口；`> 0.5` 升级为红线）
 - `net_profit_growth > 0` 且 `deduct_net_profit_growth < 0`（归母增长但扣非下滑 → 利润质量背离）
+- `pledge_ratio > 50`（股权质押比例偏高 → 控制权与平仓风险；`> 70` 升级为红线）
 
 > 后两条已作为自动化规则 `goodwill_impairment_risk` / `earnings_quality_divergence` 落地，
 > 统一注入全部 A 股非金融子模型（科技 / 制造 / 公用 / 能源）；金融子模型不含商誉与扣非背离的
 > 典型风险，因此不纳入这组通用规则。扣非增速与归母增速存在口径差异（小数 vs 百分比），
 > 背离规则按「符号判定」实现，与具体量纲无关。
+
+> `pledge_ratio_high` 也已纳入同一组 A 股非金融通用自动化规则：`50~70` 记风险，`>70` 记红线。
 
 这样可以避免“某些维度得分尚可，但关键财务质量明显恶化”被总分掩盖。
 

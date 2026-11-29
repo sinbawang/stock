@@ -195,6 +195,18 @@ def _earnings_quality_divergence(snapshot: FundamentalSnapshot) -> Optional[Trig
     return None
 
 
+def _pledge_ratio_high(snapshot: FundamentalSnapshot) -> Optional[TriggeredRule]:
+    if snapshot.pledge_ratio is not None and snapshot.pledge_ratio > 50.0:
+        severity = "red_flag" if snapshot.pledge_ratio > 70.0 else "risk"
+        return TriggeredRule(
+            rule_id="pledge_ratio_high",
+            severity=severity,
+            message="股权质押比例偏高，控制权与平仓风险上升。",
+            automated=True,
+        )
+    return None
+
+
 RULE_HANDLERS: Dict[str, Callable[[FundamentalSnapshot], Optional[TriggeredRule]]] = {
     "ocf_profit_history_low": _ocf_profit_history_low,
     "inventory_pressure_single_period": _inventory_pressure_single_period,
@@ -211,6 +223,7 @@ RULE_HANDLERS: Dict[str, Callable[[FundamentalSnapshot], Optional[TriggeredRule]
     "commodity_sensitivity_high": _commodity_sensitivity_high,
     "goodwill_impairment_risk": _goodwill_impairment_risk,
     "earnings_quality_divergence": _earnings_quality_divergence,
+    "pledge_ratio_high": _pledge_ratio_high,
 }
 
 

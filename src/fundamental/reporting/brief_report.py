@@ -35,6 +35,7 @@ COMMON_METRIC_DISPLAY_NAMES = {
     "net_profit_growth": "净利增速",
     "deduct_net_profit_growth": "扣非净利增速",
     "goodwill_to_equity": "商誉/净资产",
+    "pledge_ratio": "股权质押比例",
     "accounts_receivable_growth": "应收增速",
     "inventory_growth": "存货增速",
     "asset_turnover": "资产周转率",

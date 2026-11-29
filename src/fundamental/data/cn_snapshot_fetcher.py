@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from functools import lru_cache
 import os
 from typing import Optional
 
@@ -151,6 +152,77 @@ def _fetch_cn_dividend_history_df(symbol: str) -> pd.DataFrame:
     import akshare as ak  # type: ignore
 
     return ak.stock_dividend_cninfo(symbol=symbol)
+
+
+@lru_cache(maxsize=8)
+def _fetch_cn_pledge_ratio_snapshot(date_str: str) -> pd.DataFrame:
+    """某交易日全市场个股质押比例快照（按日缓存，避免逐标的重复抓取全市场表）。"""
+    _clear_proxy_env()
+    import akshare as ak  # type: ignore
+
+    return ak.stock_gpzy_pledge_ratio_em(date=date_str)
+
+
+def _recent_pledge_candidate_dates(reference: Optional[date] = None, weeks: int = 8) -> list[str]:
+    """股权质押数据按周（通常周五）披露：回溯最近若干个周五作为候选抓取日。"""
+    anchor = reference or date.today()
+    # 对齐到不晚于 anchor 的最近一个周五（weekday()==4）。
+    offset = (anchor.weekday() - 4) % 7
+    latest_friday = anchor - timedelta(days=offset)
+    return [(latest_friday - timedelta(weeks=index)).strftime("%Y%m%d") for index in range(weeks)]
+
+
+def _safe_fetch_cn_pledge_ratio(symbol: str, reference: Optional[date] = None) -> tuple[Optional[float], Optional[str]]:
+    """返回 (质押比例%, 口径说明)。全失败返回 None；标的不在质押表内视为 0（无质押）。"""
+    last_error: Optional[str] = None
+    for date_str in _recent_pledge_candidate_dates(reference):
+        try:
+            snapshot_df = _fetch_cn_pledge_ratio_snapshot(date_str)
+        except Exception as exc:  # noqa: BLE001 - 质押是补充信号，抓取失败不得中断基本面快照
+            last_error = f"{type(exc).__name__}: {exc}"
+            continue
+        if snapshot_df is None or snapshot_df.empty:
+            continue
+        row = _row_for_cn_code(snapshot_df, symbol, ("股票代码",))
+        if row is not None:
+            pledge_ratio = _coerce_float(row.get("质押比例"))
+            if pledge_ratio is not None:
+                return pledge_ratio, f"股权质押比例来自东方财富质押统计({date_str})"
+        # 质押表只收录“存在质押”的个股；命中当日快照但无该标的，视为无质押。
+        return 0.0, f"标的未出现在 {date_str} 质押统计中，按无质押(0)处理"
+    note = "股权质押比例补充失败" + (f": {last_error}" if last_error else "：近期均无可用质押统计")
+    return None, note
+
+
+def _normalize_cn_code_value(value: object) -> str:
+    if value is None or value is pd.NA or isinstance(value, bool):
+        return ""
+    if isinstance(value, float):
+        if np.isnan(value) or not value.is_integer():
+            return ""
+        return str(int(value)).zfill(6)
+    if isinstance(value, int):
+        return str(value).zfill(6)
+    text = str(value).strip().upper()
+    if not text:
+        return ""
+    if text.endswith(".0") and text[:-2].isdigit():
+        text = text[:-2]
+    if text.startswith(("SH", "SZ", "BJ")):
+        text = text[2:]
+    return text.zfill(6) if text.isdigit() else ""
+
+
+def _row_for_cn_code(df: pd.DataFrame, symbol: str, columns: tuple[str, ...]) -> Optional[pd.Series]:
+    normalized_symbol = _normalize_cn_symbol(symbol)
+    for column in columns:
+        if column not in df.columns:
+            continue
+        normalized_codes = df[column].map(_normalize_cn_code_value)
+        matches = df[normalized_codes == normalized_symbol]
+        if not matches.empty:
+            return matches.iloc[0]
+    return None
 
 
 def _fetch_cn_daily_price_df(symbol: str) -> pd.DataFrame:
@@ -750,6 +822,7 @@ def fetch_cn_fundamental_snapshot(
     goodwill_to_equity = None
     if goodwill_value is not None and parent_equity_value not in (None, 0) and parent_equity_value > 0:
         goodwill_to_equity = round(goodwill_value / parent_equity_value, 4)
+    pledge_ratio, pledge_note = _safe_fetch_cn_pledge_ratio(code)
     interest_bearing_debt_growth = None
     if _should_include_interest_bearing_debt_growth(code):
         interest_bearing_debt_growth = _derive_interest_bearing_debt_growth(debt_df, annual_only=annual_only)
@@ -775,6 +848,8 @@ def fetch_cn_fundamental_snapshot(
         assumptions.append("deduct_net_profit_growth comes from the THS benefit table ex-nonrecurring net profit YoY, rescaled to percent.")
     if goodwill_to_equity is not None:
         assumptions.append("goodwill_to_equity = THS balance-sheet goodwill / parent-holder equity total.")
+    if pledge_note:
+        assumptions.append(pledge_note)
     for valuation_fetch_error in (pe_fetch_error, pb_fetch_error, market_cap_fetch_error):
         if valuation_fetch_error:
             assumptions.append(valuation_fetch_error)
@@ -811,6 +886,7 @@ def fetch_cn_fundamental_snapshot(
         net_profit_growth=latest_net_profit_growth,
         deduct_net_profit_growth=deduct_net_profit_growth,
         goodwill_to_equity=goodwill_to_equity,
+        pledge_ratio=pledge_ratio,
         gross_margin=latest_gross_margin,
         gross_margin_trend=gross_margin_trend,
         net_margin=net_margin,
@@ -939,6 +1015,9 @@ def fetch_cn_fundamental_snapshot(
             "equity_multiplier": "derived.debt_to_asset",
             "revenue_growth": "ths.abstract",
             "net_profit_growth": "ths.abstract",
+            "deduct_net_profit_growth": "ths.benefit",
+            "goodwill_to_equity": "derived.ths.debt",
+            "pledge_ratio": "eastmoney.pledge_ratio_snapshot",
             "gross_margin": "ths.abstract",
             "gross_margin_trend": "derived.ths.abstract.gross_margin_history",
             "net_margin": "derived.net_profit+revenue",

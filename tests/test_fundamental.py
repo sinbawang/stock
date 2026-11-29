@@ -1076,6 +1076,28 @@ def test_analyze_snapshot_flags_earnings_quality_divergence():
     assert any("扣非" in risk for risk in result.risks)
 
 
+def test_analyze_snapshot_flags_pledge_ratio_high():
+    snapshot = make_industrial_snapshot(pledge_ratio=55.0)
+
+    result = analyze_snapshot(snapshot, "industrial_automation_v1")
+
+    triggered_rule_ids = {rule.rule_id for rule in result.triggered_rules}
+    pledge_rule = next(rule for rule in result.triggered_rules if rule.rule_id == "pledge_ratio_high")
+    assert "pledge_ratio_high" in triggered_rule_ids
+    assert pledge_rule.severity == "risk"
+    assert any("质押" in risk for risk in result.risks)
+
+
+def test_analyze_snapshot_pledge_ratio_high_red_flag_when_extreme():
+    snapshot = make_industrial_snapshot(pledge_ratio=72.0)
+
+    result = analyze_snapshot(snapshot, "industrial_automation_v1")
+
+    pledge_rule = next(rule for rule in result.triggered_rules if rule.rule_id == "pledge_ratio_high")
+    assert pledge_rule.severity == "red_flag"
+    assert result.red_flag is True
+
+
 def test_analyze_snapshot_no_earnings_quality_divergence_when_both_positive():
     snapshot = make_industrial_snapshot(net_profit_growth=28.0, deduct_net_profit_growth=24.0)
 
@@ -1084,6 +1106,7 @@ def test_analyze_snapshot_no_earnings_quality_divergence_when_both_positive():
     triggered_rule_ids = {rule.rule_id for rule in result.triggered_rules}
     assert "earnings_quality_divergence" not in triggered_rule_ids
     assert "goodwill_impairment_risk" not in triggered_rule_ids
+    assert "pledge_ratio_high" not in triggered_rule_ids
 
 
 def test_render_scorecard_text_outputs_readable_summary():
