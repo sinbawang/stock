@@ -292,6 +292,74 @@ def test_cn_institutional_hint_uses_order_structure_and_margin_not_northbound() 
     assert "northbound_holding_change" not in scorecard.missing_metrics
 
 
+def test_cn_dragon_tiger_net_sell_adds_institutional_risk() -> None:
+    buy_snapshot = CapitalFlowSnapshot(
+        symbol="300124",
+        name="汇川技术",
+        market="CN",
+        trade_date=date(2026, 5, 24),
+        source="manual",
+        updated_at=datetime(2026, 5, 24, 12, 0, 0),
+        dragon_tiger_net_buy=60_000_000,
+    )
+    sell_snapshot = buy_snapshot.model_copy(update={"dragon_tiger_net_buy": -60_000_000})
+
+    buy_card = analyze_capital_flow_snapshot(buy_snapshot)
+    sell_card = analyze_capital_flow_snapshot(sell_snapshot)
+
+    buy_dim = next(item for item in buy_card.dimension_scores if item.dimension == "institutional_hint")
+    sell_dim = next(item for item in sell_card.dimension_scores if item.dimension == "institutional_hint")
+
+    assert any(rule.rule_id == "dragon_tiger_net_buy_positive" for rule in buy_dim.passed_rules)
+    assert any(rule.rule_id == "dragon_tiger_net_buy_negative" for rule in sell_dim.failed_rules)
+    assert sell_dim.score < buy_dim.score
+
+
+def test_cn_block_trade_discount_adds_overheat_risk() -> None:
+    discount_snapshot = CapitalFlowSnapshot(
+        symbol="300124",
+        name="汇川技术",
+        market="CN",
+        trade_date=date(2026, 5, 24),
+        source="manual",
+        updated_at=datetime(2026, 5, 24, 12, 0, 0),
+        block_trade_flag=True,
+        block_trade_turnover=40_000_000,
+        block_trade_premium_ratio=-0.08,
+    )
+
+    scorecard = analyze_capital_flow_snapshot(discount_snapshot)
+    overheat_dimension = next(item for item in scorecard.dimension_scores if item.dimension == "overheat_risk")
+
+    assert any(rule.rule_id == "block_trade_discount" for rule in overheat_dimension.failed_rules)
+    assert any(rule.rule_id == "block_trade_discount" for rule in scorecard.triggered_rules)
+
+
+def test_cn_financing_and_inflow_intensity_boost_scores() -> None:
+    base_snapshot = CapitalFlowSnapshot(
+        symbol="300124",
+        name="汇川技术",
+        market="CN",
+        trade_date=date(2026, 5, 24),
+        source="manual",
+        updated_at=datetime(2026, 5, 24, 12, 0, 0),
+        main_net_inflow=90_000_000,
+    )
+    intensity_snapshot = base_snapshot.model_copy(
+        update={
+            "main_inflow_turnover_ratio": 0.05,
+            "financing_buy_ratio": 0.12,
+        }
+    )
+
+    base_card = analyze_capital_flow_snapshot(base_snapshot)
+    intensity_card = analyze_capital_flow_snapshot(intensity_snapshot)
+
+    assert any(rule.rule_id == "main_inflow_intensity_strong" for rule in intensity_card.triggered_rules)
+    assert any(rule.rule_id == "financing_buy_active" for rule in intensity_card.triggered_rules)
+    assert intensity_card.total_score > base_card.total_score
+
+
 def test_hk_scorecard_strong_sample_reaches_a_rating() -> None:
     snapshot = CapitalFlowSnapshot(
         symbol="00700",
@@ -501,12 +569,13 @@ def test_fetch_cn_capital_flow_snapshot_maps_institutional_and_event_fields(monk
     )
     dragon_tiger_df = pd.DataFrame(
         [
-            {"代码": "300124", "上榜日": "2026-05-20"},
+            {"代码": "300124", "上榜日": "2026-05-20", "龙虎榜净买额": 60_000_000, "净买额占总成交比": 8.0},
         ]
     )
     block_trade_df = pd.DataFrame(
         [
-            {"证券代码": "300124", "交易日期": "2026-05-20"},
+            {"证券代码": "300124", "交易日期": "2026-05-20", "成交额": 30_000_000, "折溢率": -0.08},
+            {"证券代码": "300124", "交易日期": "2026-05-20", "成交额": 10_000_000, "折溢率": 0.0},
         ]
     )
 
@@ -542,9 +611,19 @@ def test_fetch_cn_capital_flow_snapshot_maps_institutional_and_event_fields(monk
 
     assert snapshot.northbound_holding_change == 18_000_000
     assert snapshot.margin_balance_change == 20_000_000
+    assert snapshot.financing_buy == 80_000_000
     assert snapshot.volume_ratio == 18_000_000 / 15_000_000
     assert snapshot.dragon_tiger_flag is True
     assert snapshot.block_trade_flag is True
+    # 龙虎榜升级为带符号净买额，大宗聚合成交额并按成交额加权折溢率。
+    assert snapshot.dragon_tiger_net_buy == 60_000_000
+    assert snapshot.dragon_tiger_net_buy_ratio == 8.0
+    assert snapshot.block_trade_turnover == 40_000_000
+    assert snapshot.block_trade_premium_ratio == (30_000_000 * -0.08) / 40_000_000
+    # 衍生强度：主力净流入/成交额、融资买入/成交额。
+    assert snapshot.turnover == 200_000_000
+    assert snapshot.main_inflow_turnover_ratio == snapshot.main_net_inflow / 200_000_000
+    assert snapshot.financing_buy_ratio == 80_000_000 / 200_000_000
     assert snapshot.notes is not None
     assert "北向持股变化来自东方财富沪深港通个股明细" in snapshot.notes
     assert "融资余额变化来自交易所融资融券明细" in snapshot.notes

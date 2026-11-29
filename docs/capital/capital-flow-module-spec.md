@@ -107,7 +107,20 @@ A 股资金流字段：
 - `medium_order_net_inflow`: 中单净流入
 - `small_order_net_inflow`: 小单净流入
 - `margin_balance_change`: 融资余额变化
+- `financing_buy`: 当日融资买入额（来自交易所融资融券明细）
+- `financing_buy_ratio`: 融资买入额 / 当日成交额，衡量杠杆资金参与强度
+- `main_inflow_turnover_ratio`: 主力净流入 / 当日成交额，做市值归一化的资金强度
+- `dragon_tiger_net_buy`: 龙虎榜席位净买额（当日同一标的多行汇总；替代原布尔事件标记，`dragon_tiger_flag` 仍保留）
+- `dragon_tiger_net_buy_ratio`: 龙虎榜净买额占总成交比（%，多行取均值）
+- `block_trade_turnover`: 当日大宗交易成交额合计
+- `block_trade_premium_ratio`: 大宗交易折溢率（按成交额加权，小数；负值=折价）
 - `northbound_holding_change`: 北向持股变化（注：北向个股日频持股明细自 2024-08-19 起停止公开披露，V1 评分已不再依赖该字段，缺失时按设计显示为缺失而非 0）
+
+> 龙虎榜 / 大宗交易补充：原实现仅把「是否上榜 / 是否成交」落为布尔标记，已抓取的明细被丢弃。
+> 现从相同的东财龙虎榜明细（`龙虎榜净买额` / `净买额占总成交比`）与大宗明细（`成交额` / `折溢率`）
+> 提取带符号量级，`institutional_hint` 使用龙虎榜净买额方向、`overheat_risk` 使用大宗折价（≤ -5%）
+> 作为抛压线索；`financing_buy_ratio ≥ 8%`、`main_inflow_turnover_ratio ≥ ±3%` 作为机构/强度加减分。
+> 这些精细化规则仅在对应字段存在时参与评分，缺失时维度分与旧口径一致。
 
 港股资金流字段：
 

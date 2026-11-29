@@ -625,6 +625,18 @@ def _row_for_cn_symbol(df: pd.DataFrame, symbol: str, columns: tuple[str, ...]) 
     return None
 
 
+def _rows_for_cn_symbol(df: pd.DataFrame, symbol: str, columns: tuple[str, ...]) -> pd.DataFrame:
+    """返回某标的在当日的所有匹配行（大宗交易同一标的可能有多笔成交）。"""
+    normalized_symbol = _normalize_cn_symbol(symbol)
+    for column in columns:
+        if column not in df.columns:
+            continue
+        matches = df[df[column].map(_normalize_cn_code) == normalized_symbol]
+        if not matches.empty:
+            return matches
+    return df.iloc[0:0]
+
+
 def _fetch_cn_daily_dataset_with_cache(
     *,
     dataset: str,
@@ -707,7 +719,7 @@ def _safe_margin_balance_change(
     target_date: date,
     cache_dir: Path,
     use_cache: bool,
-) -> tuple[Optional[float], Optional[str], Optional[str]]:
+) -> tuple[Optional[float], Optional[float], Optional[str], Optional[str]]:
     fetcher = _margin_detail_fetcher(symbol)
     code_columns = ("标的证券代码", "证券代码")
     balance_columns = ("融资余额",)
@@ -741,10 +753,11 @@ def _safe_margin_balance_change(
             break
 
     if not matched_rows:
-        return None, "；".join(warnings) if warnings else "融资融券明细未找到标的", None
+        return None, None, "；".join(warnings) if warnings else "融资融券明细未找到标的", None
 
     current_date, current_row, current_dataset = matched_rows[0]
     current_balance = next((_coerce_float(current_row.get(column)) for column in balance_columns if column in current_row.index), None)
+    financing_buy = next((_coerce_float(current_row.get(column)) for column in buy_columns if column in current_row.index), None)
 
     if len(matched_rows) >= 2:
         previous_date, previous_row, _ = matched_rows[1]
@@ -753,56 +766,113 @@ def _safe_margin_balance_change(
             note = f"融资余额变化来自交易所融资融券明细({current_date.isoformat()} 对比 {previous_date.isoformat()})"
             if warnings:
                 note = f"{note}；" + "；".join(warnings)
-            return current_balance - previous_balance, note, f"margin_detail:{current_dataset}:{current_date.isoformat()}"
+            return current_balance - previous_balance, financing_buy, note, f"margin_detail:{current_dataset}:{current_date.isoformat()}"
 
-    buy_amount = next((_coerce_float(current_row.get(column)) for column in buy_columns if column in current_row.index), None)
+    buy_amount = financing_buy
     repay_amount = next((_coerce_float(current_row.get(column)) for column in repay_columns if column in current_row.index), None)
     if buy_amount is not None and repay_amount is not None:
         note = f"融资余额变化缺少前一交易日余额，使用 {current_date.isoformat()} 融资买入额-融资偿还额近似"
         if warnings:
             note = f"{note}；" + "；".join(warnings)
-        return buy_amount - repay_amount, note, f"margin_detail:{current_dataset}:{current_date.isoformat()}"
+        return buy_amount - repay_amount, buy_amount, note, f"margin_detail:{current_dataset}:{current_date.isoformat()}"
 
     note = "融资融券明细存在，但缺少足够字段计算融资余额变化"
     if warnings:
         note = f"{note}；" + "；".join(warnings)
-    return None, note, None
+    return None, buy_amount, note, None
 
 
-def _safe_daily_event_flag(
+def _safe_dragon_tiger_metrics(
     *,
     symbol: str,
     trade_date: date,
-    dataset: str,
-    label: str,
-    source_name: str,
-    fetcher: Callable[[date], pd.DataFrame],
-    code_columns: tuple[str, ...],
     cache_dir: Path,
     use_cache: bool,
-) -> tuple[bool, Optional[str], Optional[str]]:
+) -> tuple[Optional[float], Optional[float], bool, Optional[str], Optional[str]]:
+    """龙虎榜：返回席位净买额与净买额占总成交比（%），并保留是否上榜标记。"""
     try:
         df, dated_dataset, cache_warning = _fetch_cn_daily_dataset_with_cache(
-            dataset=dataset,
+            dataset=DRAGON_TIGER_CACHE_DATASET,
             trade_date=trade_date,
-            fetcher=lambda: fetcher(trade_date),
-            label=label,
+            fetcher=lambda: _fetch_cn_dragon_tiger_detail_df(trade_date),
+            label="龙虎榜",
             cache_dir=cache_dir,
             use_cache=use_cache,
         )
     except Exception as exc:
-        return False, f"{label}补充失败: {exc}", None
+        return None, None, False, f"龙虎榜补充失败: {exc}", None
 
-    row = _row_for_cn_symbol(df, symbol, code_columns)
-    if row is None:
-        if cache_warning:
-            return False, cache_warning, None
-        return False, None, None
+    rows = _rows_for_cn_symbol(df, symbol, ("代码",))
+    if rows.empty:
+        return None, None, False, cache_warning, None
 
-    note = f"出现{label}事件"
+    net_buy_values = [
+        value
+        for value in (_coerce_float(item) for item in rows.get("龙虎榜净买额", pd.Series(dtype=float)).tolist())
+        if value is not None
+    ]
+    ratio_values = [
+        value
+        for value in (_coerce_float(item) for item in rows.get("净买额占总成交比", pd.Series(dtype=float)).tolist())
+        if value is not None
+    ]
+    net_buy = sum(net_buy_values) if net_buy_values else None
+    net_buy_ratio = (sum(ratio_values) / len(ratio_values)) if ratio_values else None
+
+    note = "出现龙虎榜事件"
+    if net_buy is not None:
+        note = f"{note}，龙虎榜净买额 {net_buy:.0f}"
     if cache_warning:
         note = f"{note}；{cache_warning}"
-    return True, note, f"{source_name}:{dated_dataset}:{trade_date.isoformat()}"
+    return net_buy, net_buy_ratio, True, note, f"eastmoney.lhb_detail:{dated_dataset}:{trade_date.isoformat()}"
+
+
+def _safe_block_trade_metrics(
+    *,
+    symbol: str,
+    trade_date: date,
+    cache_dir: Path,
+    use_cache: bool,
+) -> tuple[Optional[float], Optional[float], bool, Optional[str], Optional[str]]:
+    """大宗交易：返回当日成交额合计与成交额加权折溢率（小数），并保留是否成交标记。"""
+    try:
+        df, dated_dataset, cache_warning = _fetch_cn_daily_dataset_with_cache(
+            dataset=BLOCK_TRADE_CACHE_DATASET,
+            trade_date=trade_date,
+            fetcher=lambda: _fetch_cn_block_trade_detail_df(trade_date),
+            label="大宗交易",
+            cache_dir=cache_dir,
+            use_cache=use_cache,
+        )
+    except Exception as exc:
+        return None, None, False, f"大宗交易补充失败: {exc}", None
+
+    rows = _rows_for_cn_symbol(df, symbol, ("证券代码",))
+    if rows.empty:
+        return None, None, False, cache_warning, None
+
+    turnovers = [_coerce_float(item) for item in rows.get("成交额", pd.Series(dtype=float)).tolist()]
+    premiums = [_coerce_float(item) for item in rows.get("折溢率", pd.Series(dtype=float)).tolist()]
+    total_turnover = sum(value for value in turnovers if value is not None) or None
+
+    weighted_premium: Optional[float] = None
+    paired = [
+        (turnover, premium)
+        for turnover, premium in zip(turnovers, premiums)
+        if turnover is not None and turnover > 0 and premium is not None
+    ]
+    weight_sum = sum(turnover for turnover, _ in paired)
+    if paired and weight_sum > 0:
+        weighted_premium = sum(turnover * premium for turnover, premium in paired) / weight_sum
+
+    note = "出现大宗交易事件"
+    if total_turnover is not None:
+        note = f"{note}，大宗成交额 {total_turnover:.0f}"
+    if weighted_premium is not None:
+        note = f"{note}，折溢率 {weighted_premium:.4f}"
+    if cache_warning:
+        note = f"{note}；{cache_warning}"
+    return total_turnover, weighted_premium, True, note, f"eastmoney.block_trade:{dated_dataset}:{trade_date.isoformat()}"
 
 
 def _rolling_sum_until(df: pd.DataFrame, target_date: date, column: str, periods: int) -> Optional[float]:
@@ -891,7 +961,7 @@ def fetch_cn_capital_flow_snapshot(
     if northbound_note:
         notes_parts.append(northbound_note)
 
-    margin_balance_change, margin_note, margin_ref = _safe_margin_balance_change(
+    margin_balance_change, financing_buy, margin_note, margin_ref = _safe_margin_balance_change(
         symbol=normalized_symbol,
         target_date=resolved_trade_date,
         cache_dir=Path(cache_dir),
@@ -900,28 +970,30 @@ def fetch_cn_capital_flow_snapshot(
     if margin_note:
         notes_parts.append(margin_note)
 
-    dragon_tiger_flag, dragon_tiger_note, dragon_tiger_ref = _safe_daily_event_flag(
+    (
+        dragon_tiger_net_buy,
+        dragon_tiger_net_buy_ratio,
+        dragon_tiger_flag,
+        dragon_tiger_note,
+        dragon_tiger_ref,
+    ) = _safe_dragon_tiger_metrics(
         symbol=normalized_symbol,
         trade_date=resolved_trade_date,
-        dataset=DRAGON_TIGER_CACHE_DATASET,
-        label="龙虎榜",
-        source_name="eastmoney.lhb_detail",
-        fetcher=_fetch_cn_dragon_tiger_detail_df,
-        code_columns=("代码",),
         cache_dir=Path(cache_dir),
         use_cache=use_cache,
     )
     if dragon_tiger_note:
         notes_parts.append(dragon_tiger_note)
 
-    block_trade_flag, block_trade_note, block_trade_ref = _safe_daily_event_flag(
+    (
+        block_trade_turnover,
+        block_trade_premium_ratio,
+        block_trade_flag,
+        block_trade_note,
+        block_trade_ref,
+    ) = _safe_block_trade_metrics(
         symbol=normalized_symbol,
         trade_date=resolved_trade_date,
-        dataset=BLOCK_TRADE_CACHE_DATASET,
-        label="大宗交易",
-        source_name="eastmoney.block_trade",
-        fetcher=_fetch_cn_block_trade_detail_df,
-        code_columns=("证券代码",),
         cache_dir=Path(cache_dir),
         use_cache=use_cache,
     )
@@ -943,6 +1015,15 @@ def fetch_cn_capital_flow_snapshot(
     notes = "；".join(value for value in notes_parts if value)
     raw_payload_ref = "+".join(raw_payload_refs)
 
+    turnover_value = daily_metrics.get("turnover")
+    main_net_inflow_value = _coerce_float(flow_row.get("主力净流入-净额"))
+    main_inflow_turnover_ratio = None
+    if main_net_inflow_value is not None and turnover_value and turnover_value > 0:
+        main_inflow_turnover_ratio = main_net_inflow_value / turnover_value
+    financing_buy_ratio = None
+    if financing_buy is not None and turnover_value and turnover_value > 0:
+        financing_buy_ratio = financing_buy / turnover_value
+
     return CapitalFlowSnapshot(
         symbol=normalized_symbol,
         name=name,
@@ -950,11 +1031,11 @@ def fetch_cn_capital_flow_snapshot(
         trade_date=resolved_trade_date,
         source=f"{source}.cache" if flow_source.endswith(".cache") and ".cache" not in source else flow_source if flow_source.endswith(".fallback") else source,
         updated_at=datetime.now(),
-        turnover=daily_metrics.get("turnover"),
+        turnover=turnover_value,
         turnover_rate=daily_metrics.get("turnover_rate"),
         volume_ratio=daily_metrics.get("volume_ratio"),
         amount_ratio_5d=daily_metrics.get("amount_ratio_5d"),
-        main_net_inflow=_coerce_float(flow_row.get("主力净流入-净额")),
+        main_net_inflow=main_net_inflow_value,
         main_net_inflow_3d=_coerce_float(flow_row.get("主力净流入_3d_fallback"))
         or _rolling_sum_until(fund_flow_df, resolved_trade_date, "主力净流入-净额", 3),
         main_net_inflow_5d=_coerce_float(flow_row.get("主力净流入_5d_fallback"))
@@ -965,8 +1046,15 @@ def fetch_cn_capital_flow_snapshot(
         large_order_net_inflow=_coerce_float(flow_row.get("大单净流入-净额")),
         medium_order_net_inflow=_coerce_float(flow_row.get("中单净流入-净额")),
         small_order_net_inflow=_coerce_float(flow_row.get("小单净流入-净额")),
+        main_inflow_turnover_ratio=main_inflow_turnover_ratio,
         northbound_holding_change=northbound_holding_change,
         margin_balance_change=margin_balance_change,
+        financing_buy=financing_buy,
+        financing_buy_ratio=financing_buy_ratio,
+        dragon_tiger_net_buy=dragon_tiger_net_buy,
+        dragon_tiger_net_buy_ratio=dragon_tiger_net_buy_ratio,
+        block_trade_turnover=block_trade_turnover,
+        block_trade_premium_ratio=block_trade_premium_ratio,
         dragon_tiger_flag=dragon_tiger_flag,
         block_trade_flag=block_trade_flag,
         notes=notes,

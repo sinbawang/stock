@@ -117,6 +117,14 @@ def _score_flow_direction(snapshot: CapitalFlowSnapshot) -> CapitalFlowDimension
     if negatives:
         score -= min(10.0, negatives * 3.5)
         failed.append(_rule("flow_direction_negative", "risk", "关键资金指标出现净流出"))
+    # 主力净流入占成交额比做市值归一化：同样的净流入在小盘上信号更强。
+    if snapshot.main_inflow_turnover_ratio is not None:
+        if snapshot.main_inflow_turnover_ratio >= 0.03:
+            score += 2.0
+            passed.append(_rule("main_inflow_intensity_strong", "pass", "主力净流入占成交额比偏高"))
+        elif snapshot.main_inflow_turnover_ratio <= -0.03:
+            score -= 2.0
+            failed.append(_rule("main_inflow_intensity_weak", "risk", "主力净流出占成交额比偏高"))
     return _build_dimension("flow_direction", score, "按关键资金流正负方向评分", metrics, passed, failed)
 
 
@@ -219,6 +227,19 @@ def _score_institutional_hint(snapshot: CapitalFlowSnapshot) -> CapitalFlowDimen
     if any_positive(*positive_inputs):
         score += 8.0
         passed.append(_rule("institutional_channel_positive", "pass", "通道或杠杆资金出现正向变化"))
+    if snapshot.market != "HK":
+        # 龙虎榜席位净买额与融资买入强度是 A 股可持续获取的机构线索；
+        # 仅在字段存在时参与评分，缺失时保持既有维度分不变。
+        if snapshot.dragon_tiger_net_buy is not None:
+            if snapshot.dragon_tiger_net_buy > 0:
+                score += 4.0
+                passed.append(_rule("dragon_tiger_net_buy_positive", "pass", "龙虎榜席位净买入"))
+            elif snapshot.dragon_tiger_net_buy < 0:
+                score -= 4.0
+                failed.append(_rule("dragon_tiger_net_buy_negative", "risk", "龙虎榜席位净卖出"))
+        if snapshot.financing_buy_ratio is not None and snapshot.financing_buy_ratio >= 0.08:
+            score += 3.0
+            passed.append(_rule("financing_buy_active", "pass", "融资买入占成交额比偏高，杠杆资金活跃"))
     if snapshot.short_sell_ratio is not None:
         if snapshot.short_sell_ratio >= 20:
             score -= 6.0
@@ -245,7 +266,11 @@ def _score_overheat_risk(snapshot: CapitalFlowSnapshot) -> CapitalFlowDimensionS
     if snapshot.volume_ratio is not None and snapshot.volume_ratio >= thresholds["volume_overheat"]:
         score -= 5.0
         failed.append(_rule("volume_ratio_extreme", "risk", "量比极端放大"))
-    if snapshot.dragon_tiger_flag or snapshot.block_trade_flag:
+    # 大宗交易折价成交（买方要求明显折扣）通常指向潜在抛压，比单纯事件标记更有分辨力。
+    if snapshot.block_trade_premium_ratio is not None and snapshot.block_trade_premium_ratio <= -0.05:
+        score -= 4.0
+        failed.append(_rule("block_trade_discount", "risk", "大宗交易折价成交，存在抛压线索"))
+    elif snapshot.dragon_tiger_flag or snapshot.block_trade_flag:
         score -= 3.0
         failed.append(_rule("event_disturbance", "warning", "存在龙虎榜或大宗交易等事件扰动"))
     if not failed:
