@@ -25,7 +25,7 @@ for _extra in (SRC, SCRIPTS):
 
 from chanlun.analysis import analyze_chanlun_signals  # noqa: E402
 from chanlun.analysis import build_lower_timeframe_precision_entry  # noqa: E402
-from chanlun.bi import identify_bis  # noqa: E402
+from chanlun.bi import BiDirection, identify_bis  # noqa: E402
 from chanlun.data import read_bars_from_csv  # noqa: E402
 from chanlun.data.cleaner import clean_bars  # noqa: E402
 from chanlun.fractal import filter_consecutive_fractals, identify_fractals  # noqa: E402
@@ -485,6 +485,52 @@ def test_precision_third_class_confirmed_stays_unobserved_after_segment_fix() ->
     """
     assert PRECISION_BAR_CARDS == ()
     assert "third_class_confirmed" not in {c["small_to_large"] for c in PRECISION_BAR_CARDS}
+
+
+def test_000591_day_sell3_anchor_dropped_when_forming_segment_has_no_direction() -> None:
+    """端到端回归：方向不成立的回抽尾段不得再产出三卖（原 §3.7 卡片）。
+
+    000591 day `cutoff=535` 的冻结窗口里，前段 down 之后是 bi50-up（高 5.83）/
+    bi51-down / bi52-up（高 5.81）：第三笔未推进第一笔结束位置 → 三笔无方向，
+    按 71 课**不是** forming segment。
+
+    修复前（`6421c56^`）实测：线段层产出 `up 50-52`（`exhausted_confirmed_bis`），
+    卖点层据此发出 `sell3`@bi52（5.81，zs0，`leave_zs_then_rebound_fails_lower_edge`）；
+    修复后线段层不再起段，卖点层该点随之消失，买/卖点层无需任何补偿。
+    断言同时覆盖两层，防止把规则再挪回 analysis 层。
+    """
+    bars = clean_bars(read_bars_from_csv(str(frozen_csv("000591", "day"))))[:535]
+    norm = normalize_bars(bars)
+    fractals = filter_consecutive_fractals(identify_fractals(norm))
+    bis = identify_bis(fractals, norm, pending_reverse_mode="effective_only")
+
+    # 1) 冻结 fixture 里的真实三笔锚点（若窗口被重新冻结，本用例应显式失败）
+    tail = bis[50:53]
+    assert [bi.direction for bi in tail] == [
+        BiDirection.UP,
+        BiDirection.DOWN,
+        BiDirection.UP,
+    ]
+    assert float(tail[0].high) == pytest.approx(5.83)
+    assert float(tail[2].high) == pytest.approx(5.81)
+    assert float(tail[2].high) <= float(tail[0].high), "第三笔未推进首笔 → 三笔无方向"
+
+    # 2) 线段层：该起点不得成段
+    segments = identify_segments(
+        bis,
+        bootstrap_mode=SEGMENT_BOOTSTRAP_PREFER_EARLIER_START,
+        bootstrap_skip_confirmed_bis=0,
+        strict_segment_rules=True,
+    )
+    assert not [segment for segment in segments if segment.start_bi_id == 50], (
+        "无方向的三笔仍在起段：" + repr([(s.direction.value, s.start_bi_id, s.end_bi_id) for s in segments])
+    )
+
+    # 3) 卖点层：不再发该三卖
+    confirmed = _points_by_lifecycle("000591", "day", 535, "confirmed")
+    assert not [point for point in confirmed if point.get("point") == "sell3"], (
+        "线段层已不成段，卖点层仍在发 sell3：" + repr([(p.get("point"), p.get("signal_bi_id")) for p in confirmed])
+    )
 
 
 @pytest.mark.parametrize(
