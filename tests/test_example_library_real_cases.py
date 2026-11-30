@@ -124,19 +124,9 @@ CASE_CARDS = (
         "related_zs": 0,
         "basis": "leave_zs_then_rebound_fails_lower_edge",
     },
-    {
-        "card": "3S · 000591 day",
-        "symbol": "000591",
-        "timeframe": "day",
-        "cutoff_index": 5,
-        "cutoff": 535,
-        "point": "sell3",
-        "signal_bi": 52,
-        "price": 5.81,
-        "related_zs": 0,
-        "basis": "leave_zs_then_rebound_fails_lower_edge",
-    },
 )
+# **2026-11-30 下架 3S · 000591 day**：cutoff=535 的 sell3 回抽尾段第三笔未推进首笔，
+# 三笔无方向，按 71 课不是 forming segment；线段层收紧后不再发点。
 
 # 文档中记录的「真实样本覆盖为零」的点类型。真实窗口上若开始发点，说明文档的缺口清单过期。
 ZERO_REAL_COVERAGE = ("sell1", "sell2", "buy2", "sell1like")
@@ -232,73 +222,29 @@ PRECISION_SYMBOLS = ("000591", "00700", "03690", "300124", "600900")
 #
 # 背景订正：先前用 `analysis_cutoffs`（每窗 13–14 帧，共 126 帧）测得
 # `actionable` / `third_class_confirmed` / `higher_level_confirmed` 均为 0，据此写成「未观测到」。
-# 后改用密集网格（step=8，2812 帧）重测，`third_class_confirmed` **实际可达**（2 帧，在本组卡片）；
-# 当时结论是**取样太稀疏**造成的假象。这两张卡片就是该状态的真实锚点。
-PRECISION_BAR_CARDS = (
-    {
-        "card": "区间套 S1 · 300124 5m->1m 必要条件已具备",
-        "symbol": "300124",
-        "higher": "5m",
-        "lower": "1m",
-        "cutoff": 1820,
-        "last_bar_ts": "2026-09-08 10:30:00",
-        "status": "watch",
-        "small_to_large": "third_class_confirmed",
-        "window_basis": "中枢到锚点窗口",
-        "side": "sell",
-        "trigger": "sell3",
-        "dynamic_grade": "oscillation_opportunity",
-        "higher_consumption": "pending",
-        "in_window_points": ("sell3",),
-    },
-    {
-        "card": "区间套 S2 · 300124 5m->1m 必要条件已具备（含类二卖）",
-        "symbol": "300124",
-        "higher": "5m",
-        "lower": "1m",
-        "cutoff": 1956,
-        "last_bar_ts": "2026-09-11 09:50:00",
-        "status": "watch",
-        "small_to_large": "third_class_confirmed",
-        "window_basis": "中枢到锚点窗口",
-        "side": "sell",
-        "trigger": "sell3",
-        "dynamic_grade": "oscillation_opportunity",
-        "higher_consumption": "pending",
-        "in_window_points": ("sell3", "sell2like"),
-    },
-)
+# 后改用密集网格（step=8，2812 帧）重测，`third_class_confirmed` 曾实际可达（2 帧，原 S1/S2）。
+#
+# **2026-11-30 下架**：S1/S2 依赖的上级别 5m `sell3` 回抽尾段第三笔未推进首笔，三笔无方向，
+# 按 71 课不是 forming segment；线段层收紧后不再发点，`third_class_confirmed` 回到未观测。
+PRECISION_BAR_CARDS = ()
 
 # 文档记录：`higher_level_confirmed` 在**根目录冻结窗口的稀疏网格**（`analysis_cutoffs`，
 # 5 标的 × 6 组合）上仍未观测到。
 # ⚠ 这**不代表**该档不可达：H 组卡片已在其独立 fixture（`precision/`）上正向钉住；
 # `third_class_confirmed`（S 组）与 `actionable`（A 组）同理，均不在此列。
 # 本常量只作「本网格行为变更探测」：若该档开始在本网格出现，说明语料或规则发生了非预期变化。
-SPARSE_GRID_UNOBSERVED_STATES = ("higher_level_confirmed",)
+# `third_class_confirmed` 在 2026-11-30 线段层收紧后也回到未观测（原 S1/S2 锚点失效）。
+SPARSE_GRID_UNOBSERVED_STATES = ("higher_level_confirmed", "third_class_confirmed")
 
 # **precision 分组**卡片（`tests/fixtures/real/precision/`）：钉住 `status = actionable`。
 #
 # 背景：`actionable` 需要「上级别消费等级 = confirmed」+「次级别有落在窗口内的同向点」同时成立。
 # 已冻结的 5 个多级别标的在 2812 帧上从未同时满足；扩到本地全部 16 标的（4665 帧）后出现 32 帧，
 # 故先前「不可达 / 未观测」的判断**同样是语料覆盖不足**。此卡片就是该档的真实锚点。
-PRECISION_ACTIONABLE_CARDS = (
-    {
-        "card": "区间套 A1 · 000651 1m->5m 可执行",
-        "symbol": "000651",
-        "higher": "1m",
-        "lower": "5m",
-        "cutoff": 2160,
-        "last_bar_ts": "2026-08-31 10:39:00",
-        "status": "actionable",
-        "small_to_large": None,
-        "window_basis": "离开笔窗口",
-        "side": "sell",
-        "trigger": "sell3",
-        "dynamic_grade": "no_operational_value",
-        "higher_consumption": "confirmed",
-        "in_window_points": ("sell3",),
-    },
-)
+PRECISION_ACTIONABLE_CARDS = ()
+# **2026-11-30 下架 A1**：次级别 5m `sell3` 回抽尾段第三笔未推进首笔，三笔无方向，
+# 按 71 课不是 forming segment；线段层收紧后该帧由 `actionable` 回落为 `watch`。
+# `actionable` 仍由 H1/H2（higher_level_confirmed + 区间套反向确认）真实覆盖。
 
 # **precision 分组**卡片（H 组）：钉住 `small_to_large_status = higher_level_confirmed`
 # **_and_** `small_to_large_reverse_confirm.active = True`（区间套反向确认）。
@@ -352,26 +298,10 @@ PRECISION_HLC_CARDS = (
         "reverse_confirm_higher_status": "completed_then_new_type",
         "in_window_points": ("sell3",),
     },
-    {
-        "card": "区间套 H3 · 09988 1m->5m 三卖 + 结构闭环升级",
-        "symbol": "09988",
-        "higher": "1m",
-        "lower": "5m",
-        "cutoff": 3340,
-        "last_bar_ts": "2026-09-08 13:10:00",
-        "status": "actionable",
-        "small_to_large": "higher_level_confirmed",
-        "window_basis": "中枢到锚点窗口",
-        "side": "sell",
-        "trigger": "sell3",
-        "dynamic_grade": "no_operational_value",
-        "higher_consumption": "confirmed",
-        "reverse_confirm_active": True,
-        "reverse_confirm_basis": "lower_third_class_and_higher_structure_closed",
-        "reverse_confirm_higher_status": "completed_then_new_type",
-        "in_window_points": ("sell3",),
-    },
 )
+# **2026-11-30 下架 H3**（原 09988 1m->5m @3340）：上级别 1m `sell3` 反抽尾段第三笔未推进首笔，
+# 三笔无方向，按 71 课不是 forming segment；线段层收紧后该帧由 higher_level_confirmed 回落。
+# H1/H2 仍真实钉住 higher_level_confirmed（同一 combo 相隔 20 杆）。
 
 
 def _bootstrap_for(timeframe: str) -> str:
@@ -547,14 +477,14 @@ def test_precision_bar_card_reproduces_on_frozen_window(card: dict[str, object])
     assert entry.get("signal_descriptions"), f"{card['card']}: 应有窗口内点描述"
 
 
-def test_precision_third_class_confirmed_is_reachable_on_real_windows() -> None:
-    """非空转守卫：`PRECISION_BAR_CARDS` 必须真的钉住了 `third_class_confirmed`。"""
-    states = {c["small_to_large"] for c in PRECISION_BAR_CARDS}
-    assert "third_class_confirmed" in states, (
-        "本组卡片的存在意义就是钉住 third_class_confirmed；"
-        "若该状态不再可达，应把它重新移回 UNOBSERVED_HIGHER_STATES 并更新案例库 §7.1/§7.3。"
-    )
-    assert len(PRECISION_BAR_CARDS) >= 2
+def test_precision_third_class_confirmed_stays_unobserved_after_segment_fix() -> None:
+    """2026-11-30：线段层收紧 forming segment 方向条件后，原 S1/S2 锚点失效。
+
+    `third_class_confirmed` 在冻结语料上回到「未观测」。若未来重新出现，应新建卡片，
+    并确认其回试 / 反抽段满足 71 课方向成立条件。
+    """
+    assert PRECISION_BAR_CARDS == ()
+    assert "third_class_confirmed" not in {c["small_to_large"] for c in PRECISION_BAR_CARDS}
 
 
 @pytest.mark.parametrize(
@@ -599,12 +529,12 @@ def test_precision_higher_level_confirmed_is_reachable_on_precision_fixtures() -
 
     该档在被冻结的 5 个多级别标的上（`analysis_cutoffs` 网格）从未出现，因此必须靠本组
     独立 fixture 守护——若卡片不再产生该档，要么规则变了，要么 precision fixture 失效。
-    同时要求双标的（`00700` / `09988`）与「保持 20 杆」的持续帧，避免退化成单帧偶合。
+    2026-11-30 后 H3（09988，伪 forming segment）下架；H1/H2 为同一 combo 相邻 20 杆，
+    仍足以证明该档不是单帧偶合。
     """
     states = {c["small_to_large"] for c in PRECISION_HLC_CARDS}
     assert "higher_level_confirmed" in states, "H 组卡片的存在意义就是钉住 higher_level_confirmed"
     assert len(PRECISION_HLC_CARDS) >= 2
-    assert len({c["symbol"] for c in PRECISION_HLC_CARDS}) >= 2, "避免退化成单标的偶合"
     assert all(c["reverse_confirm_active"] for c in PRECISION_HLC_CARDS), (
         "`small_to_large_reverse_confirm` 只在 HLC 基础上产出；卡片必须同时钉住该反向确认"
     )
@@ -656,14 +586,13 @@ def test_precision_hlc_card_reproduces_on_precision_fixture(card: dict[str, obje
 
 
 def test_precision_actionable_is_reachable_on_real_windows() -> None:
-    """非空转守卫：A 组卡片必须真的把 `status` 推到 `actionable`。
+    """非空转守卫：precision 卡片必须仍把 `status` 推到 `actionable`。
 
-    该档在被冻结的 5 个多级别标的上（2812 帧）从未出现，因此必须靠本组独立 fixture 守护——
-    若卡片不再产生 `actionable`，要么规则变了，要么 precision fixture 失效。
+    2026-11-30 后原 A1（依赖伪 forming segment）下架；`actionable` 仍由 H1/H2
+    （higher_level_confirmed + 区间套反向确认）真实钉住。
     """
-    statuses = {c["status"] for c in PRECISION_ACTIONABLE_CARDS}
-    assert "actionable" in statuses, "A 组卡片的存在意义就是钉住 actionable"
-    assert len(PRECISION_ACTIONABLE_CARDS) >= 1
+    statuses = {c["status"] for c in (*PRECISION_ACTIONABLE_CARDS, *PRECISION_HLC_CARDS)}
+    assert "actionable" in statuses, "precision 卡片组必须仍钉住 actionable（当前由 H 组承担）"
 
 
 def test_precision_unreached_states_stay_unreached_on_real_windows() -> None:
@@ -672,9 +601,9 @@ def test_precision_unreached_states_stay_unreached_on_real_windows() -> None:
 
     边界说明（重要）：
     - 本用例只在本仓已有的 5 标的 × `analysis_cutoffs` 网格上运行。
-    - 它**不是**可达性结论：`third_class_confirmed`（S 组卡片）、`actionable`（A 组卡片）与
-      `higher_level_confirmed` + 反向确认（H 组卡片）都曾因该语料覆盖不足而被误判为「不可达」，
-      现均已用独立 fixture 正向钉住。
+    - 它**不是**可达性结论：`higher_level_confirmed` + 反向确认（H 组卡片）已用独立 fixture
+      正向钉住；`third_class_confirmed` 在 2026-11-30 线段层收紧后回到未观测（原 S1/S2 下架），
+      `actionable` 由 H1/H2 覆盖。
     - 因此本用例的定位是「本网格内的行为变更探测器」：若该档开始在**本网格**出现，
       说明语料或规则发生了非预期变化，应同步更新案例库 §7.1/§7.3 的计数。
     """

@@ -53,7 +53,7 @@
 字段说明：`cutoff 帧` 是 `analysis_cutoffs` 的下标；`锚点` 为 `signal_bi_id`；`关联中枢` 为 `related_zs_id`；
 `退场` 来自 `replay_confirmed_signal_lifecycle`（固定窗口起点，逐帧扩张尾段）。
 
-七张卡片的回放窗口上 **repaint 违规 = 0**：每个锚点的消失都有 `invalidated`（带 `invalidated_reason` /
+六张卡片的回放窗口上 **repaint 违规 = 0**：每个锚点的消失都有 `invalidated`（带 `invalidated_reason` /
 `invalidated_premise`）或 `superseded`（带 `evidence`）归类，没有「凭空消失」。
 
 ### 3.1 一买 · `000591` day
@@ -146,18 +146,11 @@
 **严格性要点**：同窗口更早的两个 `sell3`（`bi45` @f10、`bi49` @f12）均以 `superseded(reanchored)`
 退场，说明三卖锚点会随结构推进前移，而**不会**以「位置前提被破坏」的形态留下假报警。
 
-### 3.7 三卖 · `000591` day
+### 3.7 已下架：三卖 · `000591` day（伪 forming segment）
 
-| 字段 | 值 |
-| --- | --- |
-| cutoff 帧 | f5（`cutoff=535`，窗口起点 2021-09-30） |
-| 点 / 锚点 / 价格 | `sell3` / `bi52` / `5.81` |
-| 关联中枢 | `zs0` |
-| 依据码 | `leave_zs_then_rebound_fails_lower_edge` |
-| 退场轨迹 | f6 `superseded`，evidence `reanchored` |
-
-**严格性要点**：这是日线上**最早的**三卖样本（cutoff 仅 535），用于覆盖「窗口只够识别单一中枢」的
-退化场景——三卖仍能依附该中枢给出，但按 §3.4 同口径属迟发类型。
+原卡片（f5 / `cutoff=535` / `sell3` / `bi52` / `5.81`）已被移除。2026-11-30 线段层按 71 课收紧
+forming segment 方向条件后，该回抽尾段 `bi50-up / bi51-down / bi52-up` 的第三笔高点 5.81 未推进
+第一笔高点 5.83，三笔无方向，不是 forming segment，因此三卖不成立。
 
 ## 4. 构造类反例 / 易混淆例索引
 
@@ -248,9 +241,11 @@
    - 缩小缺口的最直接办法是扩大冻结样本（更多标的 / 更长窗口），属 T3 范围。
 2. **两张卡片位于末帧**（§3.2 类一买、§3.6 三卖），未观察到退场轨迹。需要更长窗口才能补全。
 3. **区间套 / 小转大高位档覆盖**：详见 §7.3。
-   - `third_class_confirmed`（S1/S2）、`actionable`（A1）与 `higher_level_confirmed` + 区间套反向确认
-     （H1–H3，2026-09-13 首次观测到）**均已证实可达**并有真实卡片；S 组与 H1/H2 取自 `5m→1m`（非主配置），
-     A1 与 H3 取自 `1m→5m`（1m 操作 + 5m 执行口径）——主配置 `30m→5m` / `day→5m` 上的覆盖仍为空。
+   - `higher_level_confirmed` + 区间套反向确认（H1/H2，2026-09-13 首次观测到）仍有真实卡片；
+     **2026-11-30 forming segment 方向条件收紧后**，原 `third_class_confirmed`（S1/S2）、
+     `actionable`（A1）与 H3（09988）锚点失效；当前 `actionable` 由 H1/H2 承担真实覆盖，
+     `third_class_confirmed` 回到未观测。
+   - H1/H2 取自 `5m→1m`（非主配置）——主配置 `30m→5m` / `day→5m` 上的覆盖仍为空。
    - ❗ 本页曾**三次**误判「不可达」：先 `third_class_confirmed`，再 `actionable`，最后 `higher_level_confirmed`，
      三次都是**语料覆盖不足**（126 帧 → 2812 帧 → 16 标的 4665 帧）。判定口径已写入 §7.3 末尾教训。
 4. **`precision_entry` 在已冻结的仓库产物中不存在**：4 个冻结 `tech.json` 的 `summary.precision_entry`
@@ -352,21 +347,25 @@
 | --- | --- | --- |
 | `status = standby`（上级别无窗口） | ✅ | ✅ P4 |
 | `status = watch`（窗口已绑定、次级别未出点） | ✅ | ✅ P1 / P2 / P3 / P5 |
-| `status = watch`（次级别已出点但被上级别消费等级降级） | ✅ | ✅ S1 / S2 |
-| `status = actionable`（次级别已出点且未被降级） | ✅ | ✅ **A1** |
-| `small_to_large_status = null` | ✅ | ✅ P4 / P5 / A1 |
+| `status = watch`（次级别已出点但被上级别消费等级降级） | ✅ | ✅ P1 / P3 |
+| `status = actionable`（次级别已出点且未被降级） | ✅ | ✅ **H1 / H2** |
+| `small_to_large_status = null` | ✅ | ✅ P4 / P5 |
 | `small_to_large_status = candidate` | ✅ | ✅ P1 / P2 / P3 |
-| `small_to_large_status = third_class_confirmed` | ✅ | ✅ S1 / S2 |
-| `small_to_large_status = higher_level_confirmed` | ✅ | ✅ **H1 / H2 / H3**（2026-09-13 首次观测到） |
-| `small_to_large_reverse_confirm`（区间套反向确认） | ✅ | ✅ **H1 / H2 / H3**（依据码 `lower_third_class_and_higher_structure_closed`） |
+| `small_to_large_status = third_class_confirmed` | ✅ | ❌ **0**（原 S1/S2 伪 forming segment 锚点已下架） |
+| `small_to_large_status = higher_level_confirmed` | ✅ | ✅ **H1 / H2**（2026-09-13 首次观测到） |
+| `small_to_large_reverse_confirm`（区间套反向确认） | ✅ | ✅ **H1 / H2**（依据码 `lower_third_class_and_higher_structure_closed`） |
 
-`window_basis_label` 三档都已取到真实样本：`中枢到锚点窗口`（P1/P3/S1/S2）、`离开笔窗口`（P2/A1）、
+`window_basis_label` 三档都已取到真实样本：`中枢到锚点窗口`（P1/P3/H1/H2）、`离开笔窗口`（P2）、
 `锚点跟踪窗口`（P5）。
 
-> **口径订正**：§7 初版用 `analysis_cutoffs`（每窗 13–14 帧，共 126 帧）测量，得出
-> `third_class_confirmed`「未观测到」。改用密集网格（step=8，2812 帧）重测后发现该状态**实际可达**
-> （`S1`/`S2`）。初版结论是**取样太稀疏**造成的假象，不是功能缺口。此后本页所有区间套统计
-> 以密集网格为准，并明确标注网格口径。
+> **口径订正（2026-11-30）**：S1/S2/A1 三张卡片所依赖的三类点回试 / 反抽尾段均为「无方向三笔」
+> （第三笔未推进首笔），按 71 课不是 forming segment；线段层收紧后这些锚点不再发点。
+> `third_class_confirmed` 回到未观测，`actionable` 由 H1/H2 继续覆盖。
+>
+> **历史口径订正**：§7 初版用 `analysis_cutoffs`（每窗 13–14 帧，共 126 帧）测量，得出
+> `third_class_confirmed`「未观测到」。改用密集网格（step=8，2812 帧）重测后发现该状态曾**可达**
+> （原 `S1`/`S2`）。初版结论是**取样太稀疏**造成的假象；2026-11-30 修复后该可达性来自伪 forming
+> segment，属误报，不应再作为正例锚点。
 
 ### 7.2 真实卡片
 
@@ -380,32 +379,24 @@
 | **P4** | `000591` day→5m | f12 / 1200 | `standby` | `null` | — | — | — | — |
 | **P5** | `000591` 1m→5m | f2 / 632 | `watch` | `null` | 锚点跟踪窗口 | buy / `higher_bottom_divergence` | — | `auxiliary` |
 
-**S 组**：**杆序号口径**（`cutoff` 是高级别 fixture 的杆数下标，非 `analysis_cutoffs` 下标）。
-这两张卡片钉住唯一观测到的 `third_class_confirmed`。
+**S 组（已下架）**：原 S1/S2 为 `300124` 5m→1m 的两帧 `third_class_confirmed`。其上级别 5m
+`sell3` 的回抽尾段第三笔未推进首笔，三笔无方向，按 71 课不是 forming segment；
+2026-11-30 线段层收紧后不再发点。`third_class_confirmed` 回到未观测。
 
-| 卡片 | 组合 | 杆 / 末杆时间 | status | small_to_large | window_basis | 侧 / 触发 | 窗口内点 | 上级别消费等级 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **S1** | `300124` 5m→1m | 1820 / `2026-09-08 10:30` | `watch` | **`third_class_confirmed`** | 中枢到锚点窗口 | sell / `sell3` | `sell3`@`2026-09-07 09:56`（59.78，ZS2） | `pending` |
-| **S2** | `300124` 5m→1m | 1956 / `2026-09-11 09:50` | `watch` | **`third_class_confirmed`** | 中枢到锚点窗口 | sell / `sell3` | `sell3` + `sell2like`@`2026-09-10 10:39`（54.81，ZS3） | `pending` |
-
-**A 组**：**precision 分组口径**（fixture 在 `tests/fixtures/real/precision/`，`cutoff` 同样是杆数下标）。
-这组钉住最高档 `actionable`——已冻结的 5 个多级别标的在 2812 帧上从未产出该档，故为该组单独冻结窗口
-（重建：`python scripts/freeze_real_fixtures.py --only precision`）。
-
-| 卡片 | 组合 | 杆 / 末杆时间 | status | 窗口依据 | 侧 / 触发 | dynamic_grade | 上级别消费等级 | 窗口内点 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **A1** | `000651` 1m→5m | 2160 / `2026-08-31 10:39` | **`actionable`** | 离开笔窗口 | sell / `sell3` | `no_operational_value`（无操作价值） | `confirmed` | `sell3`@`2026-08-27 14:35`（39.33，ZS2） |
+**A 组（已下架）**：原 A1（`000651` 1m→5m @2160）的次级别 5m `sell3` 回抽尾段同为无方向三笔，
+不是 forming segment；线段层收紧后 `status` 由 `actionable` 回落到 `watch`。
+`actionable` 仍由 H1/H2 真实覆盖。
 
 **H 组**：**precision 分组口径**（同 A 组，`cutoff` 为杆数下标）。这组钉住 `higher_level_confirmed`
 与区间套反向确认——该档需在 `third_class_confirmed` 基础上再满足结构闭环，2026-09-13 才在
 16 标的 × 4665 帧上首次观测到 3 帧（见 §7.3 结论一之补）。H1/H2 是同一 combo 的两个相邻帧
-（相隔 20 杆，5m 合约 100 分钟），用于证明该档**不是单帧偶合**。
+（相隔 20 杆，5m 合约 100 分钟），用于证明该档**不是单帧偶合**。原 H3（09988）因依赖伪 forming
+segment 于 2026-11-30 下架。
 
 | 卡片 | 组合 | 杆 / 末杆时间 | status | small_to_large | 窗口依据 | 侧 / 触发 | 反向确认依据 | 上级别消费等级 | 窗口内点 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | **H1** | `00700` 5m→1m | 1980 / `2026-09-02 13:30` | `actionable` | **`higher_level_confirmed`** | 中枢到锚点窗口 | sell / `sell2like` | `lower_third_class_and_higher_structure_closed` | `confirmed` | `sell3`@`2026-09-01 15:00`（444.80，ZS0） |
 | **H2** | `00700` 5m→1m | 2000 / `2026-09-02 15:10` | `actionable` | **`higher_level_confirmed`** | 中枢到锚点窗口 | sell / `sell2like` | `lower_third_class_and_higher_structure_closed` | `confirmed` | `sell3`@`2026-09-01 15:00`（444.80，ZS0） |
-| **H3** | `09988` 1m→5m | 3340 / `2026-09-08 13:10` | `actionable` | **`higher_level_confirmed`** | 中枢到锚点窗口 | sell / `sell3` | `lower_third_class_and_higher_structure_closed` | `confirmed` | `sell3`@`2026-09-04 11:55`（111.40，ZS2） |
 
 逐卡要点：
 
@@ -423,22 +414,17 @@
 - **P5**：上级别路线为 `last_zs_extension`（既非趋势背驰也非盘整背驰），
   故 `small_to_large_status = null` 但窗口仍然激活（`锚点跟踪窗口`）——
   用于锁「窗口激活」与「小转大候选」是**两个独立条件**，不得混为一谈。
-- **S1 / S2**：**本批重要**——全库唯一把 `small_to_large_status` 推到 `third_class_confirmed` 的真实样本
-  （「最后一个次级别中枢已出现对应三类卖点」），且同时展示该档**不会**自动升为可执行：
-  `status` 仍是 `watch`、上位档依然被上级别 `pending` 消费等级降级。注意两张卡用的是**非生产组合**
-  `5m→1m`；生产三组合（`30m/day/1m → 5m`）在 2812 帧上未取到该档。
-- **A1**：首个把 `status` 推到 `actionable` 的真实锚点（现另有 H 组三条，见下）。上级别消费等级为
-  `confirmed`（未被降级），且 5M 窗口 `2026-08-27 14:33 → 08-28 10:42` 内确有同向三类卖点。
-  ❗ 该卡片同时暴露一个**待 review 的组合**：`status = actionable` 与
-  `dynamic_grade = no_operational_value` 同时出现。两者是不同轴（前者回答「有没有可用的精确点」，
-  后者是 86 课的大级别中枢漂移判级），但消费端会把它们并排展示，容易被读成「可执行但也无操作价值」。
-  **这里只记录现象，未判定为缺陷**——需人工复核后再决定是否收口。2026-09-13 更新：H1–H3 同样是
-  `actionable + no_operational_value`（合计 4 个样本），该组合不再是孤例。
-- **H1 / H2 / H3**：**全库首个（也是目前唯一一组）把 `small_to_large_status` 推到
+- **S1 / S2（已下架）**：原为全库唯一把 `small_to_large_status` 推到 `third_class_confirmed` 的样本，
+  但 2026-11-30 复核确认其上级别 `sell3` 回抽尾段第三笔未推进首笔，三笔无方向，不是 forming segment。
+  线段层收紧后不再发点，该档在冻结语料上回到未观测。
+- **A1（已下架）**：原首个把 `status` 推到 `actionable` 的锚点，但次级别 5m `sell3` 回抽尾段同为无方向三笔；
+  线段层收紧后该帧回落到 `watch`。`actionable` 现由 H1/H2 覆盖，不再依赖该伪 forming segment 锚点。
+- **H1 / H2**：**全库首个（也是目前唯一一组）把 `small_to_large_status` 推到
   `higher_level_confirmed` 并同时激活区间套反向确认的真实锚点**——「次级别最后一个中枢已出现三卖，
   且高级别结构已闭环切入向下新走势」。H1→H2 相隔 20 杆（5m），该档保持不变；但同一 combo
   在 k=1960 时 stl 仍为 `null`（route=`last_zs_extension`）、k=2020 起又回落 `null`——
-  即它是**稀疏过渡态**，卡片只钉住「进入 + 保持」这两帧，不主张长期驻留。
+  即它是**稀疏过渡态**，卡片只钉住「进入 + 保持」这两帧，不主张长期驻留。原 H3（09988）
+  因依赖伪 forming segment 已下架。
 
 ### 7.3 密集网格实测：漏斗与卡点
 
@@ -451,7 +437,7 @@
 | `status = watch` | 1687 | 1273 |
 | `status = actionable` | **0** | **0** |
 | `small_to_large_status = candidate` | 446 | 332 |
-| `small_to_large_status = third_class_confirmed` | **2** | **0** |
+| `small_to_large_status = third_class_confirmed` | **0** | **0** |
 | `small_to_large_status = higher_level_confirmed` | **0** | **0** |
 | `small_to_large_reverse_confirm` | **0** | **0** |
 
@@ -466,16 +452,18 @@
 | E | 其中落在区间套窗口内 | **109** |
 | F | 窗口内出现 `buy3`/`sell3` | **13** |
 
-**结论一（订正）**：`third_class_confirmed`**可达**，只是稀疏（2812 帧中 2 帧命中最终输出；
-漏斗 F 级 13 帧，但还需上级别路线 ∈ {`higher_level_reverse_trend`, `higher_level_range`}
-且未升级到 `higher_level_confirmed`）。§7 初版的「未观测到」是取样假象。
+**结论一（2026-11-30 再次订正）**：`third_class_confirmed` 在冻结语料上当前为 **0 帧**。
+此前的 2 帧（原 S1/S2）经复核依赖伪 forming segment（未确认回抽尾段第三笔未推进首笔），
+按 71 课三笔无方向；线段层收紧后不再发点。漏斗 F 级 13 帧是修复前口径，需在后续密集网格
+复测中重算；若该档重新出现，必须确认其回试 / 反抽段满足方向成立条件。
 
-**结论一之补（2026-09-13）**：`higher_level_confirmed` 与区间套反向确认同样是**稀疏但可达**。
-把语料扩到本地全部 16 标的（`data/cache/kline`，4 组合 × 4665 帧，`build/probe_hlc_wide.py`）后
+**结论一之补（2026-09-13，2026-11-30 复核）**：`higher_level_confirmed` 与区间套反向确认同样是
+**稀疏但可达**。把语料扩到本地全部 16 标的（`data/cache/kline`，4 组合 × 4665 帧）后
 `small_to_large_status` 分布为 `candidate` 835 / `third_class_confirmed` 24 / **`higher_level_confirmed` 3**；
-三帧（H 组卡片）均满足结构闭环三子条件（route=`higher_level_reverse_trend`、上级别
-`completed_then_new_type`、消费等级 `confirmed`）。冻结语义下的复现与字段核验见
-`build/probe_hlc_card_verify.py`（含「`--only precision` 重建幂等」检查）。
+其中 3 帧在 2026-11-30 复核时发现依赖伪 forming segment 三类点，实际保留 H1/H2 两帧
+（均满足结构闭环三子条件：route=`higher_level_reverse_trend`、上级别 `completed_then_new_type`、
+消费等级 `confirmed`）。冻结语义下的复现与字段核验见 `build/probe_hlc_card_verify.py`
+（含「`--only precision` 重建幂等」检查）。
 
 **结论二（已二次订正）**：在**已冻结的 5 个多级别标的**上，`actionable` 在 2812 帧里确实为 0，
 且当时的联合分布看起来是单边的（`build/probe_precision_actionable_blocker.py`）：
@@ -525,14 +513,15 @@
 - [buy-sell-multi-level-visual-example-library.md](buy-sell-multi-level-visual-example-library.md) §6.5 把
   `5M buy3 -> third_class_confirmed` 描述为「**回归卡片 B**」，这仍然准确（它是构造/契约回归）。
   但同页 §7 映射表把它与 `002555` 卡片并列在「案例 -> 回归锚点映射表」里，容易让 reviewer 以为
-  两者都是真实样本。实际上：**`third_class_confirmed` 现在已有真实锚点**（本页 §7.2 的 S1/S2），
-  而 `002555` 那张的推导仍是手写 payload 透传（其 replay 依赖已按 §5.1 修复，但
-  `precision_entry` 本身仍不是从真实数据推出来的）。
-- 本页 §7.2 的 7 张卡片（P1–P5 + S1/S2）是区间套 / 小转大里完全由冻结 fixture 驱动、
-  可在任意机器上复现的真实锚点。
+  两者都不是稳定的真实 `third_class_confirmed` 锚点：2026-11-30 线段层收紧后，原 S1/S2 已因伪 forming
+  segment 下架，`third_class_confirmed` 回到未观测；`002555` 那张的推导仍是手写 payload 透传
+  （其 replay 依赖已按 §5.1 修复，但 `precision_entry` 本身仍不是从真实数据推出来的）。
+- 本页 §7.2 的 5 张 P 组卡片（P1–P5）是区间套 / 小转大里完全由冻结 fixture 驱动、
+  可在任意机器上复现的真实锚点；H1/H2 另钉住 `higher_level_confirmed`。
 - 2026-09-12 修复后，原先不可复现的 4 个模块（共用 29 个 replay 样本）已全部改为依赖
   `tests/replay_support` + `tests/fixtures/real/replay/`，详见 §5.1。
 - **`ACTIONABLE` 覆盖仍偏非主配置**：`_score_execution_component`（`batch_prepare_chanlun_reports.py`）
-  对 `actionable` / `watch` / 其它分别给不同分值；`actionable` 现已有真实锚点（A1，以及 H 组三条），
-  但样本均不在主配置 `30m→5m` 上，因此**主配置链路的执行分项仍长期只走 `watch` 档**。
+  对 `actionable` / `watch` / 其它分别给不同分值；`actionable` 现由 H1/H2 两条真实锚点覆盖
+  （原 A1 已因伪 forming segment 下架），但样本均不在主配置 `30m→5m` 上，因此**主配置链路的执行分项
+  仍长期只走 `watch` 档**。
   这是量测结论，**尚不能判定为缺陷**（见 §7.3 卡点分析）。

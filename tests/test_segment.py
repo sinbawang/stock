@@ -203,13 +203,20 @@ class TestIdentifySegments:
             strict_segment_rules=False,
         )
 
-        assert len(theory) >= 2
+        # 第二段候选 18-20：第三笔 down 低点 44.62 与第一笔 down 低点 44.62 相等，
+        # 按 71 课未创新低 → 三笔无方向，不构成 forming segment。
+        assert len(theory) == 1
         assert theory[0].is_confirmed is False
         assert theory[0].end_bi_id == 17
         assert theory[0].end_bi_id == theory[0].theory_candidate_end_bi_id
         assert theory[0].end_price == theory[0].theory_candidate_end_price
 
-    def test_theory_mode_ignores_practical_strict_seed_rule(self):
+    def test_theory_mode_enforces_initial_direction_rule(self):
+        """theory 模式也必须遵守 71 课起段方向：第三笔未推进首笔 → 不是线段。
+
+        `strict_segment_rules` 只控制 practical 的合并/锚点增强；forming segment 的
+        方向成立是 theory 核心条件，不能随 practical 开关一起关闭。
+        """
         bis = [
             _bi(0, BiDirection.UP, 120, 100),
             _bi(1, BiDirection.DOWN, 118, 105),
@@ -228,9 +235,65 @@ class TestIdentifySegments:
         )
 
         assert practical_strict == []
-        assert len(theory_strict) == 1
-        assert theory_strict[0].direction == BiDirection.UP
-        assert theory_strict[0].bi_ids == [0, 1, 2]
+        assert theory_strict == []
+
+    def test_theory_mode_rejects_contained_third_without_later_extension(self):
+        """71 课：down-up-down 三笔有重叠，但第三笔未跌破第一笔低点 → 无方向，不是线段。"""
+        bis = [
+            _bi(0, BiDirection.DOWN, 120, 100),
+            _bi(1, BiDirection.UP, 110, 102),
+            _bi(2, BiDirection.DOWN, 108, 104),
+        ]
+
+        theory = identify_segments(
+            bis,
+            termination_mode="theory",
+            bootstrap_mode=SEGMENT_BOOTSTRAP_FIRST_VALID_SEED,
+            strict_segment_rules=False,
+        )
+
+        assert theory == []
+
+    def test_theory_mode_accepts_contained_third_when_later_same_direction_breaks_first_end(self):
+        """71 课：第三笔被第一笔包含时，后续同向笔先破第一笔结束位置 → 新线段成立。"""
+        bis = [
+            _bi(0, BiDirection.DOWN, 120, 100),
+            _bi(1, BiDirection.UP, 110, 102),
+            _bi(2, BiDirection.DOWN, 108, 104),
+            _bi(3, BiDirection.UP, 109, 101),
+            _bi(4, BiDirection.DOWN, 107, 99),
+        ]
+
+        theory = identify_segments(
+            bis,
+            termination_mode="theory",
+            bootstrap_mode=SEGMENT_BOOTSTRAP_FIRST_VALID_SEED,
+            strict_segment_rules=False,
+        )
+
+        assert len(theory) == 1
+        assert theory[0].direction == BiDirection.DOWN
+        assert theory[0].start_bi_id == 0
+        assert theory[0].end_bi_id == 4
+
+    def test_theory_mode_rejects_contained_third_when_reverse_breaks_first_start(self):
+        """71 课：第三笔被第一笔包含时，反向笔先破第一笔开始位置 → 旧段延续，候选不成立。"""
+        bis = [
+            _bi(0, BiDirection.DOWN, 120, 100),
+            _bi(1, BiDirection.UP, 110, 102),
+            _bi(2, BiDirection.DOWN, 108, 104),
+            _bi(3, BiDirection.UP, 121, 105),
+            _bi(4, BiDirection.DOWN, 119, 106),
+        ]
+
+        theory = identify_segments(
+            bis,
+            termination_mode="theory",
+            bootstrap_mode=SEGMENT_BOOTSTRAP_FIRST_VALID_SEED,
+            strict_segment_rules=False,
+        )
+
+        assert not any(segment.start_bi_id == 0 and segment.direction == BiDirection.DOWN for segment in theory)
 
     def test_theory_mode_is_invariant_to_strict_rules_toggle(self):
         bis = [

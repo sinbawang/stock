@@ -1096,24 +1096,25 @@ def test_real_day_range_divergence_replay_sample_000591_only_marks_small_to_larg
     assert "不按严格区间套执行" in entry["note"]
 
 
-def test_real_day_range_divergence_replay_sample_601328_up_strict() -> None:
-    # 严格盘整顶背驰真实样本（day 级）：601328 交通银行 2025-06-24。
-    # 连续中枢区间不重叠但波动区间回探重叠（中枢扩张），按第20课归入盘整，
-    # 落 strict=True 盘整背驰轨道（route=higher_level_range、dual_interpretation_pending/pending）。
+def test_real_day_trend_divergence_replay_sample_601328_up_strict_after_segment_fix() -> None:
+    # 601328 交通银行 2025-06-24：2026-11-30 线段层按 71 课收紧 forming segment 方向条件后，
+    # 原先的无方向 up 尾段（59-61）不再成立，段链由 range 切换为 up 趋势；
+    # 该样本从「严格盘整顶背驰」转为「严格趋势顶背驰」。
+    # 盘整背驰真实样本仍由 300124 1m / 000651 1m 覆盖。
     rows = load_replay_rows("601328", "day")
     payload = replay("601328", "交通银行", "2025-06-24", rows)
 
     assert payload["cutoff"] == "2025-06-24"
-    assert payload["ongoing_type"] == "range"
-    assert payload["divergence_trend_active"] is False
-    assert payload["divergence_trend_strict"] is False
-    assert payload["divergence_range_active"] is True
-    assert payload["divergence_range_strict"] is True
-    assert payload["divergence_range_touches_boundary"] is True
-    assert payload["divergence_range_direction"] == "up"
-    assert payload["post_divergence_route"] == "higher_level_range"
-    assert payload["same_level_decomposition_mode"] == "dual_interpretation_pending"
-    assert payload["same_level_consumption_level"] == "pending"
+    assert payload["ongoing_type"] == "up"
+    assert payload["divergence_trend_active"] is True
+    assert payload["divergence_trend_strict"] is True
+    assert payload["divergence_range_active"] is False
+    assert payload["divergence_range_strict"] is False
+    assert payload["divergence_range_touches_boundary"] is None
+    assert payload["divergence_range_direction"] is None
+    assert payload["post_divergence_route"] == "higher_level_reverse_trend"
+    assert payload["same_level_decomposition_mode"] == "single_confirmed"
+    assert payload["same_level_consumption_level"] == "confirmed"
 
 
 def test_real_1m_range_divergence_replay_sample_300124_up_non_strict() -> None:

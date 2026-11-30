@@ -470,6 +470,47 @@ def _forms_initial_segment(window: List[Bi], *, strict_segment_rules: bool = Fal
     return True
 
 
+def _initial_direction_established(bis: List[Bi], start_idx: int) -> bool:
+    """71 课：转折后第一笔为 first，后续同向笔先破 first 结束位置 → 新段方向成立。
+
+    若第三笔完全落在第一笔范围内，三笔尚无方向；继续向后看：
+    - 任一后续同向笔突破 first 结束位置 → 新线段成立；
+    - 反向笔先突破 first 开始位置 → 旧线段延续，候选不成立。
+
+    该判定只回答「方向是否成立」，不回答线段终结；终结仍由特征序列/破坏笔处理。
+    """
+    if start_idx + 2 >= len(bis):
+        return False
+    first = bis[start_idx]
+    direction = first.direction
+    if direction == BiDirection.UP:
+        first_end = first.high
+        first_start = first.low
+    else:
+        first_end = first.low
+        first_start = first.high
+
+    for idx in range(start_idx + 1, len(bis)):
+        bi = bis[idx]
+        if bi.direction == direction:
+            if direction == BiDirection.UP:
+                if bi.high > first_end:
+                    return True
+            elif bi.low < first_end:
+                return True
+        else:
+            # 起段前三笔里的第二笔是自然回抽，不参与「先破 first 起点」的回收判定；
+            # 71 课的分叉从第三笔之后才开始。
+            if idx <= start_idx + 1:
+                continue
+            if direction == BiDirection.UP:
+                if bi.low < first_start:
+                    return False
+            elif bi.high > first_start:
+                return False
+    return False
+
+
 def _feature_sequence_has_gap(left_bi: Bi, right_bi: Bi) -> bool:
     return max(left_bi.low, right_bi.low) > min(left_bi.high, right_bi.high)
 
@@ -1145,11 +1186,15 @@ def _find_later_initial_segment_window(
     start_idx: int,
     *,
     strict_segment_rules: bool = False,
+    require_initial_progression: bool = False,
 ) -> Optional[Tuple[int, int]]:
     for candidate_start_idx in range(start_idx + 1, len(bis) - 2):
         candidate_window = bis[candidate_start_idx:candidate_start_idx + 3]
-        if _forms_initial_segment(candidate_window, strict_segment_rules=strict_segment_rules):
-            return candidate_start_idx, candidate_start_idx + 2
+        if not _forms_initial_segment(candidate_window, strict_segment_rules=strict_segment_rules):
+            continue
+        if require_initial_progression and not _initial_direction_established(bis, candidate_start_idx):
+            continue
+        return candidate_start_idx, candidate_start_idx + 2
     return None
 
 
@@ -1158,6 +1203,7 @@ def _resolve_later_confirmed_seed(
     start_idx: int,
     *,
     strict_segment_rules: bool = False,
+    require_initial_progression: bool = False,
     enable_fallback_reverse_break: bool = True,
     enable_same_direction_fallback: bool = True,
 ) -> Optional[int]:
@@ -1169,7 +1215,12 @@ def _resolve_later_confirmed_seed(
     """
     cursor = start_idx
     while True:
-        seed = _find_later_initial_segment_window(bis, cursor, strict_segment_rules=strict_segment_rules)
+        seed = _find_later_initial_segment_window(
+            bis,
+            cursor,
+            strict_segment_rules=strict_segment_rules,
+            require_initial_progression=require_initial_progression,
+        )
         if seed is None:
             return None
         seed_start_idx = seed[0]
@@ -1178,6 +1229,7 @@ def _resolve_later_confirmed_seed(
             seed_start_idx,
             anchor_idx=seed_start_idx,
             strict_segment_rules=strict_segment_rules,
+            require_initial_progression=require_initial_progression,
             enable_gap_false_defer=False,
             enable_fallback_reverse_break=enable_fallback_reverse_break,
             enable_same_direction_fallback=enable_same_direction_fallback,
@@ -1203,6 +1255,7 @@ def _extend_segment(
     *,
     anchor_idx: Optional[int] = None,
     strict_segment_rules: bool = False,
+    require_initial_progression: Optional[bool] = None,
     enable_gap_false_defer: bool = True,
     enable_fallback_reverse_break: bool = True,
     enable_same_direction_fallback: bool = True,
@@ -1211,16 +1264,28 @@ def _extend_segment(
     if start_idx + 2 >= len(bis):
         return None
 
+    # 兼容旧调用：未显式传 require_initial_progression 时沿用 strict_segment_rules 语义。
+    if require_initial_progression is None:
+        require_initial_progression = strict_segment_rules
+
     initial = bis[start_idx:start_idx + 3]
     break_idx: Optional[int] = None
     is_confirmed = False
 
-    if _forms_initial_segment(initial, strict_segment_rules=strict_segment_rules):
+    initial_forms = _forms_initial_segment(initial, strict_segment_rules=strict_segment_rules)
+    initial_direction_ok = (
+        not require_initial_progression or _initial_direction_established(bis, start_idx)
+    )
+    if initial_forms and initial_direction_ok:
         seed_start_idx = start_idx
         seed_end_idx = start_idx + 2
         direction = initial[0].direction
         cursor = start_idx + 3
     else:
+        # 起段三笔有重叠但方向始终未成立：该起点本身不是合法线段起点，
+        # 不得再向后找 fallback seed 并把更晚的种子硬套回当前起点（会产出方向矛盾的伪段）。
+        if require_initial_progression and initial_forms:
+            return None
         if anchor_idx is None or anchor_idx != start_idx:
             return None
 
@@ -1228,6 +1293,7 @@ def _extend_segment(
             bis,
             start_idx,
             strict_segment_rules=strict_segment_rules,
+            require_initial_progression=require_initial_progression,
         )
         if fallback_seed is None:
             return None
@@ -1842,6 +1908,9 @@ def identify_segments(
         bootstrap_mode=bootstrap_mode,
         strict_segment_rules=strict_segment_rules,
     )
+    # theory 核心：起段三笔必须有方向（71 课），两种模式下都不应丢失；
+    # practical 模式仍允许显式 strict_segment_rules=False 保留旧的宽松口径。
+    effective_require_initial_progression = (not practical_mode) or strict_segment_rules
 
     segments: List[Segment] = []
     segment_id = 0
@@ -1859,6 +1928,7 @@ def identify_segments(
             bis,
             index,
             strict_segment_rules=True,
+            require_initial_progression=effective_require_initial_progression,
             enable_gap_false_defer=enable_gap_false_defer,
             enable_fallback_reverse_break=enable_fallback_reverse_break,
             enable_same_direction_fallback=enable_same_direction_fallback,
@@ -1875,6 +1945,7 @@ def identify_segments(
             index,
             anchor_idx=anchor_idx,
             strict_segment_rules=effective_strict_segment_rules,
+            require_initial_progression=effective_require_initial_progression,
             enable_gap_false_defer=current_enable_gap_false_defer,
             enable_fallback_reverse_break=enable_fallback_reverse_break,
             enable_same_direction_fallback=enable_same_direction_fallback,
@@ -1918,6 +1989,7 @@ def identify_segments(
                 bis,
                 effective_end_idx,
                 strict_segment_rules=effective_strict_segment_rules,
+                require_initial_progression=effective_require_initial_progression,
                 enable_fallback_reverse_break=enable_fallback_reverse_break,
                 enable_same_direction_fallback=enable_same_direction_fallback,
             )

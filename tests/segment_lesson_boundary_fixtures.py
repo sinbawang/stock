@@ -43,7 +43,8 @@ def get_lesson_boundary_cases() -> list[LessonBoundaryCase]:
             bis=[
                 _bi(0, BiDirection.UP, 120, 100),
                 _bi(1, BiDirection.DOWN, 118, 105),
-                _bi(2, BiDirection.UP, 119, 106),
+                # 71 课：第三笔须推进第一笔结束位置（121 > 120），否则三笔无方向。
+                _bi(2, BiDirection.UP, 121, 106),
             ],
             expected_first_stop_reason="exhausted_confirmed_bis",
             expected_first_confirmed=False,

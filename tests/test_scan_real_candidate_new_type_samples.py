@@ -99,6 +99,9 @@ def test_find_candidate_new_type_finds_candidate_for_00175_1m() -> None:
 
 def test_find_candidate_new_type_finds_candidate_for_current_000651_1m() -> None:
     # 当前仓内可执行的 1m 真样本锚点，避免只剩历史快照而没有运行门禁。
+    # 2026-11-30 线段层收紧起段方向条件后，该窗口末端的无方向 down 伪段不再成立，
+    # `last_completed` 由 down 变为 range（前后两段都是单中枢盘整）。
+    # 目前本锚点只覆盖 range→range；若后续出现 down/up 收尾的真实样本，应另加锚点补回类型覆盖。
     path = _latest_raw_csv("000651", "1m")
 
     payload = scan_module.find_candidate_new_type(path, min_bars=60, step=1)
@@ -109,7 +112,8 @@ def test_find_candidate_new_type_finds_candidate_for_current_000651_1m() -> None
     assert payload["current_structure_status"] == "candidate_completed_waiting_stability"
     assert payload["same_level_consumption_level"] == "pending"
     assert payload["current_ongoing"]["type"] == "range"
-    assert payload["last_completed"]["type"] == "down"
+    assert payload["last_completed"]["type"] == "range"
+    assert [entry["type"] for entry in payload["type_chain"]] == ["range", "range"]
 
 
 def test_find_candidate_new_type_falls_back_to_fine_grained_scan(monkeypatch) -> None:

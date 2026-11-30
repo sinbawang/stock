@@ -45,15 +45,18 @@ def test_000651_1m_lesson71_first_bi_break_then_contained_third_confirms_segment
     """000651 1m（冻结快照 000651_1m_20260824_to_20260911）仍含 71课
 
     「第一笔破坏前段 + 第三笔被第一笔包含、先破第一笔结束位」确认规则：
-    段 13（down 193-195）theory-confirmed，break=196。锁住该 71课识别规则在真实 1m 窗口仍生效。
+    down 193-195 段 theory-confirmed，break=196。锁住该 71课识别规则在真实 1m 窗口仍生效。
+
+    按 `start_bi_id` 定位而非固定下标：2026-11-30 线段层收紧起段方向条件后，
+    其前方的段链长度发生了变化（去掉了方向未成立的伪段），固定下标会误报。
     """
     segments = _segments_theory()
 
-    assert len(segments) >= 14
-    seg = segments[13]
+    matched = [s for s in segments if s.start_bi_id == 193]
+    assert len(matched) == 1, [s.start_bi_id for s in segments]
+    seg = matched[0]
 
     assert seg.direction.value == "down"
-    assert seg.start_bi_id == 193
     assert seg.end_bi_id == 195
     assert seg.is_confirmed is True
     assert seg.stop_reason == "first_bi_break_then_contained_third_breaks_end"
