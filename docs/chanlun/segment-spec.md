@@ -104,12 +104,21 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 - 判定入口：`_first_bi_breaks_prior_segment_and_third_extends()`，仅在首个转折轮次、theory 模式触发。
 - 若第三笔完全落在第一笔范围内（71课复杂情形），`_first_bi_break_with_contained_third_confirms()` 向后扫描：后续先破第一笔结束位置 → `first_bi_break_then_contained_third_breaks_end`（`theory_confirmed`）确认；先破第一笔开始位置 → 旧线段延续。
 
-## 6. 未确认尾段
+## 6. 未确认尾段（forming segment）
 
 线段已满足起段条件并出现若干次正常推进，但尚未被有效反向破坏时，保留一个未确认尾段：
 
 - `is_confirmed=False`；
 - 图中仍绘制，表示「当前最后一段仍在进行中」。
+- **成段判定（必须满足 §3 起段条件）**：未确认尾段仍须满足方向交替、首尾同向、前三笔公共重叠，
+  且第 3 笔相对第 1 笔持续推进（向上：第 3 笔高点 > 第 1 笔高点；向下：第 3 笔低点 < 第 1 笔低点）。
+  若第 3 笔完全落在第 1 笔范围内，三笔尚无方向，属**待定过渡态**：后续同向笔先破第 1 笔结束位置
+  才成立新线段，反向笔先破第 1 笔开始位置则原线段延续（71 课）。方向尚未成立前，不得作为
+  forming segment 输出给下游。
+- **与单笔破坏的区别**：首笔破坏前一线段最后一笔反向极值只是「笔破坏」，不是线段破坏的必要条件
+  （64 课：单纯一笔不能破坏线段；65 课：线段破坏的充要条件是被另一个线段破坏）。71 课
+  「第一笔破坏前线段 + 第三笔破第一笔结束位置」是新线段成立的**充分条件之一，不是必要条件**。
+  不得把「首笔是否破坏前段最后一笔反向极值」当作 forming segment 的判定条件。
 
 ## 7. theory / practical 双模式
 
