@@ -42,7 +42,9 @@ from chanlun.analysis_contract import SIGNAL_POINT_LABELS  # noqa: E402
 
 DEFAULT_REPORTS_ROOT = ROOT / "data" / "reports"
 DEFAULT_OUTPUT_PATH = ROOT / "build" / "miniapp-publish" / "signal-history.jsonl"
-DEFAULT_BATCH_SIZE = 100
+# 单次 HTTP 直传控制在 50 条：云函数默认超时可能是 3s，100 条事件 + 状态投影
+# + 结算容易超时；定时导入仍由云函数内部按 MAX_BATCH=100 处理。
+DEFAULT_BATCH_SIZE = 50
 
 _ID_SANITIZER = re.compile(r"[^0-9A-Za-z_-]")
 

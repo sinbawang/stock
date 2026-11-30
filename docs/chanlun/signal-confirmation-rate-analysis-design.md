@@ -421,6 +421,7 @@ function parseBeijingTs(text) {
 | --- | --- | --- |
 | `forming_ts` | 降 | 明细表游标分页、时间范围 |
 | `forming_ts`, `_id` | 降, 降 | 稳定游标分页 |
+| `updated_at` | 降 | 覆盖范围 `lastStateUpdatedAt` / diagnose |
 | `state`, `forming_ts` | 升, 降 | 汇总 / 状态筛选 |
 | `timeframe`, `forming_ts` | 升, 降 | 周期筛选 |
 | `point`, `forming_ts` | 升, 降 | 类型筛选 |
@@ -429,8 +430,13 @@ function parseBeijingTs(text) {
 | `forming_week`, `state` | 升, 升 | 周趋势 |
 | `forming_month`, `state` | 升, 升 | 月趋势 |
 | `duration_ms` | 升 | 中位数排序 |
+| `symbol`, `timeframe`, `_id` | 升, 升, 升 | 结算按组游标分页 |
+| `state`, `_id` | 升, 升 | 定时扫描 forming |
+| `settle_status`, `forming_ts` | 升, 降 | 结算状态统计 |
+| `settle_version`, `settle_status` | 升, 升 | 未结算投影自检 |
 
 > 组合筛选（timeframe + point + side + 时间）由数据库在索引候选上过滤；当前规模（约每年 2 万信号）足够。上线后按慢查询再补复合索引。
+> 若日志出现 `Invoking task timed out after 3 seconds`，先确认线上函数超时为 60s，再检查上述索引是否齐全；`analyze` 已并行发起汇总/计数/coverage/趋势，`upsertBatch` 的事件/状态写入已限制并发，结算已做时间预算。
 
 ### 4.5 写入、重建与自检
 
@@ -1128,7 +1134,8 @@ function listSignals(filters, options) {} // -> { items, nextCursor }
 
 ### 8.0 实现核对（2026-11-20）
 
-- `westock`: `node --test test/*.test.js` → **77 pass / 0 fail**，覆盖状态投影、种子口径、趋势/MA、游标、页面 presenter、云函数服务封装，以及用内存版 CloudBase 假实现跑通真实 `index.js` 的 upsert / Mode A import → analyze（含筛选）→ listSignals 游标分页 → rebuildStates 游标续跑 → diagnose 全链路；同一链路还验证了 P0b 的 `superseded` 仍计确认、`dropped` 不进入分母，以及窗口重基后的跨锚点归并（同一逻辑信号只留一行、旧锚点投影被清理）。
+- `westock`: `node --test test/*.test.js` → **99 pass / 0 fail**，覆盖状态投影、种子口径、趋势/MA、游标、页面 presenter、云函数服务封装，以及用内存版 CloudBase 假实现跑通真实 `index.js` 的 upsert / Mode A import → analyze（含筛选）→ listSignals 游标分页 → rebuildStates 游标续跑 → diagnose 全链路；同一链路还验证了 P0b 的 `superseded` 仍计确认、`dropped` 不进入分母，以及窗口重基后的跨锚点归并（同一逻辑信号只留一行、旧锚点投影被清理）。
+- 超时治理（2026-11-30）：事件/状态/结算写入改为最多 10 并发；`analyze` 的汇总、计数、coverage、趋势改为并行发起；`listSignals` 的 count 与第一页并行；`upsertBatch` 的增量结算限制为 1.2s / 12 个 group / 每组 800 行，超出部分通过 `settleDeferredGroups` 延后。线上函数超时仍需在云开发控制台设为 **60s**（`config.json.timeout` 不保证覆盖已有函数）。
 - `stock`: `python -m pytest tests/test_signal_history_cloudbase.py -q` → **6 passed**；另跑 signal/publish/tech 相关子集 → **297 passed / 958 deselected**（跳过需要未安装 `httpx` 测试客户端的 `test_chanlun_api_app.py`）。
 - 静态校验：全部改动 JS `node --check` 通过；WXML 标签栈平衡；`app.json` / 页面 JSON / 云函数 `config.json` 解析通过；`git diff --check` 无空白错误。
 - 待人工验证（本轮无法在当前环境执行）：CloudBase 集合/索引创建、云函数部署与真实 `rebuildStates`、微信开发者工具/真机上的滚动、Canvas 触摸与返回栈行为。
