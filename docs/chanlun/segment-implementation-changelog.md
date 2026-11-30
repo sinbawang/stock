@@ -135,3 +135,56 @@ Safety Gates: python scripts/run_segment_safety_gates.py → all selected gates 
 
 配套：新增回归 fixture `tests/fixtures/real/segment_practical_halt/`（加宽窗口，专门复现该缺陷，
 见 `scripts/freeze_real_fixtures.py` 的 `HALT_FIXTURES`）。。
+
+## 2026-11-30 快照：起段方向成立条件（71 课）落到线段层
+
+### 现象
+
+腾讯 `00700 1m` 的实时报告被用户上报出现假三买；回溯定位到线段层：方向未成立的三笔
+（`up-down-up` 有重叠但第三笔未推进第一笔结束位置，甚至被第一笔完全包含）被当作
+forming segment 参与后续中枢与买卖点判定。同一形态在 `000591 day cutoff=535` 上可稳定复现：
+伪段 `up 50-52` 直接导致卖点层发出 `sell3`@5.81。
+
+### 根因
+
+- `_forms_initial_segment()` 的推进条件只在 `strict_segment_rules=True` 时生效；
+- `identify_segments()` 在 theory 模式下把 `effective_strict_segment_rules` 关掉 →
+  theory 模式实际上**从不校验起段方向**；
+- 方向不成立时，`_extend_segment()` 还会向后找 fallback seed 并硬套回当前起点，
+  产出方向与实际笔序矛盾的伪段。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `segment.py::_initial_direction_established()` | 新增。71 课方向判定：三笔被包含时向后扫描同向笔，先破第 1 笔结束位置 → 成立；反向笔先破第 1 笔起点 → 旧段延续 |
+| `segment.py::_extend_segment()` | 新增 `require_initial_progression`；「重叠但方向始终不成立」直接返回 `None`，不再用 fallback seed 拼段 |
+| `segment.py::_find_later_initial_segment_window()` / `_resolve_later_confirmed_seed()` | 透传该开关，恢复扫描时同样要求方向成立 |
+| `segment.py::identify_segments()` | `require_initial_progression = (not practical_mode) or strict_segment_rules`：theory 恒启用，`strict_segment_rules` 回归 practical 的合并/锚点语义 |
+
+`analysis.py` **未改动**：forming segment 判定归线段层，买卖点只消费线段结果。
+
+### 下游影响（有意变更，不是松动断言）
+
+- `000591 day cutoff=535`：伪段 `up 50-52` 消失 → `sell3`@5.81 消失（案例库 §3.7 卡片下架）。
+- 区间套高位档：原 `S1/S2`（`third_class_confirmed`）、`A1`（`actionable`）、`H3` 卡片失效，
+  真实卡片 11 → 7（P 组 5 + H 组 2）；`actionable` 仍由 H1/H2 覆盖，`third_class_confirmed` 回到未观测。
+- `601328 day`：严格盘整顶背驰 → 严格趋势顶背驰（`route=higher_level_reverse_trend`）。
+- `000651 1m`：`candidate_new_type` 扫描锚点 `last_completed` 由 `down` → `range`。
+
+### 闭环记录
+
+| 任务 | 任务范围（代码/测试） | 回归结果 | 文档更新 |
+| --- | --- | --- | --- |
+| S1 起段方向成立 | `segment.py` 4 处改动；`tests/test_segment.py` 新增 contained-third 三个正反例 + `test_theory_mode_enforces_initial_direction_rule`；`tests/segment_lesson_boundary_fixtures.py` lesson62 种子第三笔推进（119→121） | `run_segment_safety_gates.py`：core 112 passed / regression 147 passed + 1 xfailed / consumer 105 passed + 2 skipped / signal-lifecycle 37 passed + **1 个既有失败**（`06088` forming 用例；已用 `6421c56^` 实测同样失败，非本次引入） | 本 changelog + guide §2/§7 + 图示库 §1/§10.1 + `segment-tasks.md` C1/T2 + `chanlun-spec-tasks.md` §1 |
+| 端到端反例回归 | `tests/test_example_library_real_cases.py::test_000591_day_sell3_anchor_dropped_when_forming_segment_has_no_direction`（同时断线段层与卖点层） | 修复前失败（报 `('up', 50, 52)` 伪段）、修复后 passed；整套 `test_example_library_real_cases.py` 21 passed / 2 skipped | 案例库 §3.7 / §7.1–§7.3 + 本 changelog |
+
+### 变更说明（提交模板）
+
+```text
+Segment Scope: _extend_segment / _find_later_initial_segment_window / _resolve_later_confirmed_seed / identify_segments 起段判定
+Expected Behavior Delta:
+  - 改变：direction 未成立的三笔不再起段（theory 恒启用）；被包含第三笔改为向后看同向笔推进
+  - 不变：线段终结路径（特征序列 / 缺口再分辨 / 破坏笔）、stop_reason 口径、practical 的合并与锚点语义
+Safety Gates: python scripts/run_segment_safety_gates.py → core/regression/consumer 全绿；signal-lifecycle 有 1 个既有失败（06088，与本次无关）
+```

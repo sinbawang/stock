@@ -42,6 +42,13 @@
   已按 ZS5.2 契约改为降级，并以全参数空间不变量闸门
   `tests/test_multilevel_downgrade_invariant.py` 锁定。详见
   [buy-sell-multi-level-tasks.md](buy-sell-multi-level-tasks.md) T2 / C3 行。
+- **2026-11-30 线段层方向条件**：71 课「起段三笔必须方向成立」从 practical 开关中剥离，
+  theory 模式恒启用（`segment.py::_initial_direction_established`），并禁止在方向未成立时
+  用 fallback seed 拼出伪段。此前依赖伪 forming segment 的三类点回试/反抽卡片（S1/S2/A1/H3）
+  随之失效，`third_class_confirmed` 在冻结语料上回到未观测，区间套真实卡片由 11 张降为 7 张。
+  本次是**正确性修复**而非覆盖面扩张，故不调整本节百分比；分项证据见
+  [segment-tasks.md](segment-tasks.md) C1 / T2 与
+  [segment-implementation-changelog.md](segment-implementation-changelog.md) 2026-11-30 快照。
 
 ## 2. 已完成任务
 
@@ -166,7 +173,7 @@
 | 任务 | 当前状态 | 完成度 | 说明 |
 | --- | --- | --- | --- |
 | 中枢严格定义图示库 | 进行中 | 87% | 2026-09-12 核对：与 §3.0A 同名行百分比不一致（此处 82% 来自 2026-08-20 的 `72598775`，§3.0A 的 87% 来自 2026-08-23 的 `f0e0654b`，以后者为准）。已有 review 入口、页内真实卡片与消费对照；真实 `SZ.000651 1m pre_breakdown` 已接管 `1m` 向下预警主位，`1m pre_breakout` 已有 `002555` + `03690` + `600900` 三真实 replay 样本可作卡片主锚点，`1m pre_break*` 历史 cutoff 回放工具已补齐。剩余案例任务见 [zhongshu-tasks.md](zhongshu-tasks.md)。 |
-| 线段严格定义案例库 | 进行中 | 58% | 已补复核矩阵与图示库骨架，仍需补 67/71 课正反例和 R1-R6 映射；执行拆解见 [segment-tasks.md](segment-tasks.md)。 |
+| 线段严格定义案例库 | 进行中 | 58% | 已补复核矩阵与图示库骨架，仍需补 67/71 课正反例和 R1-R6 映射；执行拆解见 [segment-tasks.md](segment-tasks.md)。`2026-11-30` 补入 71 课**起段方向**真实反例（`000591 day cutoff=535`：三笔重叠但第三笔未推进首笔 → 不是 forming segment，锁线段层与卖点层双层断言），同时下架依赖伪 forming segment 的高位档卡片；剩余仍是 67/71 课正例广度。 |
 | 背驰与盘整背驰标准案例包 | 进行中 | 45% | 已有复核矩阵与图示库骨架，仍需补统一正例、反例、易混淆例；执行拆解见 [trend-divergence-tasks.md](trend-divergence-tasks.md)。 |
 | 一二三类买卖点标准案例包 | 进行中 | 48% | 已有复核矩阵与图示库骨架，仍需按最近中枢和级别填充案例；执行拆解见 [buy-sell-multi-level-tasks.md](buy-sell-multi-level-tasks.md)。 |
 | 多级别联立 review 模板 | 进行中 | 68% | 已补区间套/小转大图示骨架，并新增前端可见级别的页内卡片：真实 `600900 1m confirmed 3S`、真实 `002555 1m -> 5m` 候选观察链，以及 `5m buy3 -> third_class_confirmed` 契约对照卡；RS2 已落地 `higher_level_confirmed` 自动升级与区间套反向确认，后续主要补更多 `1m/5m/day` 样本广度与页内对照。`2026-09-13`：`higher_level_confirmed` + 区间套反向确认已补 H 组真实锚点卡片（案例库 §7.2；S/A/H 三档高位状态均有独立 fixture 卡片），剩余样本广度集中在主配置 `30m→5m`。 |

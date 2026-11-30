@@ -43,7 +43,7 @@
 
 | 类型 ID | 任务 | 优先级 | 当前重点 | 当前状态 | 进展 |
 | --- | --- | --- | --- | --- | --- |
-| T2 | 真实窗口 regressions | 高 | 维护 `000591`、`300124`、`00700`、`03690` 的 focused regressions | 进行中 | 这是当前线段层最直接的稳定性护栏；`2026-08-23` 在 `test_segment_regression_suite.py` 补齐首选级别（1m/5m）真实窗口场景（`000591/00700/03690/300124` 各 1m+5m，共 8 个），并新增两个 1m 聚焦测试锁定 `00700 1m` 的 overlap-reuse 边界与 `300124 1m` 的「中间 pending 段保留在交替链」口径。 |
+| T2 | 真实窗口 regressions | 高 | 维护 `000591`、`300124`、`00700`、`03690` 的 focused regressions | 进行中 | 这是当前线段层最直接的稳定性护栏；`2026-08-23` 在 `test_segment_regression_suite.py` 补齐首选级别（1m/5m）真实窗口场景（`000591/00700/03690/300124` 各 1m+5m，共 8 个），并新增两个 1m 聚焦测试锁定 `00700 1m` 的 overlap-reuse 边界与 `300124 1m` 的「中间 pending 段保留在交替链」口径。`2026-11-30`：新增端到端真实回归 `tests/test_example_library_real_cases.py::test_000591_day_sell3_anchor_dropped_when_forming_segment_has_no_direction`（同时断线段层与卖点层，已反向验证在修复前失败）；`000651 1m` 的 71 课回归改为按 `start_bi_id` 定位（方向条件收紧后段链长度变化，固定下标会误报）；`601328 day` 归因由严格盘整背驰转为严格趋势背驰。 |
 | T3 | 发布前安全闸门 | 高 | 保证线段改动不会把未解释漂移传到中枢层 | 进行中 | `2026-08-23` 修复 `scripts/run_segment_safety_gates.py` 的 `regression` 闸门缺口：补入 `tests/test_segment_regression_300124.py`（文档 T2 明确把 `300124` 列为四个维护回归标的之一，但闸门此前漏掉它），并同步更新 [segment-safety-checklist.md](segment-safety-checklist.md) 明细拆分入口命令；`core/regression/consumer` 三闸门 dry-run 与实际运行均通过。同日又把 `tests/test_zhongshu_contract.py`、`tests/test_analysis_contract.py` 两个契约一致性测试并入 `core` 闸门，发布前闸门现覆盖「核心规则 + 契约漂移 + 回归样本 + 消费冒烟」四类护栏。 |
 | T1 | synthetic coverage | 中 | 继续锁 gap / reclaim / reverse_break / preprocess-tail 交界 | 进行中 | 已有多组基础 synthetic 闸门，复杂组合交界仍待继续扩充；`2026-08-23` 新增的 1m/5m 真实窗口已覆盖 `same_direction_not_extending` / `feature_sequence_gap_fractal` / overlap-reuse 等组合交界。同日确认 `reverse_break_after_gap` 是契约中声明但实现当前不产出的保留码（文档所述"首根反向笔未破关键点 → 同向恢复失败 → 再次反向扩张确认"场景当前解析为普通 `reverse_break`），已新增 synthetic 引脚 `test_reverse_break_after_gap_documented_scenario_pins_current_resolution` 锁住现状并显式提示未来行为变更；若需真正产出该码，属于 S3 输出口径代码任务而非纯测试补齐。 |
 
@@ -51,7 +51,7 @@
 
 | 类型 ID | 任务 | 优先级 | 当前重点 | 当前状态 | 进展 |
 | --- | --- | --- | --- | --- | --- |
-| C1 | S1 线段成立与终结条件统一 | 高 | 锁首段 bootstrap、尾段确认与 stop_reason 解释 | 进行中 | 属于当前线段主实现的第一优先级。 |
+| C1 | S1 线段成立与终结条件统一 | 高 | 锁首段 bootstrap、尾段确认与 stop_reason 解释 | 进行中 | 属于当前线段主实现的第一优先级。`2026-11-30` 落地 71 课**起段方向成立条件**：新增 `_initial_direction_established()`（三笔被包含时向后扫描同向推进；反向笔先破起点 → 旧段延续），`_extend_segment()` 对「重叠但方向始终不成立」直接返回 `None`（不再用 fallback seed 拼伪段）；`identify_segments()` 改为 `require_initial_progression = (not practical_mode) or strict_segment_rules`，即 theory 模式**恒启用**、`strict_segment_rules` 只保留 practical 语义。真实窗口证据：`000591 day cutoff=535` 修复前产出伪段 `up 50-52` 并触发 `sell3`@5.81，修复后不再起段、该卖点消失（`analysis.py` 未做任何补丁，见 [changelog](segment-implementation-changelog.md) 2026-11-30 快照）。 |
 | C2 | S2 `pending_confirmation` 与 `confirmed` 统一 | 高 | 收口尾段状态机与 practical 主循环停扫规则 | 进行中 | 当前多个消费位点仍需要保持同一命名和同一结论。`2026-09-12` 修复了 practical 主循环的**中段 pending 停扫**缺陷：原先只试探 pending 段后的第一个候选种子，若该种子同样 pending 就 `break`，把其后所有笔整体丢弃（真实 `300124 30m` 1400 根窗口 116 笔只剩 2 段）。现改为持续向右搜索第一个可确认锚点（`_resolve_later_confirmed_seed`），仅当其后确实无可用锚点时停扫，未确认尾段语义保持不变；回归 `tests/test_segment.py` 两条 + 四道线段安全闸门全绿，详见 [segment-implementation-changelog.md](segment-implementation-changelog.md)。 |
 | C3 | S3 重写 / 吸收 / 复用输出口径稳定 | 高 | 统一 reclaim / overlap / restart / absorb 的事件顺序 | 进行中 | 是当前上游边界继续漂移的核心 blocker。 |
 
@@ -111,6 +111,7 @@
 - 78课「第二种情况第二特征序列」分型判定已论证为被 71课捷径蕴含：第二特征序列分型的「中元素越过左元素」左条件与捷径「先破终点」在几何上严格等价，捷径在左条件处即确认、早于完整分型（完整分型还须「中元素越过右元素」），故无需在同一窗口内再判一次（见 `segment-spec.md` 5.2 与 `test_78_second_feature_sequence_left_condition_equals_shortcut`）。`_rediscriminate_gap_break_detail` 在无任何一笔越过缺口 pivot 极值时 `return None`（pending）是理论正确行为（pivot 包含后续所有反向笔、特征序列被合并为单元素，捷径与分型都无法形成），非缺陷。78课「A+B+C 合一」已与 `is_reclaimed`/`absorbed_segment_ids` 显式对齐（`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`）。
 - reclaim / 重写 与 gap 再分辨交界仍是理论语义最复杂的一环，补 78课判定时需连同该交界一起收口。
 - 上游线段边界只要继续漂移，下游标准中枢完成态也会跟着漂移。
+- `2026-11-30` 起段方向条件收紧后，依赖伪 forming segment 的下游真实卡片同步失效（区间套 `S1/S2`、`A1`、`H3`），`third_class_confirmed` 在冻结语料上回到未观测；补齐该档真实样本需重新扫窗（见 [buy-sell-multi-level-tasks.md](buy-sell-multi-level-tasks.md) D2 / T3）。
 
 ## 回写规则
 
