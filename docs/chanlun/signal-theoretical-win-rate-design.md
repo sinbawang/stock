@@ -324,7 +324,7 @@ $$
 | 入口 | 读源 | 行为 |
 | --- | --- | --- |
 | 买卖点页 | 最新发布包 `summary.json` / `detail.json` | 只含当前生效 / 已确认信号；已失效或新段链不再产出的点不显示 |
-| 飞书 | `notify_signals.py` + 去重状态 | 默认 `max_age_days=0`：预备按 `forming_at`、确认按 `confirmed_at` 只看当天；失效按 `invalidated_at` 且不受窗口限制；EOD 调度命令带 `--notify-invalidated` 只补推失效 |
+| 飞书 | `notify_signals.py` + 去重状态 | 默认 `max_age_days=0`：预备按 `forming_at`、确认按 `confirmed_at`、失效按 `invalidated_at` 只看当天；EOD 调度命令带 `--notify-invalidated` 只补推失效且不设窗口 |
 | 信号质量（理论胜率） | `signal_state` 历史台账 | 一信号一行，含已失效 / 已结算样本；只追加，不回写 |
 
 **真实实例（2026-11-30 → 12-01）**：`00175 1m buy3`，`forming_at=confirmed_at=15:23`、锚点 15:03/13.11，
