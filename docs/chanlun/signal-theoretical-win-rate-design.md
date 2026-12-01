@@ -358,7 +358,8 @@ python scripts/audit_signal_history.py \
   --created-before 2026-11-30T18:00:00+08:00
 ```
 
-是否删除或打标历史行仍需人工决定，默认保留。
+`createdAt` 由 `signalHistory` 云函数 `listSignals` 返回，已于 2026-12-01 部署并实测
+（00175 行 `createdAt=2026-11-30T17:41:12.884+08:00`）。是否删除或打标历史行仍需人工决定，默认保留。
 
 ---
 
