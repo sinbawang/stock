@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from zoneinfo import ZoneInfo
@@ -79,10 +79,25 @@ def _format_point_label(point: str) -> str:
 
 
 def _format_generated_at(value: Any) -> str:
+    """把 tech.json 的 ``generated_at`` 统一显示为北京时间。
+
+    生产载荷通常是 ``2026-12-01T01:55:07+00:00``（UTC）；直接截断会让飞书卡片底部
+    显示 01:55，看起来像本地时间。带时区的值统一转 +08:00 并标注「北京时间」；
+    无时区的旧载荷按原值显示，不做隐含假设。
+    """
+
     text = str(value or "").strip()
     if not text:
         return ""
-    return text.replace("T", " ")[:16]
+    normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return text.replace("T", " ")[:16]
+    if parsed.tzinfo is None:
+        return parsed.strftime("%Y-%m-%d %H:%M")
+    beijing = parsed.astimezone(timezone(timedelta(hours=8)))
+    return beijing.strftime("%Y-%m-%d %H:%M") + "（北京时间）"
 
 
 def compact_market_advice(advice: str) -> str:

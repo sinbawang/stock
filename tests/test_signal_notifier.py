@@ -9,6 +9,7 @@ import pytest
 from notify.feishu import FeishuConfigError, send_feishu_message, sign_feishu_request
 from notify.signal_notifier import (
     SignalEvent,
+    _format_generated_at,
     build_signal_card,
     collect_signal_events_from_reports,
     event_freshness_date,
@@ -213,6 +214,14 @@ def test_load_market_index_advice_from_hstech_1m(tmp_path: Path) -> None:
     assert advice is not None
     assert "恒生科技指数 1M 操作建议" in advice
     assert "数据时间：2026-10-31 11:45" in advice
+
+
+def test_format_generated_at_converts_utc_to_beijing() -> None:
+    assert _format_generated_at("2026-12-01T01:55:07+00:00") == "2026-12-01 09:55（北京时间）"
+    assert _format_generated_at("2026-12-01T09:55:07+08:00") == "2026-12-01 09:55（北京时间）"
+    assert _format_generated_at("2026-12-01T01:55:07Z") == "2026-12-01 09:55（北京时间）"
+    # 无时区旧载荷不做隐含换算，原样显示
+    assert _format_generated_at("2026-12-01T09:55:07") == "2026-12-01 09:55"
 
 
 def test_load_market_index_advice_falls_back_to_summary(tmp_path: Path) -> None:
