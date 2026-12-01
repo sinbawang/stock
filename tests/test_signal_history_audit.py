@@ -22,6 +22,7 @@ def _row(**_overrides):
         "timeframe": "1m",
         "point": "buy3",
         "state": "invalidated",
+        "createdAt": "2026-11-30T17:41:00+08:00",
         "formingAt": "2026-11-30T15:23:00+08:00",
         "confirmedAt": "2026-11-30T15:23:00+08:00",
         "settleOutcome": "loss",
@@ -68,6 +69,22 @@ def test_filters_are_conjunctive() -> None:
     rows = [_row(), _row(symbol="00700")]
     query = AuditQuery(symbol="00175", timeframe="1m", point="buy3")
     assert [item["_id"] for item in select_rows(rows, query)] == [ARTIFACT_ID]
+
+
+def test_created_at_window_identifies_backfilled_row() -> None:
+    rows = [_row(), _row(_id="next", createdAt="2026-12-01T17:41:00+08:00")]
+    query = AuditQuery(
+        created_after=datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc),
+        created_before=datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc),
+    )
+    # createdAt 带 +08:00，按 UTC 归一后 17:41 CST = 09:41 UTC，落在窗口内。
+    assert [item["_id"] for item in select_rows(rows, query)] == [ARTIFACT_ID]
+
+
+def test_created_filters_exclude_rows_missing_created_at() -> None:
+    rows = [_row(createdAt=None)]
+    query = AuditQuery(created_before=datetime(2026, 12, 1, tzinfo=timezone.utc))
+    assert select_rows(rows, query) == []
 
 
 def test_collect_rows_follows_cursor(monkeypatch) -> None:

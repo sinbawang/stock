@@ -7,6 +7,7 @@
     python scripts/audit_signal_history.py --id-prefix "00175|1m|buy3|2026-11-30"
     python scripts/audit_signal_history.py --symbol 00175 --timeframe 1m --point buy3 \
         --before 2026-12-01T00:00:00+08:00 --json
+    python scripts/audit_signal_history.py --created-before 2026-12-01T00:00:00+08:00
     python scripts/audit_signal_history.py --id-prefix "00175|1m|buy3|2026-11-30" --fail-if-found
 
 环境变量：
@@ -65,6 +66,8 @@ class AuditQuery:
     timeframe: str = ""
     point: str = ""
     before: datetime | None = None
+    created_before: datetime | None = None
+    created_after: datetime | None = None
 
     def matches(self, item: dict[str, Any]) -> bool:
         row_id = str(item.get("_id") or item.get("id") or "")
@@ -85,6 +88,13 @@ class AuditQuery:
                 item.get("confirmedAt")
             )
             if signal_at is None or signal_at >= self.before:
+                return False
+        created = parse_utc(item.get("createdAt"))
+        if self.created_before is not None:
+            if created is None or created >= self.created_before:
+                return False
+        if self.created_after is not None:
+            if created is None or created <= self.created_after:
                 return False
         return True
 
@@ -169,6 +179,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="只看 formingAt 早于该时间的行（ISO 时间）",
     )
+    parser.add_argument(
+        "--created-before",
+        type=parse_boundary,
+        default=None,
+        help="只看 createdAt 早于该时间的行（ISO 时间）",
+    )
+    parser.add_argument(
+        "--created-after",
+        type=parse_boundary,
+        default=None,
+        help="只看 createdAt 晚于该时间的行（ISO 时间）",
+    )
     parser.add_argument("--start", default="", help="云端查询起始日（YYYY-MM-DD）")
     parser.add_argument("--end", default="", help="云端查询结束日（YYYY-MM-DD）")
     parser.add_argument("--page-size", type=int, default=DEFAULT_PAGE_SIZE)
@@ -196,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
         timeframe=args.timeframe,
         point=args.point,
         before=args.before,
+        created_before=args.created_before,
+        created_after=args.created_after,
     )
     try:
         rows = collect_rows(
@@ -223,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
                     for key in (
                         "_id",
                         "state",
+                        "createdAt",
                         "formingAt",
                         "confirmedAt",
                         "invalidatedAt",

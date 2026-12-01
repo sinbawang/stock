@@ -348,7 +348,16 @@ python scripts/audit_signal_history.py \
   --fail-if-found   # 命中时退出码 1，可用于发布前断言
 ```
 
-脚本只调用云函数 `listSignals`，按 `_id` / 前缀 / symbol / timeframe / point / `formingAt` 过滤；
+脚本只调用云函数 `listSignals`，按 `_id` / 前缀 / symbol / timeframe / point / `formingAt` /
+`createdAt` 过滤；`createdAt` 可用于定位「EOD 重建时写入」的旧口径样本：
+
+```bash
+# 00175 台账行 created_at=11-30 17:41（+08:00）
+python scripts/audit_signal_history.py \
+  --created-after 2026-11-30T17:00:00+08:00 \
+  --created-before 2026-11-30T18:00:00+08:00
+```
+
 是否删除或打标历史行仍需人工决定，默认保留。
 
 ---
