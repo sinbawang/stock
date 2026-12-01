@@ -7,6 +7,68 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-01 快照：段链连续性（首尾相接 + 方向交替）
+
+### 现象
+
+`06088 鸿腾精密 1m` 2026-11-30 13:02~13:34 被用户上报：`2.445 → 2.365` 的一根 down 笔
+两侧各是一条 forming up 线段，图上出现「线段 — 孤立笔 — 线段」空档。两条线段同向且不共享转折点。
+
+### 根因
+
+- theory 模式下未确认段按 `index = effective_end_idx + 1` 推进；
+- 该起点 `_extend_segment()` 因 71 课方向未成立返回 `None`（本例 bi11-down 起段三笔：
+  后续 down 未破 2.365、up 未破 2.445）；
+- 旧循环在 `None` 时 `index += 1` **跳过**该笔继续找种子，于是 bi12-up 独立成段；
+- theory 下 `effective_strict_segment_rules=False`，同向段不会合流 → 输出
+  `S0 up 0..10` + `S1 up 12..14`，中间 bi11 不属于任何段。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `segment.py::identify_segments()` | theory 提交候选时强制链不变量：同向候选仅在「前段未确认 **且** 候选继续推进前段同向极值」时按 78 课 A+B+C 合流；否则终止扫描。反向候选必须从上一段结束笔的**紧邻下一笔**起段，否则终止。 |
+| `segment.py::_merge_segments_same_direction()` | `bi_ids` 改为覆盖 `[start, end]` 的**连续窗口**（含被吸收的过渡笔），并按 `bi_id → 列表下标` 映射取区间，避免非 0 起点窗口错位。 |
+| `segment.py::_segment_advances_extreme()` | 新增同向推进谓词（up 新高 / down 新低），作为合流的必要条件。 |
+| practical 分支 | 保留旧宽口径（跳过 pending 中段 / strict 同向合流），不参与 theory 链不变量。 |
+
+### 下游影响（有意变更）
+
+- 下架两张依赖伪段的真实卡片：`1B · 000591 day @f10/1010 (bi77)`、
+  `2SL · 000651 1m @f7/2062 (bi110)`；重锚为 `1B · 300124 1m @f11/3206 (bi215)` 与
+  `2SL · 000651 1m @f11/3206 (bi172)`。依据码不变。
+- `000651 1m` 增量段数塌缩（2026-09-12 记录的 19→6）消失：`strict xfail` 已删除。
+- 71 课真实锚点从 `000651 1m 20260824..20260911` 改到 replay
+  `000651_1m_20260730_to_20260811`（S2 up bi10→16，break=bi17）——原窗口的
+  bi184-192 是待定过渡区，按新不变量不得再起后续段。
+- `300124 5m` 的 78 课 A+B+C 路径显式化：`S7 up bi44→56` 吸收 bi51-56（新高 65.12），
+  随后 `S8 down bi57→61` 首尾相接。
+
+### 闸门结果
+
+- 新增 `tests/test_segment_chain_integrity.py::test_theory_chain_is_contiguous_and_alternating`：
+  全部冻结真实窗口（root + replay + halt）theory 段链无跳空、无同向相邻段。
+- 新增 `tests/test_segment.py::...rejects_later_same_direction_segment_that_does_not_advance`
+  （06088 构造回归）与 `tests/test_segment_regression_300124.py::test_300124_5m_theory_chain_absorbs_failed_reversal_that_makes_new_extreme`。
+- 全量：**1318 passed / 2 skipped**（全绿）。
+- 顺带对齐一条陈旧用例：`test_signal_forming_reachability[06088...]` 仍按 2026-10-21 口径
+  期待 14:09 发 forming，但 2026-11-29 `7c8f6a0` 已收紧「未确认尾段须同向推进」门槛
+  （06088 尾段 S12 低点 3.990 > A_i 3.950）。已拆为
+  `...precedes_segment_confirmation`（00981）与 `...suppressed_when_tail_does_not_advance`（06088），
+  后者断言 15:24 confirmed 发点零变化。
+- `scripts/run_segment_safety_gates.py`：core 113 passed / regression 184 passed /
+  consumer 105 passed + 2 skipped / **signal-lifecycle 全绿**。
+
+### 变更说明（提交模板）
+
+```text
+Segment Scope: identify_segments 段链提交 / _merge_segments_same_direction / _segment_advances_extreme
+Expected Behavior Delta:
+  - 改变：theory 段链必须首尾相接 + 方向交替；同向候选只有推进前段极值才按 78 课合流，否则链尾保持待定
+  - 不变：practical 宽口径、起段三笔方向条件、stop_reason 口径、线段终结路径
+Safety Gates: python scripts/run_segment_safety_gates.py → 四组全绿；全量 1318 passed / 2 skipped
+```
+
 ## 2026-08-11 快照
 
 基于当时仓库状态，线段识别核心实现已推进到可验证阶段：

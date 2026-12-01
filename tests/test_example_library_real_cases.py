@@ -49,15 +49,18 @@ TIMEFRAMES = ("1m", "5m", "30m", "day")
 # 文档卡片 -> 自动化锚点。字段含义见 docs/chanlun/buy-sell-multi-level-example-cases.md。
 CASE_CARDS = (
     {
-        "card": "1B · 000591 day",
-        "symbol": "000591",
-        "timeframe": "day",
-        "cutoff_index": 10,
-        "cutoff": 1010,
+        # 2026-12-01 重锚：原 `1B · 000591 day @f10/1010 (bi77)` 依赖 bi73-77 的伪 down 段
+        # （与前段同为 down 且未创新低、中间还跳过 bi72）。段链不变量落地后该帧不合法，
+        # 改钉 300124 1m 的真实 buy1 样本（同一 `bottom_divergence_near_zs_low` 依据码）。
+        "card": "1B · 300124 1m",
+        "symbol": "300124",
+        "timeframe": "1m",
+        "cutoff_index": 11,
+        "cutoff": 3206,
         "point": "buy1",
-        "signal_bi": 77,
-        "price": 4.19,
-        "related_zs": 1,
+        "signal_bi": 215,
+        "price": 54.4,
+        "related_zs": 3,
         "basis": "bottom_divergence_near_zs_low",
     },
     {
@@ -101,14 +104,17 @@ CASE_CARDS = (
         "basis": "leave_zs_then_pullback_holds_upper_edge",
     },
     {
+        # 2026-12-01 重锚：原 `2SL · 000651 1m @f7/2062 (bi110, 与 sell3 同锚)` 依赖
+        # bi37-43 的伪 down 段（与前段同为 down、未创新低）。段链不变量落地后该帧不合法；
+        # 改钉同标的同级别的后续真实样本（f11/3206, bi172）。
         "card": "2SL · 000651 1m",
         "symbol": "000651",
         "timeframe": "1m",
-        "cutoff_index": 7,
-        "cutoff": 2062,
+        "cutoff_index": 11,
+        "cutoff": 3206,
         "point": "sell2like",
-        "signal_bi": 110,
-        "price": 39.09,
+        "signal_bi": 172,
+        "price": 39.11,
         "related_zs": 1,
         "basis": "gap_segment_divergence_rebound_end",
     },

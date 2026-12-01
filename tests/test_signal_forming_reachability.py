@@ -255,9 +255,9 @@ def test_legacy_forming_points_slot_stays_empty() -> None:
         # confirmed 发点仍钉在回放 15:10（归属不变），但 confirmed_at 改用结构口径
         # `anchor_segment.confirmed_at`（破坏笔 75 确认时刻 14:32，spec §2.8.1），早于回放落地时刻。
         ("00981", "中芯国际", "2026-10-20 14:13", "2026-10-20 14:14", "2026-10-20 15:10", "2026-10-20T14:06:00", 50.65, "2026-10-20T14:32:00"),
-        # 06088 鸿腾精密 2026-10-20：低点 14:00/3.99、笔 14:09 确认，线段直到回放 15:24 才可检出为已确认。
-        # confirmed_at = 锚点段结构确认时刻 14:43（破坏笔确认），早于回放 15:24。
-        ("06088", "鸿腾精密", "2026-10-20 14:08", "2026-10-20 14:09", "2026-10-20 15:24", "2026-10-20T14:00:00", 3.99, "2026-10-20T14:43:00"),
+        # 06088 已移出本参数化：2026-11-29 `7c8f6a0` 收紧 LB2 forming 门控
+        # （未确认尾段须继续同向推进），06088 尾段 S12 低点 3.990 > A_i(S10) 低点 3.950，
+        # 按新口径**不发** forming；见下方独立用例。
     ],
 )
 def test_real_1m_buy2like_tail_forming_precedes_segment_confirmation(
@@ -272,9 +272,9 @@ def test_real_1m_buy2like_tail_forming_precedes_segment_confirmation(
 ) -> None:
     """真实窗口：线段确认前先给 forming；confirmed 发点时刻保持不变（零变化）。
 
-    这两例是用户 2026-10-20 上报的「m1 类二买检出滞后 64/85 分钟」：
-    低点所在笔早已确认，但 `identify_segments` 要等 56/75 分钟才确认线段。
-    尾段版 forming 是唯一能在确认前给出预警的路径。
+    背景是用户 2026-10-20 上报的「m1 类二买检出滞后 64/85 分钟」：低点所在笔早已确认，
+    但 `identify_segments` 要等数十分钟才确认线段。尾段版 forming 是确认前的预警路径。
+    目前只有 00981 仍满足 2026-11-29 收紧后的「尾段同向推进」门槛；06088 见下方独立用例。
     """
     rows = load_replay_rows(symbol, "1m")
 
@@ -310,6 +310,33 @@ def test_real_1m_buy2like_tail_forming_precedes_segment_confirmation(
     assert confirmed_payload["detected_at"] >= f"{forming_cutoff.replace(' ', 'T')}:00"
     assert confirmed_payload["confirmed_at"] == confirmed_at
     assert confirmed_payload["confirmed_at"] > confirmed_payload["detected_at"]
+
+
+def test_real_1m_buy2like_tail_forming_suppressed_when_tail_does_not_advance() -> None:
+    """06088 1m 2026-10-20：尾段未继续同向推进 → 不发 forming（有意行为）。
+
+    2026-11-29 `7c8f6a0` 收紧 LB2 forming 门控：未确认尾段须低点低于 A_i 低点
+    （spec §2.6 forming 补充门槛）。06088 尾段 S12（bi79→85）低点 3.990，
+    A_i = S10 低点 3.950 → 门槛不成立，14:09 不能发预备点。
+    线段在 15:24 确认后，confirmed 发点仍锚定 14:00/3.99，零变化。
+    """
+    rows = load_replay_rows("06088", "1m")
+
+    for cutoff in ("2026-10-20 14:08", "2026-10-20 14:09", "2026-10-20 15:10"):
+        payload = replay("06088", "鸿腾精密", cutoff, rows)
+        assert not any(
+            point["point"] == "buy2like" for point in payload["signal_points"]
+        ), f"{cutoff}: 尾段未推进前不得发 buy2like（含 forming）"
+
+    confirmed = replay("06088", "鸿腾精密", "2026-10-20 15:24", rows)
+    confirmed_payload = next(
+        payload for payload in confirmed["signal_points"] if payload["point"] == "buy2like"
+    )
+    assert confirmed_payload["lifecycle_state"] == "confirmed"
+    assert confirmed_payload["active"] is True
+    assert confirmed_payload["time"] == "2026-10-20T14:00:00"
+    assert confirmed_payload["price"] == 3.99
+    assert confirmed_payload["confirmed_at"] == "2026-10-20T14:43:00"
 
 
 @dataclass

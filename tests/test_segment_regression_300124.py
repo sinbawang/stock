@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from tests.real_fixture_support import frozen_csv
 from tests.segment_regression_support import assert_landmarks_equal, identify_segments_from_csv
 
@@ -7,6 +9,7 @@ from tests.segment_regression_support import assert_landmarks_equal, identify_se
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_DAY_CSV = frozen_csv("300124", "day")
 SAMPLE_30M_CSV = frozen_csv("300124", "30m")
+SAMPLE_5M_CSV = frozen_csv("300124", "5m")
 
 def test_300124_day_segments_keep_current_landmarks() -> None:
     segments = identify_segments_from_csv(SAMPLE_DAY_CSV)
@@ -81,4 +84,27 @@ def test_300124_30m_segments_keep_tail_and_no_followup_state() -> None:
     assert_landmarks_equal(expected, landmarks)
 
     assert_landmarks_equal(expected, landmarks)
+
+
+def test_300124_5m_theory_chain_absorbs_failed_reversal_that_makes_new_extreme() -> None:
+    """78 课 A+B+C：反向未成段、后续同向笔创新高 → 旧段延续并吸收过渡笔。
+
+    bi44-up 段在 bi50（64.93）停驻后，bi51-down 起段方向未成立（bi53 未破 63.63），
+    随后 bi56-up 以 65.12 创新高 → 旧 up 段延续到 bi56，bi51..56 全部属于该段。
+    链尾必须继续首尾相接（下一段从 bi57 起），不能出现同向相邻段或孤立笔。
+    """
+    segments = identify_segments_from_csv(SAMPLE_5M_CSV, termination_mode="theory")
+    by_start = {segment.start_bi_id: segment for segment in segments}
+
+    merged = by_start[44]
+    assert merged.direction.value == "up"
+    assert merged.end_bi_id == 56
+    assert merged.is_reclaimed is True
+    assert merged.high == pytest.approx(65.12)
+    # 合流必须覆盖待定过渡笔 bi51，不能只并两个同向段的 bi_ids 并集。
+    assert 51 in merged.bi_ids
+
+    next_segment = by_start[57]
+    assert next_segment.direction.value == "down"
+    assert next_segment.start_bi_id == merged.end_bi_id + 1
 

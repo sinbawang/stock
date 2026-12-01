@@ -211,6 +211,49 @@ class TestIdentifySegments:
         assert theory[0].end_bi_id == theory[0].theory_candidate_end_bi_id
         assert theory[0].end_price == theory[0].theory_candidate_end_price
 
+    def test_theory_mode_rejects_later_same_direction_segment_that_does_not_advance(self):
+        """06088 1m 2026-11-30 13:02~13:34：段链不得出现「段-笔-段」空档。
+
+        上一段 up 在 bi10（2.445）停驻后，bi11-down 起段三笔方向未成立（后续 down
+        未破 2.365，up 也未破 2.445）。随后 bi12-up 虽能独立成段，但高点 2.43 < 2.445，
+        没有推进前段极值 → 不是 78 课 A+B+C 的旧段延续，不得输出为第二段。
+        否则图上会出现「两条 forming 线段之间夹一根 down 笔」的非法链。
+        """
+        bis = [
+            _bi(0, BiDirection.UP, 2.375, 2.280),
+            _bi(1, BiDirection.DOWN, 2.375, 2.290),
+            _bi(2, BiDirection.UP, 2.310, 2.290),
+            _bi(3, BiDirection.DOWN, 2.310, 2.295),
+            _bi(4, BiDirection.UP, 2.325, 2.295),
+            _bi(5, BiDirection.DOWN, 2.325, 2.295),
+            _bi(6, BiDirection.UP, 2.335, 2.295),
+            _bi(7, BiDirection.DOWN, 2.335, 2.325),
+            _bi(8, BiDirection.UP, 2.355, 2.325),
+            _bi(9, BiDirection.DOWN, 2.355, 2.335),
+            _bi(10, BiDirection.UP, 2.445, 2.335),
+            _bi(11, BiDirection.DOWN, 2.445, 2.365),
+            _bi(12, BiDirection.UP, 2.420, 2.365),
+            _bi(13, BiDirection.DOWN, 2.420, 2.405),
+            _bi(14, BiDirection.UP, 2.430, 2.405),
+            _bi(15, BiDirection.DOWN, 2.430, 2.380),
+            _bi(16, BiDirection.UP, 2.415, 2.380),
+            _bi(17, BiDirection.DOWN, 2.415, 2.370),
+        ]
+
+        theory = identify_segments(
+            bis,
+            termination_mode="theory",
+            bootstrap_mode=SEGMENT_BOOTSTRAP_FIRST_VALID_SEED,
+            strict_segment_rules=False,
+        )
+
+        assert len(theory) == 1
+        assert theory[0].direction == BiDirection.UP
+        assert theory[0].end_bi_id == 10
+        assert theory[0].high == pytest.approx(2.445)
+        # 链尾的 bi11.. 只是待定过渡区，不属于任何已成立线段。
+        assert all(bi_id <= 10 for bi_id in theory[0].bi_ids)
+
     def test_theory_mode_enforces_initial_direction_rule(self):
         """theory 模式也必须遵守 71 课起段方向：第三笔未推进首笔 → 不是线段。
 

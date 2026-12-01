@@ -1139,20 +1139,31 @@ def _build_segment(
     )
 
 
+def _segment_advances_extreme(previous: Segment, candidate: Segment) -> bool:
+    """同向候选是否继续推进前段的同向极值（78 课 A+B+C 合一的必要条件）。"""
+    if previous.direction == BiDirection.UP:
+        return candidate.high > previous.high
+    return candidate.low < previous.low
+
+
 def _merge_segments_same_direction(
     previous: Segment,
     current: Segment,
     bis: List[Bi],
 ) -> Segment:
-    start_idx = previous.bi_ids[0]
-    end_idx = current.bi_ids[-1]
+    # bi_id 不保证等于列表下标（真实窗口常从非 0 起），先映射为下标再取区间。
+    index_by_bi_id = {bi.bi_id: idx for idx, bi in enumerate(bis)}
+    start_idx = index_by_bi_id[previous.start_bi_id]
+    end_idx = index_by_bi_id[current.end_bi_id]
     window = bis[start_idx:end_idx + 1]
     start_bi = window[0]
     end_bi = window[-1]
-    merged_ids = previous.bi_ids + [bi_id for bi_id in current.bi_ids if bi_id not in previous.bi_ids]
+    # 合流覆盖 [start_idx, end_idx] 的连续笔：同向候选与前段之间可能夹着
+    # 一段「待定过渡区」（如 71 课反向笔未成立新段），这些笔仍属于旧段内部结构。
+    merged_ids = [bi.bi_id for bi in window]
     start_price = start_bi.low if start_bi.direction == BiDirection.UP else start_bi.high
     end_price = end_bi.high if end_bi.direction == BiDirection.UP else end_bi.low
-    theory_candidate_idx = _resolve_theory_candidate_end_idx(bis, previous.bi_ids[0], current.bi_ids[-1])
+    theory_candidate_idx = _resolve_theory_candidate_end_idx(bis, start_idx, end_idx)
     theory_candidate_end_bi = bis[theory_candidate_idx] if theory_candidate_idx is not None else end_bi
     theory_candidate_end_price = theory_candidate_end_bi.high if theory_candidate_end_bi.direction == BiDirection.UP else theory_candidate_end_bi.low
     return Segment(
@@ -1937,6 +1948,7 @@ def identify_segments(
         if probe is None:
             index = 0
 
+    index_by_bi_id = {bi.bi_id: idx for idx, bi in enumerate(bis)}
     anchor_idx: Optional[int] = None
     while index <= len(bis) - 3:
         current_enable_gap_false_defer = enable_gap_false_defer and not segments
@@ -1974,11 +1986,42 @@ def identify_segments(
             stop_reason=stop_reason,
         )
 
-        if effective_strict_segment_rules and segments and segments[-1].direction == candidate.direction:
-            segments[-1] = _merge_segments_same_direction(segments[-1], candidate, bis)
-        else:
+        if not segments:
             segments.append(candidate)
             segment_id += 1
+        elif practical_mode:
+            # practical 保留既有宽口径：允许跳过 pending 中段继续向右找锚点，
+            # 并沿用 strict 模式下的同向合流（历史口径，不参与 theory 段链不变量）。
+            if effective_strict_segment_rules and segments[-1].direction == candidate.direction:
+                segments[-1] = _merge_segments_same_direction(segments[-1], candidate, bis)
+            else:
+                segments.append(candidate)
+                segment_id += 1
+        else:
+            # theory 段链不变量：相邻段必须方向交替、首尾相接（共享转折笔）。
+            previous = segments[-1]
+            same_direction = previous.direction == candidate.direction
+            previous_end_idx = index_by_bi_id.get(previous.end_bi_id)
+            contiguous = previous_end_idx is not None and index == previous_end_idx + 1
+            if same_direction:
+                # 同向段只可能来自「跳过了待定过渡区」的候选。78 课 A+B+C 合一：
+                # 仅当候选继续推进前段同向极值（新高/新低）时，才视作旧段延续并合流；
+                # 否则候选不是新线段，段链在上一段处终止。
+                # 06088 1m 2026-11-30 13:02~13:34：候选高点 2.43 < 前段高点 2.445
+                # → 不再输出 13:34 起的伪 up 段，避免出现「段-笔-段」空档。
+                if (
+                    not previous.is_confirmed
+                    and _segment_advances_extreme(previous, candidate)
+                ):
+                    segments[-1] = _merge_segments_same_direction(previous, candidate, bis)
+                else:
+                    break
+            elif not contiguous:
+                # 反向段必须从上一段结束笔的下一笔起段；跳空即链尾待定，停止扫描。
+                break
+            else:
+                segments.append(candidate)
+                segment_id += 1
 
         if not is_confirmed:
             if termination_mode == SEGMENT_TERMINATION_MODE_THEORY:

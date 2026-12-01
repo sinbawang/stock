@@ -29,7 +29,7 @@ from chanlun.segment import (
     _confirmed_bis,
     identify_segments,
 )
-from tests.real_fixture_support import FIXTURES_ROOT
+from tests.real_fixture_support import FIXTURES_ROOT, REPLAY_FIXTURES_ROOT
 from tests.segment_regression_support import load_bis_from_csv
 
 MIN_COVERAGE = 0.5
@@ -96,6 +96,61 @@ def _fixture_params() -> list[tuple[str, object, str]]:
         parts = path.stem.split("_")
         params.append((f"{parts[0]}-{parts[1]}-halt", path, parts[1]))
     return params
+
+
+def _all_chain_fixture_params() -> list[tuple[str, object, str]]:
+    """段链不变量闸门覆盖全部冻结真实窗口（含 replay）。"""
+    params: list[tuple[str, object, str]] = []
+    for root, suffix in (
+        (FIXTURES_ROOT, ""),
+        (REPLAY_FIXTURES_ROOT, "-replay"),
+        (FIXTURES_ROOT / "segment_practical_halt", "-halt"),
+    ):
+        for path in sorted(root.glob("*.csv")):
+            if "_normalized" in path.name:
+                continue
+            parts = path.stem.split("_")
+            if len(parts) < 3:
+                continue
+            params.append((f"{parts[0]}-{parts[1]}{suffix}", path, parts[1]))
+    return params
+
+
+@pytest.mark.parametrize(
+    ("label", "csv_path", "timeframe"),
+    _all_chain_fixture_params(),
+    ids=[item[0] for item in _all_chain_fixture_params()],
+)
+def test_theory_chain_is_contiguous_and_alternating(label: str, csv_path, timeframe: str) -> None:
+    """theory 段链必须首尾相接（共享转折笔）且方向交替。
+
+    06088 1m 2026-11-30 13:02~13:34 曾出现「up 段 -> 孤立 down 笔 -> up 段」：
+    上一段停驻后的第一笔不能成段时，旧实现跳过它继续寻找更晚的同向种子，
+    造出同向相邻段 + 段间空档。本闸门在全部真实窗口上钉住该不变量。
+    """
+    bis = _confirmed_bis(load_bis_from_csv(csv_path))
+    assert len(bis) >= 6, f"{label}: 确认笔过少"
+    segments = identify_segments(
+        bis,
+        bootstrap_mode=_bootstrap_for(timeframe),
+        bootstrap_skip_confirmed_bis=0,
+        strict_segment_rules=True,
+        termination_mode="theory",
+    )
+    assert segments, f"{label}: theory 段链为空"
+    for segment in segments:
+        assert segment.bi_ids[0] == segment.start_bi_id
+        assert segment.bi_ids[-1] == segment.end_bi_id
+        assert len(segment.bi_ids) == len(set(segment.bi_ids))
+    for prev, cur in zip(segments, segments[1:]):
+        assert cur.start_bi_id == prev.end_bi_id + 1, (
+            f"{label}: 段链跳空 S{prev.segment_id}(end {prev.end_bi_id}) -> "
+            f"S{cur.segment_id}(start {cur.start_bi_id})"
+        )
+        assert cur.direction != prev.direction, (
+            f"{label}: 相邻同向段 S{prev.segment_id}/S{cur.segment_id} "
+            f"({prev.direction.value})"
+        )
 
 
 def test_integrity_checker_flags_the_historical_truncation() -> None:

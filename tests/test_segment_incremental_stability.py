@@ -13,8 +13,9 @@
 `000651_1m` 最大跌幅 **12**（孤例）；其余 20 个 fixture 最大跌幅 **≤ 2**。
 故取阈值 `MAX_ADJACENT_DROP = 4`（正常侧 2 之上留足余量），可干净分离。
 
-`000651_1m` 目前必然触发 → 标 `xfail(strict)` 钉住这个已知段层缺陷：
-一旦有人修好增量分段稳定性，本例 XPASS→失败，强制回来删标记。
+**2026-12-01 已修复**：上一段停驻后，若紧接着的笔不能成段（71 课方向未成立），
+旧实现会跳过它向右寻找更晚的种子，导致段链塌缩/同向相邻段。现在 theory 段链
+只允许「从上一段结束笔的下一笔起段」，`000651_1m` 的骤降已消失（strict xfail 已删）。
 
 spec_id: SPEC.SEGMENT.CORE。
 """
@@ -50,8 +51,8 @@ MIN_BARS = 60
 ALLOWED_TIMEFRAMES = {"1m", "5m", "30m", "day"}
 # 相邻 cutoff 段数最大允许跌幅：正常侧实测 ≤2，000651_1m 孤例=12，取 4 留余量。
 MAX_ADJACENT_DROP = 4
-# 已知增量分段塌缩的 fixture（strict xfail 钉住，修好即 XPASS→失败强制收尾）。
-KNOWN_COLLAPSE = {"000651-1m"}
+# 已知增量分段塌缩的 fixture（2026-12-01 修复后为空；保留集合供将来再次发现缺陷时登记）。
+KNOWN_COLLAPSE: set[str] = set()
 
 
 def _bootstrap_for(timeframe: str) -> str:

@@ -33,6 +33,11 @@ flowchart LR
 - 真实反例：`tests/test_example_library_real_cases.py::test_000591_day_sell3_anchor_dropped_when_forming_segment_has_no_direction`
   （`000591 day cutoff=535`：`bi50-up(5.83) / bi51-down / bi52-up(5.81)`，第三笔未推进 → 不起段，
   修复前该伪段还会在卖点层误发 `sell3`）。
+- **段链反例（2026-12-01）**：`06088 鸿腾精密 1m 2026-11-30 13:02~13:34`——
+  `bi10-up` 在 2.445 停驻，紧邻 `bi11-down` 起段方向未成立（未破 2.365、也未破 2.445），
+  随后 `bi12-up` 高点仅 2.43（未推进前段极值）。旧实现跳过 `bi11` 输出第二段 up，
+  图上出现「up 段 — 孤立 down 笔 — up 段」。正确处置：链尾保持待定，只保留前一段
+  （`tests/test_segment.py::test_theory_mode_rejects_later_same_direction_segment_that_does_not_advance`）。
 
 ## 2. 段内两笔一组扩展示例
 
@@ -506,6 +511,7 @@ flowchart TD
 - 公共重叠区间：
 - 方向成立依据（突破第 1 笔结束位置的是哪一根同向笔；或哪根反向笔先破了第 1 笔起点）：
 - 是否允许起段：是 | 否
+- 段链连续性（上一段结束笔的下一笔是否就是本段起点；若中间跳过笔，必须说明他们属于哪一段）：
 
 ### 10.2 终结卡片
 

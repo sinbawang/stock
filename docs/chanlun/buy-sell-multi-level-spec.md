@@ -174,6 +174,9 @@ tests: tests/test_chanlun_analysis.py
   - LS2：尾段高点需高于 A_i 高点。
 - 该门槛仅用于判定「未确认尾段是否已形成到可观察状态」，不改变 confirmed 路径
   「类二不要求破前低 / 前高」的既有口径。
+- 真实实例（2026-10-20）：06088 1m 尾段 S12 低点 3.990 > A_i(S10) 低点 3.950 → forming 被
+  门槛拦下（15:24 线段确认后才发 confirmed）；00981 1m 尾段满足推进条件 → 14:14 即发 forming。
+  回归见 `tests/test_signal_forming_reachability.py` 的两条真实 1m 用例。
 
 与标准二类点的关键差异（应然）：
 

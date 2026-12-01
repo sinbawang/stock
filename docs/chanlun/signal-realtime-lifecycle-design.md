@@ -735,12 +735,17 @@ zs0 的陈旧 `sell3`**；且 cutoff 2860 起巨型段已确认消失（`giant=F
   1. 锚点笔 `is_confirmed=True`（避免锚在未走完的尾笔上）；
   2. 已出现反向转折笔（否则每个下跌尾段都会刷预备）；
   3. **只发 forming**（`active=False`），confirmed 分支与既有口径完全不变。
-- **实测**：forming 在 **14:14 / 14:09** 触发（低点后 7–9 min），比 confirmed 提前 **56 / 75 min**；
-  confirmed 仍在 15:10 / 15:24，发点零变化。冻结 fixture：
+- **实测（2026-10-21 口径，未含 2026-11-29 收紧）**：forming 在 **14:14 / 14:09** 触发
+  （低点后 7–9 min），比 confirmed 提前 **56 / 75 min**；confirmed 仍在 15:10 / 15:24，发点零变化。冻结 fixture：
   `tests/fixtures/real/replay/00981_1m_20260911_to_20261020.csv` /
   `06088_1m_20260910_to_20261020.csv`；回归
   `tests/test_signal_forming_reachability.py::test_real_1m_buy2like_tail_forming_precedes_segment_confirmation`
   （已并入 `signal-lifecycle` 安全闸门）。
+- **2026-11-29 收紧后的复测（2026-12-01）**：`7c8f6a0` 为 LB2/LS2 forming 增加「未确认尾段须继续
+  同向推进」门槛。06088 尾段 S12 低点 **3.990 > A_i(S10) 低点 3.950** → 14:09 起**不再发**
+  forming；15:24 线段确认后仍发 confirmed（锚点 14:00/3.99，零变化）。00981 尾段满足推进条件，
+  forming 仍在 14:14。回归因此拆为两条：`...precedes_segment_confirmation`（00981）与
+  `...suppressed_when_tail_does_not_advance`（06088）。
 - **检出时间语义**：`build_signal_detected_key` 由 `point|time|lifecycle` 改为 `point|time`。
   否则 forming → confirmed 会重置 `detected_at`，页面的「检出」仍显示确认时刻，早期预警不可见。
 - **检出时间修正（2026-11-12）**：`detected_at` 不再取锚点笔尾（那会恒等于买点时间），

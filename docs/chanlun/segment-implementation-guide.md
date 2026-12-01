@@ -85,6 +85,27 @@ tests: tests/test_segment.py, tests/test_segment_regression_suite.py
 只控制 practical 模式的合并 / 锚点增强，practical 显式传 `False` 时才保留旧的宽松口径
 （2026-11-30 之前 theory 模式会随该开关一起关闭方向判定，属于缺陷）。
 
+### 2.1 段链提交不变量（2026-12-01）
+
+theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
+
+1. **首尾相接**：新段第一笔 = 上一段结束笔的紧邻下一笔（`index == prev_end_idx + 1`）；
+2. **方向交替**：不允许同向相邻段。
+
+上一段停驻后，紧邻的笔若不能成段（`_extend_segment()` 返回 `None`），旧实现的
+`index += 1` 跳过会在更晚位置起同向伪段（`06088 1m 2026-11-30 13:02~13:34` 实例）。
+现在的处理：
+
+- 同向候选：仅当「前段 `is_confirmed=False` **且** `_segment_advances_extreme()`（up 新高 /
+  down 新低）」时，按 78 课 A+B+C 合流进前段（`_merge_segments_same_direction()`，`bi_ids`
+  覆盖连续窗口、含过渡笔）；否则**终止扫描**，链尾保持待定。
+- 反向候选：必须紧邻起段，否则终止扫描。
+- practical 分支保留旧的宽口径（允许跳过 pending 中段 / strict 同向合流），不受本不变量约束。
+
+闸门：`tests/test_segment_chain_integrity.py::test_theory_chain_is_contiguous_and_alternating`
+（全部冻结窗口）；构造回归见 `tests/test_segment.py` 的
+`test_theory_mode_rejects_later_same_direction_segment_that_does_not_advance`。
+
 ## 3. 段内扩展
 
 线段不是一笔一笔随便往后接，而是按“两笔一组”扩展：
