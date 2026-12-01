@@ -340,6 +340,17 @@ $$
 若因此降级会误杀这些正常卡片。00175 的伪确认来自段链断裂（同向相邻段 + 跳笔），不是 hold 段未确认；
 段链连续性约束（`start_bi_id == prev.end_bi_id + 1`）才是根因修复。
 
+历史产物只读审计（不删、不改台账）：
+
+```bash
+python scripts/audit_signal_history.py \
+  --id-prefix "00175|1m|buy3|2026-11-30" \
+  --fail-if-found   # 命中时退出码 1，可用于发布前断言
+```
+
+脚本只调用云函数 `listSignals`，按 `_id` / 前缀 / symbol / timeframe / point / `formingAt` 过滤；
+是否删除或打标历史行仍需人工决定，默认保留。
+
 ---
 
 ## 9. 迁移与部署
