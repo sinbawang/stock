@@ -244,3 +244,48 @@ def test_anchor_gate_is_not_vacuous() -> None:
     )
 
     assert total >= MIN_OBSERVED_CONFIRMED, f"仅观测到 {total} 个 confirmed 点，闸门可能空转"
+
+
+SIGNAL_REGRESSION_DIR = FIXTURES_ROOT / "signal_regression"
+
+
+def test_00175_1m_20261130_pre_fix_buy3_artifact_is_not_reemitted() -> None:
+    """00175 1m 2026-11-30 15:23 buy3：修复前段链伪段的真实回归。
+
+    生产历史台账曾出现 `00175|1m|buy3|2026-11-30T15-23-00`（锚点 15:03/13.11）：
+    旧 theory 段链在 S22 up 之后跳过待定笔，输出同向 S23 up + S24 down
+    （回试低点 13.11 守住 zs2 上沿 13.08）-> 收盘后回填 confirmed buy3。
+    段链连续性修复后应不再发该 buy3，且相邻段必须首尾相接、方向交替。
+    """
+    path = SIGNAL_REGRESSION_DIR / "00175_1m_20261130.csv"
+    assert path.exists(), f"缺少冻结 fixture: {path}"
+    bars = clean_bars(read_bars_from_csv(str(path)))
+    normalized = normalize_bars(bars)
+    fractals = filter_consecutive_fractals(identify_fractals(normalized))
+    bis = identify_bis(fractals, normalized, pending_reverse_mode="effective_only")
+    segments = identify_segments(
+        bis,
+        bootstrap_mode=SEGMENT_BOOTSTRAP_FIRST_VALID_SEED,
+        bootstrap_skip_confirmed_bis=0,
+        strict_segment_rules=True,
+        termination_mode="theory",
+    )
+
+    for prev, cur in zip(segments, segments[1:]):
+        assert cur.start_bi_id == prev.end_bi_id + 1, (
+            f"段链跳空 S{prev.segment_id}->S{cur.segment_id}"
+        )
+        assert cur.direction != prev.direction, (
+            f"同向相邻段 S{prev.segment_id}/S{cur.segment_id}"
+        )
+
+    zhongshus = identify_zhongshu(segments, structure_level="segment")
+    signals = analyze_chanlun_signals(
+        bars, bis, zhongshus, calculate_macd(bars), segments=segments
+    )
+    buy3_points = [
+        payload
+        for payload in signals.get("signal_points") or []
+        if payload.get("point") in {"buy3", "buy_3"}
+    ]
+    assert buy3_points == [], buy3_points

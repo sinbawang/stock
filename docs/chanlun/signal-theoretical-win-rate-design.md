@@ -315,6 +315,25 @@ $$
 | 多信号重叠 | 每个信号独立结算；不做组合/仓位层面胜率 |
 | 费用/滑点 | 不计；页面注明毛收益 |
 | 跨周期比较 | 过滤周期后再比较；1m 与 day 的持有期差异很大 |
+| 历史台账包含修复前代码产物 | 台账只追加、不回写；按 `code_fingerprint` / `created_at` 识别旧口径样本，必要时按 cohort 排除（默认保留） |
+
+### 8.1 三个入口为什么可能不一致（00175 实例）
+
+同一信号在三个入口的读源不同，允许同时出现「理论胜率有、买卖点页无、飞书没推」：
+
+| 入口 | 读源 | 行为 |
+| --- | --- | --- |
+| 买卖点页 | 最新发布包 `summary.json` / `detail.json` | 只含当前生效 / 已确认信号；已失效或新段链不再产出的点不显示 |
+| 飞书 | `notify_signals.py` + 去重状态 | 默认 `max_age_days=0`：预备按 `forming_at`、确认按 `confirmed_at` 只看当天；EOD 调度命令不带 `--notify` |
+| 信号质量（理论胜率） | `signal_state` 历史台账 | 一信号一行，含已失效 / 已结算样本；只追加，不回写 |
+
+**真实实例（2026-11-30 → 12-01）**：`00175 1m buy3`，`forming_at=confirmed_at=15:23`、锚点 15:03/13.11，
+台账 `created_at=11-30 17:41`，`12-01 09:41` 以 12.95 重回中枢失效（`third_class_reentered_zs`），
+`settle_return_pct=-1.56%`。该点是旧 theory 段链的伪段产物（同向相邻段 + 跳笔），收盘后 EOD
+重建时回溯生成；EOD 不推飞书，次日新鲜度又按 11-30 判定为过时。段链连续性修复（`8af6905`）后
+不再产出该点，但台账行保留为历史亏损样本。回归：
+`tests/test_signal_lifecycle_anchor_gate.py::test_00175_1m_20261130_pre_fix_buy3_artifact_is_not_reemitted`
+（fixture `tests/fixtures/real/signal_regression/00175_1m_20261130.csv`）。
 
 ---
 
