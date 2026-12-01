@@ -36,15 +36,31 @@ def _tech_payload() -> dict:
             "forming_points": [
                 {"point": "buy3", "lifecycle_state": "forming", "time": "2026-08-07T11:00:00", "price": 4.5},
             ],
-            "invalidated_points": [],
+            "invalidated_points": [
+                {
+                    "point": "sell2",
+                    "lifecycle_state": "invalidated",
+                    "from_state": "confirmed",
+                    "time": None,
+                    "price": 4.42,
+                    "invalidated_at": "2026-08-08T10:05:00",
+                    "invalidated_price": 4.31,
+                    "invalidated_reason": "second_class_pullback_failed",
+                    "invalidated_premise": "price",
+                    "forming_at": "2026-08-05T10:00:00",
+                    "forming_price": 4.35,
+                    "confirmed_at": "2026-08-05T10:30:00",
+                    "confirmed_price": 4.4,
+                },
+            ],
         },
     }
 
 
-def test_extract_signal_events_skips_invalidated_and_labels_points() -> None:
+def test_extract_signal_events_includes_invalidated_and_labels_points() -> None:
     events = extract_signal_events(_tech_payload())
-    # buy2 被标记失效应跳过；保留 sell3(确认)/buy1(确认)/buy3(预备)
-    assert len(events) == 3
+    # buy2（signal_points 上的旧失效标记）与 sell2（invalidated_points）都保留。
+    assert len(events) == 5
     by_point = {e.point: e for e in events}
     assert by_point["sell3"].direction == "sell"
     assert by_point["sell3"].point_label == "三卖"
@@ -52,19 +68,45 @@ def test_extract_signal_events_skips_invalidated_and_labels_points() -> None:
     assert by_point["buy1"].direction == "buy"
     assert by_point["buy3"].lifecycle == "forming"
     assert by_point["buy3"].lifecycle_label == "预备"
-    assert "buy2" not in by_point
+    assert by_point["buy2"].lifecycle == "invalidated"
+    assert by_point["buy2"].lifecycle_label == "已失效"
+
+
+def test_extract_invalidated_points_carries_failure_fields() -> None:
+    events = extract_signal_events(_tech_payload())
+    sell2 = next(e for e in events if e.point == "sell2")
+    assert sell2.direction == "sell"
+    assert sell2.lifecycle == "invalidated"
+    assert sell2.lifecycle_label == "已失效"
+    assert sell2.time == "2026-08-08T10:05:00"  # time 缺失时回退失效时刻
+    assert sell2.invalidated_at == "2026-08-08T10:05:00"
+    assert sell2.invalidated_price == 4.31
+    assert sell2.invalidated_reason == "second_class_pullback_failed"
+    assert sell2.invalidated_premise == "price"
 
 
 def test_extract_signal_events_can_exclude_forming() -> None:
     events = extract_signal_events(_tech_payload(), include_forming=False)
     assert all(e.lifecycle != "forming" for e in events)
-    assert {e.point for e in events} == {"sell3", "buy1"}
+    assert {e.point for e in events} == {"sell3", "buy1", "buy2", "sell2"}
 
 
 def test_event_key_separates_forming_and_confirmed() -> None:
     forming = SignalEvent("x", "", "30m", "buy1", "一买", "buy", "forming", "预备", "t", None)
     confirmed = SignalEvent("x", "", "30m", "buy1", "一买", "buy", "confirmed", "确认", "t", None)
     assert event_key(forming) != event_key(confirmed)
+
+
+def test_event_key_separates_repeated_invalidations() -> None:
+    first = SignalEvent(
+        "x", "", "30m", "buy1", "一买", "buy", "invalidated", "已失效", "t", None,
+        invalidated_at="2026-08-08T10:05:00",
+    )
+    second = SignalEvent(
+        "x", "", "30m", "buy1", "一买", "buy", "invalidated", "已失效", "t", None,
+        invalidated_at="2026-08-09T10:05:00",
+    )
+    assert event_key(first) != event_key(second)
 
 
 def test_notify_dedupes_across_runs(tmp_path: Path) -> None:
@@ -77,7 +119,7 @@ def test_notify_dedupes_across_runs(tmp_path: Path) -> None:
 
     events = extract_signal_events(_tech_payload())
     first = notify_new_signals(events, state_path=state, sender=fake_sender)
-    assert len(first) == 3
+    assert len(first) == 5
     assert len(sent) == 1  # 一张卡片汇总多条
 
     # 同样的事件再跑一次，应全部去重，不再发送
@@ -86,12 +128,30 @@ def test_notify_dedupes_across_runs(tmp_path: Path) -> None:
     assert len(sent) == 1
 
 
+def test_notify_only_invalidated_filters_other_lifecycles(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    sent: list = []
+    events = extract_signal_events(_tech_payload())
+    new = notify_new_signals(
+        events,
+        state_path=state,
+        sender=lambda *a, **k: sent.append(a),
+        only_invalidated=True,
+    )
+    assert {event.lifecycle for event in new} == {"invalidated"}
+    assert len(new) == 2  # buy2（signal_points 旧标记）+ sell2（invalidated_points）
+    assert len(sent) == 1
+    content = sent[0][0]["card"]["elements"][0]["text"]["content"]
+    assert "已失效" in content
+    assert "预备" not in content
+
+
 def test_notify_seed_only_marks_without_sending(tmp_path: Path) -> None:
     state = tmp_path / "state.json"
     sent: list = []
     events = extract_signal_events(_tech_payload())
     new = notify_new_signals(events, state_path=state, sender=lambda *a, **k: sent.append(a), seed_only=True)
-    assert len(new) == 3
+    assert len(new) == 5
     assert sent == []  # 未发送
     # 基线已写入，后续不再推送
     again = notify_new_signals(events, state_path=state, sender=lambda *a, **k: sent.append(a))
@@ -104,7 +164,7 @@ def test_notify_dry_run_does_not_send_or_persist(tmp_path: Path) -> None:
     sent: list = []
     events = extract_signal_events(_tech_payload())
     new = notify_new_signals(events, state_path=state, sender=lambda *a, **k: sent.append(a), dry_run=True)
-    assert len(new) == 3
+    assert len(new) == 5
     assert sent == []
     assert not state.exists()  # dry-run 不写状态
 
@@ -113,10 +173,13 @@ def test_build_signal_card_structure() -> None:
     events = extract_signal_events(_tech_payload())
     card = build_signal_card(events, title="买卖点")
     assert card["msg_type"] == "interactive"
-    assert "买卖点（3）" == card["card"]["header"]["title"]["content"]
+    assert "买卖点（5）" == card["card"]["header"]["title"]["content"]
     assert card["card"]["header"]["template"] == "blue"  # 买卖混合
     content = card["card"]["elements"][0]["text"]["content"]
     assert "三卖" in content and "一买" in content
+    assert "已失效" in content
+    assert "失效 4.31 @ 2026-08-08 10:05" in content
+    assert "回抽/反抽破前低/前高，首次确认性回抽失败" in content
 
 
 def test_build_signal_card_includes_hstech_1m_advice() -> None:
@@ -280,7 +343,7 @@ def test_collect_signal_events_from_reports(tmp_path: Path) -> None:
     tech_dir.mkdir(parents=True)
     (tech_dir / "tech.json").write_text(json.dumps(_tech_payload(), ensure_ascii=False), encoding="utf-8")
     events = collect_signal_events_from_reports(reports, timeframes=["30m"])
-    assert len(events) == 3
+    assert len(events) == 5
     assert collect_signal_events_from_reports(reports, timeframes=["5m"]) == []
 
 
@@ -344,7 +407,9 @@ def test_build_signal_card_renders_forming_and_confirmed_times_with_prices() -> 
 
 
 def test_build_signal_card_omits_snapshot_line_for_legacy_payload() -> None:
-    card = build_signal_card(extract_signal_events(_tech_payload()), title="买卖点")
+    payload = _tech_payload()
+    payload["summary"]["invalidated_points"] = []
+    card = build_signal_card(extract_signal_events(payload), title="买卖点")
     content = card["card"]["elements"][0]["text"]["content"]
 
     assert " @ 2026-08-05 13:45" not in content
@@ -422,6 +487,28 @@ def test_event_freshness_date_falls_back_to_anchor_time() -> None:
     assert event_freshness_date(confirmed) == date(2026, 11, 23)
     # 连锚点时间也缺失 → 无法判定，返回 None（调用方不拦截）
     assert event_freshness_date(_fresh_event(confirmed_at="", time="")) is None
+
+
+def test_invalidated_freshness_uses_invalidated_at() -> None:
+    event = SignalEvent(
+        "000591",
+        "太阳能",
+        "30m",
+        "buy1",
+        "一买",
+        "buy",
+        "invalidated",
+        "已失效",
+        "",
+        4.2,
+        invalidated_at="2026-11-20T10:05:00",
+    )
+    assert event_freshness_date(event) == date(2026, 11, 20)
+    assert is_event_fresh(event, reference_date=date(2026, 11, 23), max_age_days=0) is False
+    # 失效时间缺失时 fail-open（交给去重键防重复）
+    missing = SignalEvent("000591", "太阳能", "30m", "buy1", "一买", "buy", "invalidated", "已失效", "", 4.2)
+    assert event_freshness_date(missing) is None
+    assert is_event_fresh(missing, reference_date=date(2026, 11, 23), max_age_days=0) is True
 
 
 def test_is_event_fresh_current_trading_day_only() -> None:

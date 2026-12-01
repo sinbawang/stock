@@ -49,6 +49,8 @@ DEFAULT_EOD_COMMAND = (
     str(ROOT / "scripts" / "refresh_holdings_publish_to_cloudbase.py"),
     "--latest-only",
     "--sync-kline-cache-restore-before-regenerate",
+    # 收盘后只补推「新失效」信号；确认/预备仍由盘中档位推送。
+    "--notify-invalidated",
 )
 DEFAULT_M5_INTRADAY_COMMAND = (
     "python",

@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from zoneinfo import ZoneInfo
 
-from chanlun.analysis_contract import SIGNAL_LIFECYCLE_STATE_LABELS, SIGNAL_POINT_LABELS
+from chanlun.analysis_contract import (
+    SIGNAL_INVALIDATED_REASON_LABELS,
+    SIGNAL_LIFECYCLE_STATE_LABELS,
+    SIGNAL_POINT_LABELS,
+)
 
 from .feishu import send_feishu_message
 
@@ -39,7 +43,7 @@ class SignalEvent:
     point: str
     point_label: str
     direction: str  # "buy" / "sell"
-    lifecycle: str  # "confirmed" / "forming"
+    lifecycle: str  # "confirmed" / "forming" / "invalidated"
     lifecycle_label: str
     time: str
     price: Optional[float]
@@ -47,6 +51,10 @@ class SignalEvent:
     forming_price: Optional[float] = None
     confirmed_at: str = ""
     confirmed_price: Optional[float] = None
+    invalidated_at: str = ""
+    invalidated_price: Optional[float] = None
+    invalidated_reason: str = ""
+    invalidated_premise: str = ""
 
 
 def _coerce_float(value: Any) -> Optional[float]:
@@ -150,15 +158,17 @@ def _event_from_point(
     point = str(raw.get("point") or "").strip()
     if not point:
         return None
-    if raw.get("invalidated_reason"):
-        return None
     lower = point.lower()
     direction = "buy" if lower.startswith("buy") else "sell" if lower.startswith("sell") else ""
     if not direction:
         return None
-    lifecycle = str(raw.get("lifecycle_state") or default_lifecycle or "confirmed").strip().lower()
-    if lifecycle == "invalidated":
-        return None
+    invalidated_reason = str(raw.get("invalidated_reason") or "").strip()
+    lifecycle = str(raw.get("lifecycle_state") or default_lifecycle or "").strip().lower()
+    if lifecycle not in {"forming", "confirmed", "invalidated"}:
+        lifecycle = "invalidated" if invalidated_reason else "confirmed"
+    elif lifecycle != "forming" and invalidated_reason and lifecycle != "invalidated":
+        # 旧载荷可能只在 signal_points 上带失效理由而没有 lifecycle_state。
+        lifecycle = "invalidated"
     lifecycle_label = SIGNAL_LIFECYCLE_STATE_LABELS.get(
         lifecycle, "确认" if lifecycle == "confirmed" else lifecycle
     )
@@ -167,10 +177,16 @@ def _event_from_point(
     forming_price = _coerce_float(raw.get("forming_price"))
     confirmed_at = str(raw.get("confirmed_at") or "")
     confirmed_price = _coerce_float(raw.get("confirmed_price"))
+    invalidated_at = str(raw.get("invalidated_at") or "")
+    invalidated_price = _coerce_float(raw.get("invalidated_price"))
     # 不变量 `confirmed_at ≥ forming_at`：旧载荷倒挂时夹紧，价格改取同一根事件 K 线。
     if forming_at and confirmed_at and confirmed_at < forming_at:
         confirmed_at = forming_at
         confirmed_price = forming_price
+    event_time = str(raw.get("time") or "")
+    if not event_time and lifecycle == "invalidated":
+        # invalidated_points 的 time 为 None；用失效时刻作主行时间，避免空白。
+        event_time = invalidated_at
     return SignalEvent(
         symbol=symbol,
         name=name,
@@ -180,17 +196,21 @@ def _event_from_point(
         direction=direction,
         lifecycle=lifecycle,
         lifecycle_label=lifecycle_label,
-        time=str(raw.get("time") or ""),
+        time=event_time,
         price=_coerce_float(raw.get("price")),
         forming_at=forming_at,
         forming_price=forming_price,
         confirmed_at=confirmed_at,
         confirmed_price=confirmed_price,
+        invalidated_at=invalidated_at,
+        invalidated_price=invalidated_price,
+        invalidated_reason=invalidated_reason,
+        invalidated_premise=str(raw.get("invalidated_premise") or ""),
     )
 
 
 def extract_signal_events(tech_payload: dict[str, Any], *, include_forming: bool = True) -> list[SignalEvent]:
-    """从单个技术面 payload 提取买卖点事件（已跳过失效信号）。"""
+    """从单个技术面 payload 提取买卖点事件（含已失效信号）。"""
 
     if not isinstance(tech_payload, dict):
         return []
@@ -216,6 +236,9 @@ def extract_signal_events(tech_payload: dict[str, Any], *, include_forming: bool
 
     for raw in summary.get("signal_points") or []:
         _add(raw, None)
+    # 失效信号单独成行（RS0）：confirmed→invalidated 的终态也要通知。
+    for raw in summary.get("invalidated_points") or []:
+        _add(raw, "invalidated")
     if include_forming:
         for raw in summary.get("forming_points") or []:
             _add(raw, "forming")
@@ -245,13 +268,15 @@ def collect_signal_events_from_reports(
 
 
 def event_key(event: SignalEvent) -> str:
-    """去重键：同一标的/周期/方向/点类型/锚点时间/生命周期只通知一次。
+    """去重键：同一标的/周期/方向/点类型/事件时间/生命周期只通知一次。
 
-    生命周期纳入键，使「预备」与「确认」各推送一次（预备预警 + 确认提醒）。
+    生命周期纳入键，使「预备」「确认」「失效」各推送一次。失效事件用
+    ``invalidated_at`` 作时间分量，同一信号二次失效（重新确认后再失效）也能区分。
     """
 
+    moment = (event.invalidated_at or event.time) if event.lifecycle == "invalidated" else event.time
     return "|".join(
-        (event.symbol, event.timeframe, event.direction, event.point, event.time, event.lifecycle)
+        (event.symbol, event.timeframe, event.direction, event.point, moment, event.lifecycle)
     )
 
 
@@ -265,12 +290,15 @@ def _today_in_timezone(timezone: str = DEFAULT_SIGNAL_TIMEZONE) -> date:
 def event_freshness_date(event: SignalEvent) -> Optional[date]:
     """取用于新鲜度判定的事件日期（Asia/Shanghai 本地）。
 
-    预备态按 ``forming_at``、确认态按 ``confirmed_at``；缺失时回退到锚点 ``time``
-    （用户口径 fallback_anchor）。连锚点时间也无法解析时返回 ``None``，调用方不拦截。
+    预备态按 ``forming_at``、确认态按 ``confirmed_at``、失效态按 ``invalidated_at``；
+    非失效态缺失时回退到锚点 ``time``。无法解析时返回 ``None``，调用方不拦截。
     """
 
     if event.lifecycle == "forming":
         raw = event.forming_at or event.time
+    elif event.lifecycle == "invalidated":
+        # 失效事件按失效时刻判定；缺失时不拦截（fail-open），由去重键防重复。
+        raw = event.invalidated_at
     else:
         raw = event.confirmed_at or event.time
     text = str(raw or "").strip()
@@ -382,6 +410,12 @@ def _format_lifecycle_snapshot(event: SignalEvent) -> str:
         parts.append(_format_stamped("检出", event.forming_at, event.forming_price))
     if event.confirmed_at or event.confirmed_price is not None:
         parts.append(_format_stamped("确认", event.confirmed_at, event.confirmed_price))
+    if event.invalidated_at or event.invalidated_price is not None:
+        reason = SIGNAL_INVALIDATED_REASON_LABELS.get(
+            event.invalidated_reason, event.invalidated_reason
+        )
+        invalidated = _format_stamped("失效", event.invalidated_at, event.invalidated_price)
+        parts.append(f"{invalidated}（{reason}）" if reason else invalidated)
     return " → ".join(parts)
 
 
@@ -389,7 +423,7 @@ def _format_event_line(event: SignalEvent) -> str:
     emoji = DIRECTION_EMOJI.get(event.direction, "🔵")
     name = event.name or event.symbol
     price = f" 价{event.price:g}" if event.price is not None else ""
-    moment = event.time.replace("T", " ")
+    moment = (event.time or event.invalidated_at).replace("T", " ")
     tail = f" @ {moment}" if moment else ""
     main = (
         f"{emoji} **{name} {event.symbol}** {event.timeframe.upper()}"
@@ -444,6 +478,7 @@ def notify_from_reports(
     freshness_max_age_days: Optional[int] = None,
     reference_date: Optional[date] = None,
     timezone: str = DEFAULT_SIGNAL_TIMEZONE,
+    only_invalidated: bool = False,
     **send_kwargs: Any,
 ) -> list[SignalEvent]:
     """扫描报告目录收集买卖点并推送新信号的一站式封装。
@@ -472,6 +507,7 @@ def notify_from_reports(
         freshness_max_age_days=freshness_max_age_days,
         reference_date=reference_date,
         timezone=timezone,
+        only_invalidated=only_invalidated,
         **send_kwargs,
     )
 
@@ -489,6 +525,7 @@ def notify_new_signals(
     reference_date: Optional[date] = None,
     timezone: str = DEFAULT_SIGNAL_TIMEZONE,
     max_state_keys: int = DEFAULT_MAX_STATE_KEYS,
+    only_invalidated: bool = False,
     **send_kwargs: Any,
 ) -> list[SignalEvent]:
     """过滤出未通知过的事件并推送，返回本次新增事件。
@@ -499,6 +536,9 @@ def notify_new_signals(
         预备态按 ``forming_at``、确认态按 ``confirmed_at`` 判定，过滤掉前几日形成/确认、
         至今仍挂在 tech.json 里的存量信号（尤其避免早盘首 run 刷屏过时信号）。
     """
+
+    if only_invalidated:
+        events = [event for event in events if event.lifecycle == "invalidated"]
 
     events = filter_fresh_events(
         events,

@@ -60,14 +60,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--notify", action=argparse.BooleanOptionalAction, default=False, help="刷新完扫描买卖点并推送飞书")
     parser.add_argument("--notify-state-file", default=None, help="买卖点通知去重状态文件；缺省 data/_meta/notify_state.json")
     parser.add_argument("--notify-timeframes", nargs="+", default=None, help="仅推送指定周期；缺省用本次刷新的 --tech-timeframes")
-    parser.add_argument("--notify-no-forming", action=argparse.BooleanOptionalAction, default=False, help="只推确认买卖点，不推预备/迹象")
+    parser.add_argument("--notify-no-forming", action=argparse.BooleanOptionalAction, default=False, help="只推确认+失效买卖点，不推预备/迹象")
     parser.add_argument("--notify-dry-run", action=argparse.BooleanOptionalAction, default=False, help="只预览将推送的买卖点，不发送、不改状态")
     parser.add_argument("--notify-seed-only", action=argparse.BooleanOptionalAction, default=False, help="只把当前买卖点记为基线，不实际推送")
     parser.add_argument(
         "--notify-max-age-days",
         type=int,
         default=DEFAULT_FRESHNESS_MAX_AGE_DAYS,
-        help="买卖点新鲜度窗口（天）：0=仅当前交易日（默认），N=当日及前 N 个自然日；预备按 forming_at、确认按 confirmed_at 判定",
+        help="买卖点新鲜度窗口（天）：0=仅当前交易日（默认），N=当日及前 N 个自然日；预备按 forming_at、确认按 confirmed_at、失效按 invalidated_at 判定",
     )
     parser.add_argument(
         "--notify-no-freshness",

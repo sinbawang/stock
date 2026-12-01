@@ -26,7 +26,15 @@ from batch_generate_and_send_portfolio_mixed_reports import generate_bundle as g
 from batch_generate_and_send_portfolio_mixed_reports import load_holdings
 import upload_miniapp_publish_bundle as upload_module
 from build_miniapp_publish_bundle import generate_bundle as build_publish_bundle
-from storage_layout import KLINE_CACHE_DIR, REPORTS_DIR, REPORTS_META_DIR, holdings_file
+from notify.feishu import FeishuConfigError
+from notify.signal_notifier import notify_from_reports
+from storage_layout import (
+    KLINE_CACHE_DIR,
+    REPORTS_DIR,
+    REPORTS_META_DIR,
+    holdings_file,
+    resolve_notify_state_file,
+)
 
 from json_logger import get_run_logger, log_exc
 
@@ -167,6 +175,16 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--limit", type=int, default=None, help="Optional max holding count for validation")
     parser.add_argument("--reports-root", default=str(REPORTS_DIR), help="Canonical reports root")
+    parser.add_argument(
+        "--notify-invalidated",
+        action="store_true",
+        help="EOD 生成后把本次新失效信号（invalidated）推送飞书；缺 webhook 时跳过",
+    )
+    parser.add_argument(
+        "--notify-state-file",
+        default=None,
+        help="失效通知去重状态文件；缺省 data/_meta/notify_state.json",
+    )
     parser.add_argument("--publish-root", default=str(DEFAULT_PUBLISH_ROOT), help="Publish bundle root")
     parser.add_argument("--snapshot-stamp", default=None, help="Optional explicit snapshot stamp such as 20260531_100500")
     parser.add_argument("--latest-only", action="store_true", help="Only write latest/ and skip snapshots/<stamp>")
@@ -745,6 +763,43 @@ def _history_reports_root(args: argparse.Namespace) -> str:
     return str(getattr(args, "reports_root", None) or REPORTS_DIR)
 
 
+def notify_invalidated_signals(args: argparse.Namespace) -> None:
+    """EOD 只推送本次新失效信号，避免把收盘确认/预备信号一起刷屏。
+
+    ``invalidated_points`` 只包含「上一帧 → 当前帧」的跃迁，本身不会重复；
+    再用统一 ``notify_state`` 去重，EOD 补跑或人工重跑都不会二次推送。
+    新鲜度不设窗口：补跑时失效日期可能已过零点，若按「仅当天」会漏推。
+    """
+
+    if not getattr(args, "notify_invalidated", False):
+        return
+    state_path = (
+        Path(args.notify_state_file)
+        if getattr(args, "notify_state_file", None)
+        else resolve_notify_state_file()
+    )
+    try:
+        events = notify_from_reports(
+            args.reports_root,
+            state_path=state_path,
+            timeframes=getattr(args, "tech_timeframes", None),
+            include_forming=False,
+            only_invalidated=True,
+            freshness_max_age_days=None,
+        )
+    except FeishuConfigError as error:
+        print(f"eod_notify_invalidated_skip {error}", flush=True)
+        return
+    except Exception as exc:  # noqa: BLE001 - 通知失败不阻断 EOD 发布
+        print(f"eod_notify_invalidated_warning {exc}", flush=True)
+        return
+    print(
+        "eod_notify_invalidated "
+        + json.dumps({"new": len(events), "state": str(state_path)}, ensure_ascii=False),
+        flush=True,
+    )
+
+
 def sync_signal_history(args: argparse.Namespace) -> None:
     """模式 B（可选）：通过 HTTP 访问服务直传历史事件。
 
@@ -981,6 +1036,12 @@ def main() -> None:
         regeneration_summary = regenerate_holdings(args)
         stage_seconds["regenerate_seconds"] = time.perf_counter() - started_regenerate
         print(f"timing regenerate_seconds={stage_seconds['regenerate_seconds']:.2f}", flush=True)
+
+    # 失效通知放在 regenerate 之后、build/upload 之前：只依赖 tech.json，
+    # 且即使后续上传失败也能把「信号已失效」及时告知。
+    started_notify = time.perf_counter()
+    notify_invalidated_signals(args)
+    stage_seconds["notify_invalidated_seconds"] = time.perf_counter() - started_notify
 
     latest_dir = Path(args.publish_root) / "latest"
     if not args.skip_build:

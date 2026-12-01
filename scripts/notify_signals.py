@@ -40,14 +40,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--state-file", default=str(DEFAULT_STATE_FILE), help="去重状态文件路径")
     parser.add_argument("--timeframes", nargs="*", default=None, help="仅扫描指定周期，如 30m 60m；缺省扫描全部")
     parser.add_argument("--title", default="缠论买卖点提醒", help="飞书卡片标题")
-    parser.add_argument("--no-forming", action="store_true", help="只推确认买卖点，不推预备/迹象")
+    parser.add_argument("--no-forming", action="store_true", help="只推确认+失效买卖点，不推预备/迹象")
     parser.add_argument("--dry-run", action="store_true", help="只打印将要推送的新信号，不发送、不改状态")
     parser.add_argument("--seed-only", action="store_true", help="只把当前信号标记为已通知以建立基线，不实际推送")
     parser.add_argument(
         "--max-age-days",
         type=int,
         default=DEFAULT_FRESHNESS_MAX_AGE_DAYS,
-        help="新鲜度窗口（天）：0=仅当前交易日（默认），N=当日及前 N 个自然日；预备按 forming_at、确认按 confirmed_at 判定",
+        help="新鲜度窗口（天）：0=仅当前交易日（默认），N=当日及前 N 个自然日；预备按 forming_at、确认按 confirmed_at、失效按 invalidated_at 判定",
     )
     parser.add_argument("--no-freshness", action="store_true", help="关闭新鲜度过滤，推送全部仍在生效的买卖点（含存量过时信号）")
     return parser.parse_args()

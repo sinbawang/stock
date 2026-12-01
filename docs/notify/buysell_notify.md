@@ -11,16 +11,17 @@
 
 ## 1. 它做什么
 
-- 扫描 `data/reports/<symbol>/<timeframe>/tech.json` 里的买卖点（`summary.signal_points` + `summary.forming_points`）。
+- 扫描 `data/reports/<symbol>/<timeframe>/tech.json` 里的买卖点（`summary.signal_points` + `summary.forming_points` + `summary.invalidated_points`）。
 - 覆盖全部点类型：一/二/三类买卖点、类一/类二买卖点。
-- 同时推送**确认**与**预备/迹象**两种生命周期（预备=提前预警；可用 `--no-forming` 只推确认）。
-- 自动跳过**已失效**的信号。
-- **去重**：同一「标的 | 周期 | 方向 | 点类型 | 锚点时间 | 生命周期」只推一次，重复运行不会刷屏。
+- 同时推送**确认**、**预备/迹象**、**已失效**三种生命周期（预备=提前预警；可用 `--no-forming` 只推确认+失效）。
+- 失效信号带「失效时间 / 失效价 / 失效原因」，不再静默跳过。
+- **去重**：同一「标的 | 周期 | 方向 | 点类型 | 事件时间 | 生命周期」只推一次，重复运行不会刷屏；
+  失效事件用 `invalidated_at` 作时间分量，同一信号二次失效也能区分。
 - 消息为飞书**交互卡片**：买绿 🟢 / 卖红 🔴，标题带数量，正文每条信号两行：
-  - 第一行（锚点，买卖点本身）：「名称 代码 周期｜确认/预备·点类型 价 @ 锚点时间」；
-  - 第二行（spec §2.8.4 事件六字段，缩进展示）：「检出 `forming_price` @ `forming_at` → 确认 `confirmed_price` @ `confirmed_at`」
-    （标签与小程序买卖点表的「检出 / 确认」两行一致）；预备态信号只渲染 `forming` 一段，
-    旧 tech.json 缺字段时自动省略该行。
+  - 第一行（锚点，买卖点本身）：「名称 代码 周期｜确认/预备/已失效·点类型 价 @ 锚点时间」；
+  - 第二行（spec §2.8.4 事件六字段，缩进展示）：「检出 `forming_price` @ `forming_at` → 确认 `confirmed_price` @ `confirmed_at` → 失效 `invalidated_price` @ `invalidated_at`」
+    （标签与小程序买卖点表的「检出 / 确认」两行一致）；缺哪段就省略哪段，
+    旧 tech.json 缺字段时自动省略整行。
 - 每次推送会在信号列表下方附上 `data/reports/HSTECH/1m/tech.json` 的**恒生科技指数 1M 技术面最新建议**；只推**标题 + 结论 / 理由 / 建议**（外加数据时间），`结构说明`、`监视器`、`信号说明`、`消费说明`、`转场说明`、`节奏监视` 等长尾内容留在 tech.json / advice.txt 里，卡片不再携带；文件缺失时自动省略，不影响买卖点通知。
 
 > 说明：通知器只**读取现有 tech.json**，自己不跑缠论检测。请在生成/刷新 tech.json 之后再调用它。
@@ -79,7 +80,7 @@ python scripts/notify_signals.py
 # 只推指定周期（注意是 30m/5m/1m，不是 m30/m5/m1）
 python scripts/notify_signals.py --timeframes 30m 5m 1m
 
-# 只推确认买卖点，不推预备/迹象
+# 只推确认+失效买卖点，不推预备/迹象
 python scripts/notify_signals.py --no-forming
 ```
 
@@ -90,7 +91,7 @@ python scripts/notify_signals.py --no-forming
 | `--reports-dir` | `data/reports` | 技术面报告根目录 |
 | `--state-file` | `data/_meta/notify_state.json` | 去重状态文件 |
 | `--timeframes` | 全部 | 仅扫描指定周期，如 `30m 5m 1m`；**不填=全部周期**（30m/5m/1m/15m/60m/day） |
-| `--no-forming` | 关 | 只推确认，不推预备/迹象 |
+| `--no-forming` | 关 | 只推确认+失效，不推预备/迹象 |
 | `--dry-run` | 关 | 只预览，不发送、不改状态 |
 | `--seed-only` | 关 | 只记基线，不实际推送 |
 | `--title` | 缠论买卖点提醒 | 卡片标题 |
@@ -108,7 +109,7 @@ python scripts/run_scheduled_technical_refresh.py --refresh-mode m30_intraday \
   --tech-timeframes 30m 5m 1m --publish-timeframes 30m 5m 1m day --notify
 ```
 
-`run_m30_intraday_scheduler.py` 的盘中内置档位（`intraday` / `m5_intraday` / `m1_intraday`）**已默认带 `--notify`**，所以用调度器跑盘中刷新时会自动推送；`eod` 档不带。缺 `FEISHU_WEBHOOK_URL` 时只打印 `..._notify_skip` 并继续，不中断刷新。
+`run_m30_intraday_scheduler.py` 的盘中内置档位（`intraday` / `m5_intraday` / `m1_intraday`）**已默认带 `--notify`**，所以用调度器跑盘中刷新时会自动推送；`eod` 档默认带 `--notify-invalidated`，**只补推收盘后新失效的信号**（避免把确认/预备在收盘时重复刷屏）。缺 `FEISHU_WEBHOOK_URL` 时只打印 `..._notify_skip` / `eod_notify_invalidated_skip` 并继续，不中断刷新。
 
 > ⚠️ 首次启用自动化前，务必先手动跑一次 `python scripts/notify_signals.py --seed-only` 建基线，否则第一次刷新会把当前所有历史信号一次性推出来。
 
@@ -163,4 +164,4 @@ schtasks /Create /TN "buysell-notify" /SC MINUTE /MO 5 ^
 python -m pytest tests/test_signal_notifier.py -q
 ```
 
-覆盖：信号提取（跳过失效、标签映射、预备/确认）、去重（跨运行、预备与确认分别推）、`--seed-only` / `--dry-run`、卡片结构（含事件六字段渲染）、飞书签名、发送重试。
+覆盖：信号提取（确认/预备/失效、标签映射、失效字段）、去重（跨运行、三种生命周期分别推）、`--seed-only` / `--dry-run`、卡片结构（含事件六字段与失效段渲染）、飞书签名、发送重试。

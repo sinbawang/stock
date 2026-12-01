@@ -39,6 +39,44 @@ def test_parse_args_defaults_include_5m_2000_and_1m_3500(monkeypatch):
     assert args.sync_kline_cache is True
     assert args.kline_cache_cloud_prefix == "stock-kline-cache/latest"
     assert args.kline_cache_restore_use_cli_download is False
+    assert args.notify_invalidated is False
+
+
+def test_notify_invalidated_signals_uses_invalidated_only(monkeypatch, tmp_path):
+    captured: dict = {}
+
+    def fake_notify(*args, **kwargs):
+        captured["args"] = args
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(module, "notify_from_reports", fake_notify)
+    args = argparse.Namespace(
+        notify_invalidated=True,
+        reports_root=str(tmp_path / "reports"),
+        tech_timeframes=["30m", "5m", "1m"],
+        notify_state_file=str(tmp_path / "notify-state.json"),
+    )
+    module.notify_invalidated_signals(args)
+
+    assert captured["only_invalidated"] is True
+    assert captured["include_forming"] is False
+    assert captured["freshness_max_age_days"] is None
+    assert captured["timeframes"] == ["30m", "5m", "1m"]
+    assert captured["state_path"] == tmp_path / "notify-state.json"
+
+
+def test_notify_invalidated_signals_noop_when_disabled(monkeypatch, tmp_path):
+    called = []
+    monkeypatch.setattr(module, "notify_from_reports", lambda *a, **k: called.append(1) or [])
+    args = argparse.Namespace(
+        notify_invalidated=False,
+        reports_root=str(tmp_path),
+        tech_timeframes=["30m"],
+        notify_state_file=None,
+    )
+    module.notify_invalidated_signals(args)
+    assert called == []
 
 
 def _restore_args(**overrides):
