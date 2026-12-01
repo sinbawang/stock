@@ -335,6 +335,11 @@ $$
 `tests/test_signal_lifecycle_anchor_gate.py::test_00175_1m_20261130_pre_fix_buy3_artifact_is_not_reemitted`
 （fixture `tests/fixtures/real/signal_regression/00175_1m_20261130.csv`）。
 
+**不要把「hold 段未确认」当作 confirmed 三类的否决条件。** 2026-12 对全部真实 fixture 按窗口审计：
+85 个 confirmed 三类点中有 31 个的 hold 段 `stop_reason=exhausted_confirmed_bis`（未确认），
+若因此降级会误杀这些正常卡片。00175 的伪确认来自段链断裂（同向相邻段 + 跳笔），不是 hold 段未确认；
+段链连续性约束（`start_bi_id == prev.end_bi_id + 1`）才是根因修复。
+
 ---
 
 ## 9. 迁移与部署
