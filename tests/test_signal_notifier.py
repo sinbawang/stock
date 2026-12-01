@@ -217,9 +217,9 @@ def test_load_market_index_advice_from_hstech_1m(tmp_path: Path) -> None:
 
 
 def test_format_generated_at_converts_utc_to_beijing() -> None:
-    assert _format_generated_at("2026-12-01T01:55:07+00:00") == "2026-12-01 09:55（北京时间）"
-    assert _format_generated_at("2026-12-01T09:55:07+08:00") == "2026-12-01 09:55（北京时间）"
-    assert _format_generated_at("2026-12-01T01:55:07Z") == "2026-12-01 09:55（北京时间）"
+    assert _format_generated_at("2026-12-01T01:55:07+00:00") == "2026-12-01 09:55+08:00"
+    assert _format_generated_at("2026-12-01T09:55:07+08:00") == "2026-12-01 09:55+08:00"
+    assert _format_generated_at("2026-12-01T01:55:07Z") == "2026-12-01 09:55+08:00"
     # 无时区旧载荷不做隐含换算，原样显示
     assert _format_generated_at("2026-12-01T09:55:07") == "2026-12-01 09:55"
 

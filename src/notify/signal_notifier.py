@@ -82,7 +82,7 @@ def _format_generated_at(value: Any) -> str:
     """把 tech.json 的 ``generated_at`` 统一显示为北京时间。
 
     生产载荷通常是 ``2026-12-01T01:55:07+00:00``（UTC）；直接截断会让飞书卡片底部
-    显示 01:55，看起来像本地时间。带时区的值统一转 +08:00 并标注「北京时间」；
+    显示 01:55，看起来像本地时间。带时区的值统一转 +08:00 并显示偏移；
     无时区的旧载荷按原值显示，不做隐含假设。
     """
 
@@ -97,7 +97,7 @@ def _format_generated_at(value: Any) -> str:
     if parsed.tzinfo is None:
         return parsed.strftime("%Y-%m-%d %H:%M")
     beijing = parsed.astimezone(timezone(timedelta(hours=8)))
-    return beijing.strftime("%Y-%m-%d %H:%M") + "（北京时间）"
+    return beijing.strftime("%Y-%m-%d %H:%M") + "+08:00"
 
 
 def compact_market_advice(advice: str) -> str:
