@@ -55,6 +55,12 @@
   （`1B · 000591 day`、`2SL · 000651 1m`）下架并重锚；`000651 1m` 增量塌缩 xfail 删除。
   同属**正确性修复**，不调整百分比；见 [segment-implementation-changelog.md](segment-implementation-changelog.md)
   2026-12-01 快照与 [segment-tasks.md](segment-tasks.md) C1 / T2。
+- **2026-12-01 伪 buy3 台账产物**：同一段链断裂在 `00175 1m 2026-11-30` 产出
+  `00175|1m|buy3|2026-11-30T15-23-00`（EOD 回溯确认，次日以 `third_class_reentered_zs` 失效）。
+  修复后冻结 fixture 不再产出该点；回归
+  `tests/test_signal_lifecycle_anchor_gate.py::test_00175_1m_20261130_pre_fix_buy3_artifact_is_not_reemitted`。
+  历史台账行默认保留；只读审计见
+  [signal-theoretical-win-rate-design.md](signal-theoretical-win-rate-design.md) §8.1。
 
 ## 2. 已完成任务
 
