@@ -1,6 +1,8 @@
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from tests.real_fixture_support import frozen_csv
 from tests.segment_regression_support import assert_landmarks_equal, identify_segments_from_csv
 
@@ -29,15 +31,21 @@ def test_000591_day_segments_do_not_regress_to_oversized_single_leg() -> None:
     assert any(segment.stop_reason in {"feature_sequence_fractal", "feature_sequence_gap_fractal", "reverse_break"} for segment in segments)
 
 
-def test_000591_day_2026_q2_theory_keeps_rebound_inside_down_segment() -> None:
-    """2026-03-12~04-30 的下跌在 theory 下不终结，04-30~05-29 只是段内反弹。
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "theory 尚未接入 71/78 课「第一笔破坏前线段 + 第三笔延伸 -> 前线段结束」："
+        "bi108 破坏向下段最后反向极值 5.70，bi109 未破 bi108 低点 4.96，"
+        "bi110 再破 bi108 高点 6.32，应确认 04-30 转折"
+    ),
+)
+def test_000591_day_2026_q2_theory_should_split_at_2026_04_30() -> None:
+    """71/78 课：04-30 应确认为向下线段终点，04-30~05-29 为向上线段。
 
-    67 课：向下线段只考察「向上笔特征序列」的底分型。该窗口向上笔为
-    bi106(5.16~5.70)、bi108(4.96~6.32)、bi110(5.66~6.50)；前两者有包含关系，
-    合并后仅两个标准特征元素，且 bi108 的高点反而抬高，不构成底分型，
-    因此向下线段继续到 2026-07-09 的 4.12 新低才结束。
-    practical 的 `reverse_break` 会在 04-30 提前切段，故图上看到的
-    「03-12~04-30 下 + 04-30~05-29 上」是 practical 口径，不是 theory。
+    67 课的向上特征序列在 04-30 确实没有底分型（bi108 高点反而抬高），
+    但 78 课补充：第一笔向上破坏向下段后，若后续向下笔不破该向上笔起点，
+    则该向上笔可延伸成线段，原向下段结束。当前 theory 只实现了 67 课
+    + 71 课 contained 分支，缺少这条，故先以 strict xfail 钉住缺口。
     """
 
     theory = identify_segments_from_csv(SAMPLE_DAY_CSV, termination_mode="theory")
@@ -47,25 +55,11 @@ def test_000591_day_2026_q2_theory_keeps_rebound_inside_down_segment() -> None:
         if segment.direction.value == "down"
         and segment.start_ts.date() == date(2026, 3, 11)
     )
-    assert theory_down.end_ts.date() == date(2026, 7, 9)
-    assert not any(
-        segment.direction.value == "up"
-        and segment.start_ts.date() == date(2026, 4, 30)
+    theory_up = next(
+        segment
         for segment in theory
-    )
-
-    practical = identify_segments_from_csv(SAMPLE_DAY_CSV, termination_mode="practical")
-    practical_down = next(
-        segment
-        for segment in practical
-        if segment.direction.value == "down"
-        and segment.start_ts.date() == date(2026, 3, 11)
-    )
-    practical_up = next(
-        segment
-        for segment in practical
         if segment.direction.value == "up"
         and segment.start_ts.date() == date(2026, 4, 30)
     )
-    assert practical_down.end_ts.date() == date(2026, 4, 30)
-    assert practical_up.end_ts.date() == date(2026, 5, 29)
+    assert theory_down.end_ts.date() == date(2026, 4, 30)
+    assert theory_up.end_ts.date() == date(2026, 5, 29)

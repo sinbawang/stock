@@ -110,6 +110,7 @@
 
 - 78课「第二种情况第二特征序列」分型判定已论证为被 71课捷径蕴含：第二特征序列分型的「中元素越过左元素」左条件与捷径「先破终点」在几何上严格等价，捷径在左条件处即确认、早于完整分型（完整分型还须「中元素越过右元素」），故无需在同一窗口内再判一次（见 `segment-spec.md` 5.2 与 `test_78_second_feature_sequence_left_condition_equals_shortcut`）。`_rediscriminate_gap_break_detail` 在无任何一笔越过缺口 pivot 极值时 `return None`（pending）是理论正确行为（pivot 包含后续所有反向笔、特征序列被合并为单元素，捷径与分型都无法形成），非缺陷。78课「A+B+C 合一」已与 `is_reclaimed`/`absorbed_segment_ids` 显式对齐（`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`）。
 - reclaim / 重写 与 gap 再分辨交界仍是理论语义最复杂的一环，补 78课判定时需连同该交界一起收口。
+- **78课「第一笔破坏 + 第三笔延伸」尚未接入 theory**：向下段最后向上笔特征为 bi106(5.16~5.70)；bi108 向上破坏（6.32>5.70），bi109 回撤未破 bi108 低点 4.96，bi110 再破 bi108 高点 6.32，按 71/78 课应在 2026-04-30 确认向下段结束、04-30~05-29 为向上段。当前 theory 仍把 03-11~07-09 并成一段（`exhausted_confirmed_bis`），practical 已正确切分。已用 strict xfail 钉住：`tests/test_segment_regression_000591.py::test_000591_day_2026_q2_theory_should_split_at_2026_04_30`。试接入时实测会改 `00700 5m` buy2like、`03690 5m->1m` 区间套 P2、`000591 day->5m` P4 等下游卡片，需与案例库/胜率口径一起整体重评后再启用。
 - 上游线段边界只要继续漂移，下游标准中枢完成态也会跟着漂移。
 - `2026-11-30` 起段方向条件收紧后，依赖伪 forming segment 的下游真实卡片同步失效（区间套 `S1/S2`、`A1`、`H3`），`third_class_confirmed` 在冻结语料上回到未观测；补齐该档真实样本需重新扫窗（见 [buy-sell-multi-level-tasks.md](buy-sell-multi-level-tasks.md) D2 / T3）。
 
