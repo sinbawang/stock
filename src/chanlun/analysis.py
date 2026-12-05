@@ -1123,6 +1123,67 @@ def _finalize_structure_state(
     return structure_state
 
 
+PHASE_NORMAL = "normal"
+PHASE_ZHONGYIN = "zhongyin"
+TREND_TYPE_UP = "up"
+TREND_TYPE_DOWN = "down"
+TREND_TYPE_RANGE = "range"
+DIV_TYPE_TOP = "top"
+DIV_TYPE_BOTTOM = "bottom"
+DIV_TYPE_NONE = "none"
+
+
+def build_structure_phase(structure_state: Any | None) -> str:
+    """阶段：normal=走势类型清晰；zhongyin=前段已死、新段待确认的模糊过渡期。
+
+    中阴阶段判定（第88课）：
+    - 已完成切分候选、但新走势边界仍待稳定；
+    - 转场状态为 candidate_new_type；
+    - 当前没有可用于同级别分解的中枢（结构整体待定）。
+    """
+    state: Any = structure_state or {}
+    current_status = str(state.get("current_structure_status") or "").strip()
+    current_ongoing = state.get("current_ongoing") or {}
+    confirmation_basis = str(current_ongoing.get("confirmation_basis") or "").strip()
+    transition_state = str((state.get("relationship") or {}).get("transition_state") or "").strip()
+
+    if current_status == "candidate_completed_waiting_stability":
+        return PHASE_ZHONGYIN
+    if transition_state == "candidate_new_type":
+        return PHASE_ZHONGYIN
+    if confirmation_basis == "no_same_level_zhongshu":
+        return PHASE_ZHONGYIN
+    return PHASE_NORMAL
+
+
+def build_trend_type(structure_state: Any | None) -> str:
+    """走势类型：up/down/range；未知结构按 range 兜底，展示端再由 phase 覆盖为「中阴」。"""
+    state: Any = structure_state or {}
+    ongoing_type = str((state.get("current_ongoing") or {}).get("type") or "").strip()
+    if ongoing_type in {TREND_TYPE_UP, TREND_TYPE_DOWN, TREND_TYPE_RANGE}:
+        return ongoing_type
+    return TREND_TYPE_RANGE
+
+
+def build_div_type(signals: Any | None) -> str:
+    """背驰类型：top/bottom/none。顶底同时出现时按当前走势方向取对应侧。"""
+    source: Any = signals or {}
+    divergence = source.get("divergence") or {}
+    top_active = bool((divergence.get("top") or {}).get("active"))
+    bottom_active = bool((divergence.get("bottom") or {}).get("active"))
+    structure_state = source.get("structure_state") or {}
+    current_ongoing = structure_state.get("current_ongoing") or {}
+    ongoing_type = str(current_ongoing.get("type") or "").strip()
+
+    if top_active and bottom_active:
+        return DIV_TYPE_BOTTOM if ongoing_type == TREND_TYPE_DOWN else DIV_TYPE_TOP
+    if top_active:
+        return DIV_TYPE_TOP
+    if bottom_active:
+        return DIV_TYPE_BOTTOM
+    return DIV_TYPE_NONE
+
+
 def _build_same_level_consumption_level(structure_state: dict[str, object]) -> str:
     current_status = str(structure_state.get("current_structure_status") or "").strip()
     current_ongoing = structure_state.get("current_ongoing") or {}
@@ -2280,6 +2341,9 @@ def build_signal_summary_fields(
 ) -> dict[str, object]:
     # spec_id: SPEC.BUY_SELL.CORE（见 docs/chanlun/buy-sell-multi-level-spec.md）
     same_level_consumption_level = signals.get("same_level_consumption_level")
+    structure_phase = build_structure_phase(signals.get("structure_state"))
+    trend_type = build_trend_type(signals.get("structure_state"))
+    div_type = build_div_type(signals)
     transitions = derive_signal_lifecycle_transitions(
         previous_frame,
         signals,
@@ -2306,6 +2370,10 @@ def build_signal_summary_fields(
         "same_level_consumption_level": same_level_consumption_level,
         "same_level_consumption_level_label": format_consumption_level_label(same_level_consumption_level) or None,
         "same_level_consumption_level_note": describe_consumption_level(same_level_consumption_level) or None,
+        "phase": structure_phase,
+        "trend_type": trend_type,
+        "trendType": trend_type,
+        "div_type": div_type,
         "post_divergence_route": signals.get("post_divergence_route"),
         "oscillation_rhythm_state": signals.get("oscillation_rhythm_state"),
         "divergence": signals.get("divergence"),

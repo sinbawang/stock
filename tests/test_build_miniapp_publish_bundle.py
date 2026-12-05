@@ -1176,6 +1176,80 @@ def test_build_latest_signal_summary_suppresses_forming_when_same_point_confirme
     assert all("买卖点预备：" not in line for line in summary["lines"])
 
 
+def test_build_technical_section_publishes_ma_direction_fields() -> None:
+    section = module.build_technical_section(
+        {
+            "timeframe": "day",
+            "summary": {
+                "ma_direction": "男上位",
+                "ma_direction_basis": "ma5_ma10",
+                "ma5": 10.1,
+                "ma10": 10.3,
+            },
+        }
+    )
+
+    assert section["ma_direction"] == "男上位"
+    assert section["ma5"] == 10.1
+    assert section["ma10"] == 10.3
+    assert section["ma_direction_source"] == "day"
+    assert section["ma_direction_inherited"] is False
+
+
+def test_build_technical_section_publishes_phase_trend_and_div_type() -> None:
+    section = module.build_technical_section(
+        {
+            "timeframe": "30m",
+            "summary": {
+                "phase": "zhongyin",
+                "trend_type": "range",
+                "trendType": "range",
+                "div_type": "bottom",
+            },
+        }
+    )
+
+    assert section["phase"] == "zhongyin"
+    assert section["trend_type"] == "range"
+    assert section["trendType"] == "range"
+    assert section["div_type"] == "bottom"
+
+
+def test_apply_ma_direction_inheritance_prefers_30m_for_5m_and_1m() -> None:
+    sections = [
+        {"timeframe": "day", "ma_direction": "男上位", "ma5": 10.0, "ma10": 10.5},
+        {"timeframe": "30m", "ma_direction": "女上位", "ma5": 12.0, "ma10": 11.5},
+        {"timeframe": "5m", "ma_direction": "男上位", "ma5": 13.0, "ma10": 13.5},
+        {"timeframe": "1m", "ma_direction": "男上位", "ma5": 14.0, "ma10": 14.5},
+    ]
+
+    result = module.apply_ma_direction_inheritance(sections)
+    by_timeframe = {section["timeframe"]: section for section in result}
+
+    assert by_timeframe["day"]["ma_direction"] == "男上位"
+    assert by_timeframe["30m"]["ma_direction"] == "女上位"
+    assert by_timeframe["5m"]["ma_direction"] == "女上位"
+    assert by_timeframe["5m"]["ma_direction_source"] == "30m"
+    assert by_timeframe["5m"]["ma_direction_inherited"] is True
+    assert by_timeframe["5m"]["ma5"] == 12.0
+    assert by_timeframe["5m"]["ma10"] == 11.5
+    assert by_timeframe["1m"]["ma_direction"] == "女上位"
+    assert by_timeframe["1m"]["ma_direction_source"] == "30m"
+
+
+def test_apply_ma_direction_inheritance_falls_back_to_day_without_30m() -> None:
+    sections = [
+        {"timeframe": "day", "ma_direction": "男上位", "ma5": 10.0, "ma10": 10.5},
+        {"timeframe": "5m", "ma_direction": "女上位", "ma5": 13.0, "ma10": 12.5},
+    ]
+
+    result = module.apply_ma_direction_inheritance(sections)
+    by_timeframe = {section["timeframe"]: section for section in result}
+
+    assert by_timeframe["5m"]["ma_direction"] == "男上位"
+    assert by_timeframe["5m"]["ma_direction_source"] == "day"
+
+
 def test_build_technical_section_publishes_forming_signal_points_for_list_rows() -> None:
     """买卖点页面列表行（spec §2.8）：cards 的 signal_points 原样透传，forming 不被过滤且带 lifecycle 字段。"""
     section = module.build_technical_section(

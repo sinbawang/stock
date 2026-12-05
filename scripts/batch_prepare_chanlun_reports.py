@@ -794,6 +794,46 @@ def _technical_bias(conclusion: str | None) -> str | None:
     return text.split("，", 1)[0] if text else None
 
 
+MA_DIRECTION_SHORT_WINDOW = 5
+MA_DIRECTION_LONG_WINDOW = 10
+MA_DIRECTION_FEMALE_ABOVE = "女上位"
+MA_DIRECTION_MALE_ABOVE = "男上位"
+
+
+def _compute_ma_direction(raw_bars) -> dict[str, object]:
+    """按 MA5/MA10 位置给出缠论体位方向字段。
+
+    女上位：短期均线（MA5）在长期均线（MA10）之上；
+    男上位：短期均线在长期均线之下。
+    数据不足时返回空字典，避免发布端伪造方向。
+    """
+    if not raw_bars:
+        return {}
+
+    closes: list[float] = []
+    for bar in raw_bars:
+        close = getattr(bar, "close", None)
+        if close is None:
+            continue
+        try:
+            closes.append(float(close))
+        except (TypeError, ValueError):
+            continue
+
+    if len(closes) < MA_DIRECTION_LONG_WINDOW:
+        return {}
+
+    ma5 = sum(closes[-MA_DIRECTION_SHORT_WINDOW:]) / MA_DIRECTION_SHORT_WINDOW
+    ma10 = sum(closes[-MA_DIRECTION_LONG_WINDOW:]) / MA_DIRECTION_LONG_WINDOW
+    direction = MA_DIRECTION_FEMALE_ABOVE if ma5 >= ma10 else MA_DIRECTION_MALE_ABOVE
+    return {
+        "ma_direction": direction,
+        "ma_direction_basis": "ma5_ma10",
+        "ma5": round(ma5, 4),
+        "ma10": round(ma10, 4),
+    }
+
+
 def _score_structure_component(signals: dict[str, object]) -> int:
     structure_state = signals.get("structure_state") or {}
     ongoing = structure_state.get("current_ongoing") or {}
@@ -925,6 +965,7 @@ def build_technical_summary(
         "operation_level": timeframe_label,
         "conclusion": conclusion,
         "suggestion": _extract_prefixed_value_from_text(advice_text, "建议：") or None,
+        **_compute_ma_direction(raw_bars),
         **build_technical_score_summary(raw_bars, signals, conclusion=conclusion, precision_entry=precision_entry),
         **build_signal_summary_fields(
             signals,

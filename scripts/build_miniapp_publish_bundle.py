@@ -513,6 +513,13 @@ def build_portfolio_item(summary_payload: dict[str, Any], group_item: dict[str, 
         "technical_score": technical.get("score"),
         "technical_rating": technical.get("rating"),
         "technical_bias": technical.get("bias"),
+        "technical_phase": technical.get("phase"),
+        "technical_trend_type": technical.get("trend_type") or technical.get("trendType"),
+        "technical_div_type": technical.get("div_type"),
+        "technical_ma_direction": technical.get("ma_direction"),
+        "technical_ma_direction_source": technical.get("ma_direction_source") or technical.get("timeframe"),
+        "technical_ma5": technical.get("ma5"),
+        "technical_ma10": technical.get("ma10"),
         "technical_score_breakdown": technical.get("score_breakdown") or {},
         **transition_fields,
         "tags": summary_payload.get("tags") or [],
@@ -1604,6 +1611,16 @@ def build_technical_section(tech_payload: dict[str, Any]) -> dict[str, Any]:
         "rating": summary.get("rating"),
         "bias": summary.get("bias"),
         "score_breakdown": summary.get("score_breakdown") or {},
+        "phase": summary.get("phase"),
+        "trend_type": summary.get("trend_type") or summary.get("trendType"),
+        "trendType": summary.get("trendType") or summary.get("trend_type"),
+        "div_type": summary.get("div_type"),
+        "ma_direction": summary.get("ma_direction"),
+        "ma_direction_basis": summary.get("ma_direction_basis"),
+        "ma5": summary.get("ma5"),
+        "ma10": summary.get("ma10"),
+        "ma_direction_source": tech_payload.get("timeframe") or PRIMARY_TECHNICAL_TIMEFRAME,
+        "ma_direction_inherited": False,
         "conclusion": summary.get("conclusion"),
         "suggestion": summary.get("suggestion"),
         "buy_points": summary.get("buy_points") or [],
@@ -1657,6 +1674,35 @@ def build_timeframe_technical_sections(
         section["timeframe"] = timeframe
         section["operation_level"] = section.get("operation_level") or label
         sections.append(section)
+    return apply_ma_direction_inheritance(sections)
+
+
+def apply_ma_direction_inheritance(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """5M/1M 方向继承 30M 方向，30M 缺失时回退日线。"""
+    source = next(
+        (
+            section
+            for timeframe in ("30m", "day")
+            for section in sections
+            if safe_text(section.get("timeframe")).lower() == timeframe and section.get("ma_direction")
+        ),
+        None,
+    )
+    if not source:
+        return sections
+
+    source_timeframe = safe_text(source.get("timeframe")).lower()
+    source_direction = source.get("ma_direction")
+    for section in sections:
+        if safe_text(section.get("timeframe")).lower() not in {"5m", "1m"}:
+            continue
+        section["ma_direction"] = source_direction
+        section["ma_direction_source"] = source_timeframe
+        section["ma_direction_inherited"] = True
+        if source.get("ma5") is not None:
+            section["ma5"] = source.get("ma5")
+        if source.get("ma10") is not None:
+            section["ma10"] = source.get("ma10")
     return sections
 
 
@@ -2303,6 +2349,16 @@ def build_summary_payload(
             "rating": tech_summary.get("rating"),
             "bias": tech_summary.get("bias"),
             "score_breakdown": tech_summary.get("score_breakdown") or {},
+            "phase": tech_summary.get("phase"),
+            "trend_type": tech_summary.get("trend_type") or tech_summary.get("trendType"),
+            "trendType": tech_summary.get("trendType") or tech_summary.get("trend_type"),
+            "div_type": tech_summary.get("div_type"),
+            "ma_direction": tech_summary.get("ma_direction"),
+            "ma_direction_basis": tech_summary.get("ma_direction_basis"),
+            "ma5": tech_summary.get("ma5"),
+            "ma10": tech_summary.get("ma10"),
+            "ma_direction_source": tech_payload.get("timeframe") or primary_technical_timeframe,
+            "ma_direction_inherited": False,
             "conclusion": tech_summary.get("conclusion"),
             "suggestion": tech_summary.get("suggestion"),
             "buy_points": tech_summary.get("buy_points") or [],
@@ -2537,6 +2593,13 @@ def build_index_payload(summary_payloads: list[dict[str, Any]], generated_at: st
                 "technical_score": ((item.get("cards") or {}).get("technical") or {}).get("score"),
                 "technical_rating": ((item.get("cards") or {}).get("technical") or {}).get("rating"),
                 "technical_bias": ((item.get("cards") or {}).get("technical") or {}).get("bias"),
+                "technical_phase": ((item.get("cards") or {}).get("technical") or {}).get("phase"),
+                "technical_trend_type": ((item.get("cards") or {}).get("technical") or {}).get("trend_type") or ((item.get("cards") or {}).get("technical") or {}).get("trendType"),
+                "technical_div_type": ((item.get("cards") or {}).get("technical") or {}).get("div_type"),
+                "technical_ma_direction": ((item.get("cards") or {}).get("technical") or {}).get("ma_direction"),
+                "technical_ma_direction_source": ((item.get("cards") or {}).get("technical") or {}).get("ma_direction_source"),
+                "technical_ma5": ((item.get("cards") or {}).get("technical") or {}).get("ma5"),
+                "technical_ma10": ((item.get("cards") or {}).get("technical") or {}).get("ma10"),
                 **build_transition_summary_fields(((item.get("cards") or {}).get("technical") or {})),
                 "tags": item.get("tags", []),
             }

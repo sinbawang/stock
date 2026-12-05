@@ -17,7 +17,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from chanlun.analysis import _back_to_center_at, _build_zs_monitor_state, _has_reverse_turn_after, _is_first_reverse_hold, _segment_confirmed_ts, _signal_detect_ts, _signal_premise_broken, _structural_premise_broken, analyze_chanlun_signals, build_lower_timeframe_precision_entry, build_precision_window_display, build_signal_point_payloads, build_signal_summary_fields, build_structure_state, compute_segment_strengths, derive_signal_lifecycle_transitions, replay_confirmed_signal_lifecycle, to_lifecycle_frame
+from chanlun.analysis import _back_to_center_at, _build_zs_monitor_state, _has_reverse_turn_after, _is_first_reverse_hold, _segment_confirmed_ts, _signal_detect_ts, _signal_premise_broken, _structural_premise_broken, analyze_chanlun_signals, build_div_type, build_lower_timeframe_precision_entry, build_precision_window_display, build_signal_point_payloads, build_signal_summary_fields, build_structure_phase, build_structure_state, build_trend_type, compute_segment_strengths, derive_signal_lifecycle_transitions, replay_confirmed_signal_lifecycle, to_lifecycle_frame
 from chanlun.models import Bar, Bi, BiDirection, Segment, Zhongshu
 from chanlun.zhongshu import identify_zhongshu
 
@@ -366,6 +366,57 @@ def test_build_signal_summary_fields_keeps_missing_consumption_level_as_none() -
     assert summary["same_level_consumption_level"] is None
     assert summary["same_level_consumption_level_label"] is None
     assert summary["same_level_consumption_level_note"] is None
+
+
+def test_build_structure_phase_marks_candidate_new_type_as_zhongyin() -> None:
+    assert build_structure_phase({
+        "current_structure_status": "candidate_completed_waiting_stability",
+        "current_ongoing": {"type": "range", "confirmation_basis": "single_active_zhongshu"},
+        "relationship": {"transition_state": "candidate_new_type"},
+    }) == "zhongyin"
+    assert build_structure_phase({
+        "current_structure_status": "ongoing_same_type",
+        "current_ongoing": {"type": "range", "confirmation_basis": "single_active_zhongshu"},
+        "relationship": {"transition_state": "none"},
+    }) == "normal"
+    assert build_structure_phase({
+        "current_structure_status": "ongoing_same_type",
+        "current_ongoing": {"type": "unknown", "confirmation_basis": "no_same_level_zhongshu"},
+        "relationship": {"transition_state": "none"},
+    }) == "zhongyin"
+
+
+def test_build_trend_type_normalizes_unknown_to_range() -> None:
+    assert build_trend_type({"current_ongoing": {"type": "up"}}) == "up"
+    assert build_trend_type({"current_ongoing": {"type": "down"}}) == "down"
+    assert build_trend_type({"current_ongoing": {"type": "range"}}) == "range"
+    assert build_trend_type({"current_ongoing": {"type": "unknown"}}) == "range"
+
+
+def test_build_div_type_uses_active_top_bottom() -> None:
+    assert build_div_type({"divergence": {"top": {"active": True}, "bottom": {"active": False}}}) == "top"
+    assert build_div_type({"divergence": {"top": {"active": False}, "bottom": {"active": True}}}) == "bottom"
+    assert build_div_type({"divergence": {"top": {"active": False}, "bottom": {"active": False}}}) == "none"
+
+
+def test_build_signal_summary_fields_exposes_phase_trend_and_div_type() -> None:
+    payload = build_signal_summary_fields({
+        "buy_points": [],
+        "sell_points": [],
+        "signal_points": [],
+        "signal_catalog": [],
+        "structure_state": {
+            "current_ongoing": {"type": "down"},
+            "current_structure_status": "ongoing_same_type",
+            "relationship": {"transition_state": "none"},
+        },
+        "divergence": {"top": {"active": False}, "bottom": {"active": True}},
+    })
+
+    assert payload["phase"] == "normal"
+    assert payload["trend_type"] == "down"
+    assert payload["trendType"] == "down"
+    assert payload["div_type"] == "bottom"
 
 
 def test_build_structure_state_unterminated_trend_tail_overlap_stays_same_trend_ongoing() -> None:

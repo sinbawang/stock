@@ -557,6 +557,49 @@ def test_analyze_current_state_labels_same_type_extension_as_confirmed_slice(mon
     assert "上一个已完成走势类型：down" not in text
 
 
+def test_build_technical_summary_includes_ma_direction_from_ma5_ma10() -> None:
+    signals = {
+        "current_zs": None,
+        "buy_points": [],
+        "sell_points": [],
+        "signal_points": [],
+        "signal_catalog": [],
+        "structure_state": {},
+    }
+    female_bars = [SimpleNamespace(close=value) for value in [10.0, 10.1, 10.2, 10.3, 10.4, 10.2, 10.3, 10.5, 10.8, 11.0]]
+    male_bars = [SimpleNamespace(close=value) for value in [11.0, 10.8, 10.7, 10.6, 10.5, 10.6, 10.4, 10.2, 10.0, 9.8]]
+
+    female_summary = build_technical_summary(
+        "30M", signals, "结论：偏多，允许轻仓试错。\n建议：分批试仓。", raw_bars=female_bars
+    )
+    male_summary = build_technical_summary(
+        "DAY", signals, "结论：偏空，等待企稳。\n建议：观望。", raw_bars=male_bars
+    )
+
+    assert female_summary["ma_direction"] == "女上位"
+    assert female_summary["ma_direction_basis"] == "ma5_ma10"
+    assert female_summary["ma5"] > female_summary["ma10"]
+    assert male_summary["ma_direction"] == "男上位"
+    assert male_summary["ma5"] < male_summary["ma10"]
+
+
+def test_build_technical_summary_omits_ma_direction_when_bars_insufficient() -> None:
+    signals = {
+        "current_zs": None,
+        "buy_points": [],
+        "sell_points": [],
+        "signal_points": [],
+        "signal_catalog": [],
+        "structure_state": {},
+    }
+
+    summary = build_technical_summary(
+        "1M", signals, "结论：震荡。\n建议：观察。", raw_bars=[SimpleNamespace(close=10.2)]
+    )
+
+    assert "ma_direction" not in summary
+
+
 def test_build_technical_summary_includes_action_value_score() -> None:
     signals = {
         "current_zs": _sample_zhongshu(),
