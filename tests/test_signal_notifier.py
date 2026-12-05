@@ -9,6 +9,7 @@ import pytest
 from notify.feishu import FeishuConfigError, send_feishu_message, sign_feishu_request
 from notify.signal_notifier import (
     SignalEvent,
+    _format_event_line,
     _format_generated_at,
     build_signal_card,
     collect_signal_events_from_reports,
@@ -79,7 +80,7 @@ def test_extract_invalidated_points_carries_failure_fields() -> None:
     assert sell2.direction == "sell"
     assert sell2.lifecycle == "invalidated"
     assert sell2.lifecycle_label == "已失效"
-    assert sell2.time == "2026-08-08T10:05:00"  # time 缺失时回退失效时刻
+    assert sell2.time == "2026-08-05T10:30:00"  # time 缺失时回退买卖点自身时间（优先 confirmed_at）
     assert sell2.invalidated_at == "2026-08-08T10:05:00"
     assert sell2.invalidated_price == 4.31
     assert sell2.invalidated_reason == "second_class_pullback_failed"
@@ -98,16 +99,25 @@ def test_event_key_separates_forming_and_confirmed() -> None:
     assert event_key(forming) != event_key(confirmed)
 
 
-def test_event_key_separates_repeated_invalidations() -> None:
+def test_event_key_dedupes_repeated_invalidations_on_same_signal() -> None:
     first = SignalEvent(
-        "x", "", "30m", "buy1", "一买", "buy", "invalidated", "已失效", "t", None,
+        "x", "", "30m", "buy1", "一买", "buy", "invalidated", "已失效", "2026-08-05T10:30:00", None,
         invalidated_at="2026-08-08T10:05:00",
     )
     second = SignalEvent(
-        "x", "", "30m", "buy1", "一买", "buy", "invalidated", "已失效", "t", None,
+        "x", "", "30m", "buy1", "一买", "buy", "invalidated", "已失效", "2026-08-05T10:30:00", None,
         invalidated_at="2026-08-09T10:05:00",
     )
-    assert event_key(first) != event_key(second)
+    assert event_key(first) == event_key(second)
+
+
+def test_format_event_line_for_invalidated_uses_signal_time_on_main_line() -> None:
+    event = next(e for e in extract_signal_events(_tech_payload()) if e.point == "sell2")
+    line = _format_event_line(event)
+    first_line = line.splitlines()[0]
+    assert "@ 2026-08-05 10:30:00" in first_line
+    assert "@ 2026-08-08 10:05:00" not in first_line
+    assert "失效 4.31 @ 2026-08-08 10:05:00" in line
 
 
 def test_notify_dedupes_across_runs(tmp_path: Path) -> None:
@@ -125,6 +135,32 @@ def test_notify_dedupes_across_runs(tmp_path: Path) -> None:
 
     # 同样的事件再跑一次，应全部去重，不再发送
     second = notify_new_signals(events, state_path=state, sender=fake_sender)
+    assert second == []
+    assert len(sent) == 1
+
+
+def test_notify_dedupes_invalidated_rewrite_with_same_anchor_time(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    sent: list = []
+
+    def fake_sender(payload, **kwargs):
+        sent.append(payload)
+        return {"code": 0}
+
+    payload_a = _tech_payload()
+    payload_a["summary"]["invalidated_points"][0]["invalidated_at"] = "2026-08-08T11:15:00"
+    payload_b = _tech_payload()
+    payload_b["summary"]["invalidated_points"][0]["invalidated_at"] = "2026-08-08T11:25:00"
+
+    sell2_a = next(e for e in extract_signal_events(payload_a) if e.point == "sell2")
+    sell2_b = next(e for e in extract_signal_events(payload_b) if e.point == "sell2")
+    assert sell2_a.time == "2026-08-05T10:30:00"
+    assert sell2_b.time == "2026-08-05T10:30:00"
+
+    first = notify_new_signals([sell2_a], state_path=state, sender=fake_sender, only_invalidated=True)
+    second = notify_new_signals([sell2_b], state_path=state, sender=fake_sender, only_invalidated=True)
+
+    assert len(first) == 1
     assert second == []
     assert len(sent) == 1
 

@@ -199,8 +199,11 @@ def _event_from_point(
         confirmed_at = forming_at
         confirmed_price = forming_price
     event_time = str(raw.get("time") or "")
+    if not event_time:
+        # invalidated_points 的 time 常为 None；主行应优先展示买卖点自身时间。
+        event_time = confirmed_at or forming_at
     if not event_time and lifecycle == "invalidated":
-        # invalidated_points 的 time 为 None；用失效时刻作主行时间，避免空白。
+        # 极旧载荷可能既无锚点时间也无确认/检出时间，最后才回退失效时刻。
         event_time = invalidated_at
     return SignalEvent(
         symbol=symbol,
@@ -283,15 +286,15 @@ def collect_signal_events_from_reports(
 
 
 def event_key(event: SignalEvent) -> str:
-    """去重键：同一标的/周期/方向/点类型/事件时间/生命周期只通知一次。
+    """去重键：同一标的/周期/方向/点类型/锚点时间/生命周期只通知一次。
 
-    生命周期纳入键，使「预备」「确认」「失效」各推送一次。失效事件用
-    ``invalidated_at`` 作时间分量，同一信号二次失效（重新确认后再失效）也能区分。
+    生命周期纳入键，使「预备」「确认」「失效」各推送一次；失效事件仍使用买卖点
+    自身时间（``event.time``）作为时间分量，避免同一买卖点仅因 ``invalidated_at``
+    重写而重复推送。
     """
 
-    moment = (event.invalidated_at or event.time) if event.lifecycle == "invalidated" else event.time
     return "|".join(
-        (event.symbol, event.timeframe, event.direction, event.point, moment, event.lifecycle)
+        (event.symbol, event.timeframe, event.direction, event.point, event.time, event.lifecycle)
     )
 
 
