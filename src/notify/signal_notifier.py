@@ -19,6 +19,8 @@ from .feishu import send_feishu_message
 
 
 DIRECTION_EMOJI = {"buy": "🟢", "sell": "🔴"}
+MA_DIRECTION_EMOJI = {"女上位": "👸", "男上位": "🤴"}
+DIV_TYPE_LABELS = {"top": "顶背驰", "bottom": "底背驰", "none": "无背驰"}
 DEFAULT_MAX_STATE_KEYS = 3000
 # 新鲜度口径默认时区：买卖点事件时间戳为交易所本地时间（A 股 / 港股均 +08）。
 DEFAULT_SIGNAL_TIMEZONE = "Asia/Shanghai"
@@ -55,6 +57,8 @@ class SignalEvent:
     invalidated_price: Optional[float] = None
     invalidated_reason: str = ""
     invalidated_premise: str = ""
+    ma_direction: str = ""
+    div_type: str = ""
 
 
 def _coerce_float(value: Any) -> Optional[float]:
@@ -167,6 +171,9 @@ def _event_from_point(
     timeframe: str,
     raw: dict[str, Any],
     default_lifecycle: Optional[str],
+    *,
+    ma_direction: str = "",
+    div_type: str = "",
 ) -> Optional[SignalEvent]:
     if not isinstance(raw, dict):
         return None
@@ -224,11 +231,22 @@ def _event_from_point(
         invalidated_price=invalidated_price,
         invalidated_reason=invalidated_reason,
         invalidated_premise=str(raw.get("invalidated_premise") or ""),
+        ma_direction=ma_direction,
+        div_type=div_type,
     )
 
 
-def extract_signal_events(tech_payload: dict[str, Any], *, include_forming: bool = True) -> list[SignalEvent]:
-    """从单个技术面 payload 提取买卖点事件（含已失效信号）。"""
+def extract_signal_events(
+    tech_payload: dict[str, Any],
+    *,
+    include_forming: bool = True,
+    ma_direction_30m: Optional[str] = None,
+) -> list[SignalEvent]:
+    """从单个技术面 payload 提取买卖点事件（含已失效信号）。
+
+    ``ma_direction_30m`` 用于把 30M 均线体位统一附到各周期信号尾部；
+    未传入时回退当前 payload 自身的 ``ma_direction``。
+    """
 
     if not isinstance(tech_payload, dict):
         return []
@@ -236,12 +254,22 @@ def extract_signal_events(tech_payload: dict[str, Any], *, include_forming: bool
     symbol = str(tech_payload.get("symbol") or summary.get("symbol") or "")
     name = str(tech_payload.get("name") or summary.get("name") or "")
     timeframe = str(tech_payload.get("timeframe") or summary.get("timeframe") or "")
+    direction = str(ma_direction_30m if ma_direction_30m is not None else summary.get("ma_direction") or "").strip()
+    div_type = str(summary.get("div_type") or "").strip()
 
     events: list[SignalEvent] = []
     seen: set[str] = set()
 
     def _add(raw: dict[str, Any], default_lifecycle: Optional[str]) -> None:
-        event = _event_from_point(symbol, name, timeframe, raw, default_lifecycle)
+        event = _event_from_point(
+            symbol,
+            name,
+            timeframe,
+            raw,
+            default_lifecycle,
+            ma_direction=direction,
+            div_type=div_type,
+        )
         if event is None:
             return
         if not include_forming and event.lifecycle == "forming":
@@ -272,16 +300,39 @@ def collect_signal_events_from_reports(
     """扫描 ``reports_dir/<symbol>/<timeframe>/tech.json`` 收集买卖点事件。"""
 
     allowed = {str(value).strip().lower() for value in timeframes} if timeframes else None
-    events: list[SignalEvent] = []
+    payloads: list[tuple[str, dict[str, Any]]] = []
+    ma_direction_30m_by_symbol: dict[str, str] = {}
     for tech_path in sorted(Path(reports_dir).glob("*/*/tech.json")):
         timeframe = tech_path.parent.name
-        if allowed is not None and timeframe.lower() not in allowed:
-            continue
+        normalized_timeframe = timeframe.lower()
         try:
             payload = json.loads(tech_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        events.extend(extract_signal_events(payload, include_forming=include_forming))
+        if not isinstance(payload, dict):
+            continue
+        # 30M 方向作为所有周期信号的公共尾部字段，即使本次只推 5m/1m 也要读取。
+        if normalized_timeframe == "30m":
+            summary = payload.get("summary") or {}
+            symbol = str(payload.get("symbol") or summary.get("symbol") or "").strip()
+            direction = str(summary.get("ma_direction") or "").strip()
+            if symbol and direction:
+                ma_direction_30m_by_symbol[symbol] = direction
+        if allowed is not None and normalized_timeframe not in allowed:
+            continue
+        payloads.append((timeframe, payload))
+
+    events: list[SignalEvent] = []
+    for timeframe, payload in payloads:
+        summary = payload.get("summary") or {}
+        symbol = str(payload.get("symbol") or summary.get("symbol") or "").strip()
+        events.extend(
+            extract_signal_events(
+                payload,
+                include_forming=include_forming,
+                ma_direction_30m=ma_direction_30m_by_symbol.get(symbol),
+            )
+        )
     return events
 
 
@@ -443,9 +494,17 @@ def _format_event_line(event: SignalEvent) -> str:
     price = f" 价{event.price:g}" if event.price is not None else ""
     moment = (event.time or event.invalidated_at).replace("T", " ")
     tail = f" @ {moment}" if moment else ""
+    tail_parts: list[str] = []
+    if event.ma_direction:
+        direction_emoji = MA_DIRECTION_EMOJI.get(event.ma_direction, "")
+        suffix = f" {direction_emoji}" if direction_emoji else ""
+        tail_parts.append(f"30M{event.ma_direction}{suffix}")
+    if event.div_type:
+        tail_parts.append(DIV_TYPE_LABELS.get(event.div_type, event.div_type))
+    tail_suffix = f"｜{' · '.join(tail_parts)}" if tail_parts else ""
     main = (
         f"{emoji} **{name} {event.symbol}** {event.timeframe.upper()}"
-        f"｜{event.lifecycle_label}·{event.point_label}{price}{tail}"
+        f"｜**{event.lifecycle_label}**·{event.point_label}{price}{tail}{tail_suffix}"
     )
     snapshot = _format_lifecycle_snapshot(event)
     # 六字段另起一行缩进展示，避免把主行拉得过长（飞书 lark_md 支持换行）。

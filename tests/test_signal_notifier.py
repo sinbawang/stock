@@ -392,6 +392,51 @@ def test_collect_signal_events_from_reports(tmp_path: Path) -> None:
     assert collect_signal_events_from_reports(reports, timeframes=["5m"]) == []
 
 
+def test_collect_signal_events_uses_30m_direction_for_5m_signal(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    m30_dir = reports / "000591" / "30m"
+    m30_dir.mkdir(parents=True)
+    m30_payload = _tech_payload()
+    m30_payload["summary"]["ma_direction"] = "女上位"
+    (m30_dir / "tech.json").write_text(json.dumps(m30_payload, ensure_ascii=False), encoding="utf-8")
+
+    m5_dir = reports / "000591" / "5m"
+    m5_dir.mkdir(parents=True)
+    m5_payload = {
+        "symbol": "000591",
+        "name": "太阳能",
+        "timeframe": "5m",
+        "summary": {
+            "ma_direction": "男上位",
+            "div_type": "bottom",
+            "signal_points": [
+                {"point": "buy1", "lifecycle_state": "confirmed", "time": "2026-08-05T14:00:00", "price": 4.2},
+            ],
+        },
+    }
+    (m5_dir / "tech.json").write_text(json.dumps(m5_payload, ensure_ascii=False), encoding="utf-8")
+
+    events = collect_signal_events_from_reports(reports, timeframes=["5m"])
+
+    assert len(events) == 1
+    assert events[0].ma_direction == "女上位"  # 5M 信号继承 30M 方向
+    assert events[0].div_type == "bottom"
+
+
+def test_format_event_line_bolds_lifecycle_and_appends_tail() -> None:
+    payload = _tech_payload()
+    payload["summary"]["ma_direction"] = "男上位"
+    payload["summary"]["div_type"] = "none"
+    event = next(e for e in extract_signal_events(payload) if e.point == "sell3")
+
+    first_line = _format_event_line(event).splitlines()[0]
+
+    assert "**确认**·三卖" in first_line
+    assert "30M男上位" in first_line
+    assert "🤴" in first_line
+    assert "无背驰" in first_line
+
+
 def _tech_payload_with_event_fields() -> dict:
     return {
         "symbol": "000591",
