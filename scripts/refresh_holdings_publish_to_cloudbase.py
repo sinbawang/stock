@@ -274,8 +274,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--publish-json-only",
-        action="store_true",
-        help="Build/upload chart JSON payloads only and skip chart image assets in miniapp publish bundle.",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Build/upload chart JSON payloads only and skip chart image assets in miniapp publish bundle. Default: on (miniapp chartViewer renders from JSON; pass --no-publish-json-only to also upload images).",
     )
     parser.add_argument("--cloud-prefix", default="miniapp-publish/latest", help="Cloud storage prefix for upload")
     parser.add_argument("--env-id", default=None, help="CloudBase env id forwarded to uploader")

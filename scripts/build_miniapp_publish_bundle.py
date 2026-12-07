@@ -97,8 +97,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--publish-json-only",
-        action="store_true",
-        help="Publish chart JSON payloads only and skip copying image assets (svg/jpg/png).",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Publish chart JSON payloads only and skip copying image assets (svg/jpg/png). Default: on (miniapp chartViewer renders from JSON; pass --no-publish-json-only to also copy images).",
     )
     parser.add_argument(
         "--expected-tech-timeframes",
