@@ -79,16 +79,22 @@ tests/
 
 - `cls`：当日类别 1–9；`delta`：相对 5 日前的类别变化（轮动方向）；`chg`：当日涨跌%；`held`：是否含持仓。
 
-## 7. EOD 接入点
+## 7. EOD 接入点（已接入）
 
-与买卖点 EOD 同节奏。两种接法（二选一）：
+板块强弱已挂进现有 EOD 发布管道，**无需改调度器**：
 
-1. **独立 slot**：在容器入口 [`scripts/container_bootstrap_and_run.sh`](../../scripts/container_bootstrap_and_run.sh) 的 EOD
-   之后追加一条 `python /app/scripts/run_sector_strength.py --feishu`；
-2. **搭车 EOD**：在 [`scripts/refresh_holdings_publish_to_cloudbase.py`](../../scripts/refresh_holdings_publish_to_cloudbase.py)
-   日线刷新完成后调用本脚本（复用刚刷新的日线缓存，最省）。
+- **计算**：[`refresh_holdings_publish_to_cloudbase.compute_sector_strength`](../../scripts/refresh_holdings_publish_to_cloudbase.py) 在 `main()`
+  的 regenerate/notify 之后调用（受 `--sector-strength` 控制，默认开），把结果写入持久化路径
+  `${STOCK_LOCAL_STORE_ROOT}/sector/sector_strength.json`（回退 `reports/_meta`）。非致命：抓取失败只告警，不阻断发布。
+- **发布**：[`stage_sector_strength_into_bundle`](../../scripts/refresh_holdings_publish_to_cloudbase.py) 在 `upload_publish_bundle`
+  入口把该 JSON 拷进发布包 `latest/sector_strength.json`，随包上传。
+- **两条入口自动覆盖**：
+  - 自动 EOD（16:10 调度）→ `main()`：**计算 + 发布**；
+  - 小程序点 EOD → `chanlun_api._publish_build_and_upload` → 共用 `upload_publish_bundle`：
+    **不现算、只携带最近一次计算结果**（避免同步按钮多等 ~1 分钟），随包上传。
+- 缺 `FEISHU_WEBHOOK_URL` 时 `--sector-strength-feishu` 推送自动跳过，不中断。
 
-缺 `FEISHU_WEBHOOK_URL` 时不推送、不中断。
+> 当前为「直连东财」实现（容器内可跑，受限 IP 可能限流）；后续可把抓取下沉到仓库数据层 + 缓存（见 §10）。
 
 ## 8. 展示方案
 

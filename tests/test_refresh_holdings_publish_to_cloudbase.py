@@ -42,6 +42,54 @@ def test_parse_args_defaults_include_5m_2000_and_1m_3500(monkeypatch):
     assert args.notify_invalidated is False
 
 
+def test_sector_strength_flag_defaults_on(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["refresh_holdings_publish_to_cloudbase.py"])
+    assert module.parse_args().sector_strength is True
+    monkeypatch.setattr(
+        sys, "argv", ["refresh_holdings_publish_to_cloudbase.py", "--no-sector-strength"]
+    )
+    assert module.parse_args().sector_strength is False
+
+
+def test_compute_sector_strength_skipped_when_disabled(monkeypatch):
+    # 关闭时不得触网 / 不得导入抓取逻辑
+    called = {"run": False}
+
+    def _boom(*_a, **_k):
+        called["run"] = True
+        raise AssertionError("should not run when disabled")
+
+    monkeypatch.setitem(sys.modules, "run_sector_strength", type(sys)("run_sector_strength"))
+    sys.modules["run_sector_strength"].run = _boom
+    args = argparse.Namespace(sector_strength=False)
+    module.compute_sector_strength(args)  # 不应抛错、不应调用 run
+    assert called["run"] is False
+
+
+def test_stage_sector_strength_into_bundle_copies_when_present(monkeypatch, tmp_path):
+    store = tmp_path / "store"
+    (store / "sector").mkdir(parents=True)
+    stable = store / "sector" / "sector_strength.json"
+    stable.write_text('{"generated_at": "2026-12-08T16:10:00+08:00", "a_share": []}', encoding="utf-8")
+    monkeypatch.setenv("STOCK_LOCAL_STORE_ROOT", str(store))
+
+    bundle = tmp_path / "latest"
+    bundle.mkdir()
+    module.stage_sector_strength_into_bundle(bundle)
+
+    copied = bundle / "sector_strength.json"
+    assert copied.exists()
+    assert json.loads(copied.read_text(encoding="utf-8"))["a_share"] == []
+
+
+def test_stage_sector_strength_into_bundle_noop_when_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("STOCK_LOCAL_STORE_ROOT", str(tmp_path / "empty_store"))
+    bundle = tmp_path / "latest"
+    bundle.mkdir()
+    module.stage_sector_strength_into_bundle(bundle)  # 无源文件时静默跳过
+    assert not (bundle / "sector_strength.json").exists()
+
+
 def test_notify_invalidated_signals_uses_invalidated_only(monkeypatch, tmp_path):
     captured: dict = {}
 

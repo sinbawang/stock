@@ -181,6 +181,17 @@ def parse_args() -> argparse.Namespace:
         help="EOD 生成后把本次新失效信号（invalidated）推送飞书；缺 webhook 时跳过",
     )
     parser.add_argument(
+        "--sector-strength",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="EOD 计算缠论板块强弱(第106课)并随发布包上传。默认开；--no-sector-strength 关闭。",
+    )
+    parser.add_argument(
+        "--sector-strength-feishu",
+        action="store_true",
+        help="板块强弱计算后额外推一张飞书卡片（需 FEISHU_WEBHOOK_URL）。",
+    )
+    parser.add_argument(
         "--notify-state-file",
         default=None,
         help="失效通知去重状态文件；缺省 data/_meta/notify_state.json",
@@ -684,11 +695,64 @@ def rebuild_publish_bundle(
     return outputs
 
 
+def _sector_strength_stable_path() -> Path:
+    """板块强弱 JSON 的持久化路径：优先落到随 CloudBase 备份/恢复的本地存储卷
+    （``STOCK_LOCAL_STORE_ROOT``），避免容器缩容重启后丢失；否则回退 ``reports/_meta``。"""
+    root = os.getenv("STOCK_LOCAL_STORE_ROOT", "").strip()
+    if root:
+        base = Path(root).expanduser()
+        if not base.is_absolute():
+            base = ROOT / base
+        return base / "sector" / "sector_strength.json"
+    return REPORTS_META_DIR / "sector_strength.json"
+
+
+def compute_sector_strength(args: argparse.Namespace) -> None:
+    """EOD 计算缠论板块强弱（第106课），写入持久化路径。
+
+    非致命：外部行情抓取失败 / 限流都只打告警，绝不阻断发布。只在自动 EOD / CLI 走 ``main``
+    的路径计算；小程序 EOD 不现算，仅由 ``stage_sector_strength_into_bundle`` 携带最近一次结果。
+    """
+    if not bool(getattr(args, "sector_strength", True)):
+        return
+    try:
+        from run_sector_strength import run as run_sector_strength
+
+        out = _sector_strength_stable_path()
+        run_sector_strength(
+            out,
+            do_a_share=True,
+            do_hk=True,
+            feishu=bool(getattr(args, "sector_strength_feishu", False)),
+        )
+        print(f"sector_strength_computed={out}", flush=True)
+    except Exception as exc:  # noqa: BLE001 - 板块强弱不阻断发布
+        print(f"sector_strength_warning={exc}", flush=True)
+
+
+def stage_sector_strength_into_bundle(source_dir: Path) -> None:
+    """把最近一次计算的 ``sector_strength.json`` 拷进发布包，随包上传。
+
+    放在 ``upload_publish_bundle`` 入口，两条 EOD 入口（CLI ``main`` 与小程序
+    ``chanlun_api._publish_build_and_upload``）共用它，因此两边上传的发布包都会携带该文件。
+    """
+    try:
+        src = _sector_strength_stable_path()
+        if src.exists():
+            dst = Path(source_dir) / "sector_strength.json"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            print(f"sector_strength_staged={dst}", flush=True)
+    except Exception as exc:  # noqa: BLE001 - 携带失败不阻断上传
+        print(f"sector_strength_stage_warning={exc}", flush=True)
+
+
 def upload_publish_bundle(
     args: argparse.Namespace,
     source_dir: Path,
     publish_failures: list[dict[str, object]] | None = None,
 ) -> None:
+    stage_sector_strength_into_bundle(source_dir)
     with _frozen_upload_source_dir(source_dir) as upload_source_dir:
         argv = [
             "--source-dir",
@@ -1043,6 +1107,12 @@ def main() -> None:
     started_notify = time.perf_counter()
     notify_invalidated_signals(args)
     stage_seconds["notify_invalidated_seconds"] = time.perf_counter() - started_notify
+
+    # 板块强弱（第106课）：只依赖外部行情、非致命；算出的 JSON 持久化后由 upload 阶段
+    # 携带进发布包（自动 EOD 与小程序 EOD 共用 upload，故两边产物都含 sector_strength.json）。
+    started_sector = time.perf_counter()
+    compute_sector_strength(args)
+    stage_seconds["sector_strength_seconds"] = time.perf_counter() - started_sector
 
     latest_dir = Path(args.publish_root) / "latest"
     if not args.skip_build:

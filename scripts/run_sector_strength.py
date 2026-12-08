@@ -45,7 +45,7 @@ from sector_strength.config import (  # noqa: E402
     HK_HELD_SYMBOLS,
     hk_sector_of,
 )
-from storage_layout import REPORTS_META_DIR, ensure_reports_meta_dir  # noqa: E402
+from storage_layout import REPORTS_META_DIR  # noqa: E402
 
 DEFAULT_OUT = REPORTS_META_DIR / "sector_strength.json"
 KLINE_START = "20250101"
@@ -224,30 +224,34 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def main() -> int:
-    args = parse_args()
+def run(out_path, *, do_a_share: bool = True, do_hk: bool = True, feishu: bool = False) -> dict:
+    """计算板块强弱并写入 ``out_path``（JSON），返回 payload。供 EOD 管道直接调用。"""
     client = _EastmoneyClient()
-    t0 = time.perf_counter()
-    a_rows = [] if args.no_a_share else compute_a_share(client)
-    tA = time.perf_counter() - t0
+    a_rows = compute_a_share(client) if do_a_share else []
     hk_rows: list[dict] = []
     hk_holdings: list[dict] = []
-    if not args.no_hk:
-        t1 = time.perf_counter()
+    if do_hk:
         hk_rows, hk_holdings = compute_hk(client, HK_DEFAULT_UNIVERSE)
-        print(f"hk done in {time.perf_counter() - t1:.1f}s", flush=True)
-    print(f"a-share done in {tA:.1f}s, {len(a_rows)} sectors", flush=True)
-
     payload = build_payload(a_rows, hk_rows, hk_holdings)
-    ensure_reports_meta_dir()
-    out_path = Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    text = render_text(payload)
-    print(text)
-    print(f"\nwrote {out_path}")
-    if args.feishu:
-        maybe_push_feishu(text)
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    if feishu:
+        maybe_push_feishu(render_text(payload))
+    return payload
+
+
+def main() -> int:
+    args = parse_args()
+    t0 = time.perf_counter()
+    payload = run(
+        args.out,
+        do_a_share=not args.no_a_share,
+        do_hk=not args.no_hk,
+        feishu=args.feishu,
+    )
+    print(render_text(payload))
+    print(f"\nwrote {args.out}  (用时 {time.perf_counter() - t0:.1f}s)")
     return 0
 
 
