@@ -652,7 +652,7 @@ def _parse_southbound_net_buy_text_rows(html: str) -> pd.DataFrame:
 def _parse_southbound_net_buy_html(html: str) -> pd.DataFrame:
     try:
         tables = pd.read_html(StringIO(html))
-    except ValueError:
+    except (ValueError, ImportError):
         tables = []
     for table in tables:
         normalized = _normalize_southbound_net_buy_columns(table)

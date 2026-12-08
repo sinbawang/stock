@@ -1108,6 +1108,28 @@ def test_parse_southbound_net_buy_html_falls_back_to_text_rows() -> None:
     assert len(df) == 2
 
 
+def test_parse_southbound_net_buy_html_falls_back_when_read_html_import_error(monkeypatch) -> None:
+    html = """
+    <html><body>
+    | 2026-05-22 | 持股明细 | 441.40 | 0.55% | -17.26亿 | 3 | -7.0131亿 | 10.5亿 | 17.51亿 |
+    2 | -10.25亿 | 7.749亿 | 18亿 | 53.76亿 |
+    | 2026-05-21 | 持股明细 | 439.00 | -3.56% | -10.85亿 | 1 | -9.5137亿 | 28.98亿 | 38.5亿 |
+    1 | -1.3335亿 | 18.8亿 | 20.13亿 | 106.4亿 |
+    </body></html>
+    """
+    monkeypatch.setattr(
+        hk_flow_fetcher.pd,
+        "read_html",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(ImportError("Missing optional dependency 'lxml'.")),
+    )
+
+    df = hk_flow_fetcher._parse_southbound_net_buy_html(html)
+
+    assert len(df) == 2
+    assert df.iloc[0]["日期"] == date(2026, 5, 22)
+    assert df.iloc[0]["港股通净买额"] == "-17.26亿"
+
+
 def test_fetch_html_retries_with_browser_cookie_after_antibot(monkeypatch) -> None:
     class FakeSession:
         def __init__(self) -> None:
