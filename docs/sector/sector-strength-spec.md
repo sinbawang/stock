@@ -1,0 +1,114 @@
+# 缠论板块强弱指标 —— 设计文档
+
+> 依据《教你炒股票》第106课「均线、轮动与缠中说禅板块强弱指标」
+> （[lesson_106](../../books/chanzhongshuochan_lessons/articles_md/lesson_106_教你炒股票106：均线、轮动与缠中说禅板块强弱指标.md)）。
+
+## 1. 目标与用途
+
+每天收盘后算一次「板块强弱排行 + 轮动方向」，回答两个问题：
+
+1. **我的持仓在强板块还是弱板块？**（守 / 减）
+2. **钱在往哪个板块流、哪个领涨、哪个已调整可启动？**（轮动换仓）
+
+## 2. 口径（第106课）
+
+- **均线系统**：斐波那契 `5/13/21/34/55/89/144/233` 日 8 条。
+- **个股 / 板块指数分类（1–9，越大越强）**：
+  `类别 = 当前收盘价已站上的均线条数 + 1`
+  （站上 0 条 = 第1类最弱；站上全部 8 条 = 第9类最强）。数据不足一条均线窗口时该均线按「未站上」处理。
+- **板块强弱指标 = 板块内成分「类别数」的平均**，越大越强；最强者为领涨板块。
+- **解读要点**（上层使用，非算法职责）：
+  - 第9类「站上全部均线」不一定最优——可能过度延伸 / 顶背驰（需配合背驰、走势看）；
+  - 最弱类若放量反弹，往往是「已充分调整、可能再启动」的轮动候选。
+
+核心计算为纯函数，见 [`src/sector_strength/classify.py`](../../src/sector_strength/classify.py)，单测 [`tests/test_sector_strength.py`](../../tests/test_sector_strength.py)。
+
+## 3. 粒度：一级口径
+
+- **A 股**：用**东财行业板块指数**做「指数代理」。东财板块列表混了二/三级细分（369+ 个，噪音大），
+  按 [`A_LEVEL1_KEYWORDS`](../../src/sector_strength/config.py) 收敛到约 **30 个一级代表板块**。
+- **港股**：恒生一级行业指数在 eastmoney 取不到 secid，故用**成分股类别平均**，再用
+  [`HK_F127_TO_HS_L1`](../../src/sector_strength/config.py) 把东财港股二级行业（`f127`）收敛到**恒生一级（12 个）**。
+- **持仓板块高亮**：`A_HELD_SECTOR_HINTS` / `HK_HELD_SECTORS` 标记当前持仓所属一级板块（排行里打 ★）。
+
+### 当前持仓板块映射
+
+| 市场 | 持仓所属一级板块 |
+| --- | --- |
+| A股 | 家用电器(格力)、银行(交行)、公用事业-电力(太阳能/长江电力)、电力设备-自动化(汇川)、传媒-游戏(三七)、电子-半导体(长电) |
+| 港股 | 资讯科技(腾讯/中芯/快手/美团/阿里)、非必需消费(吉利/美团)、金融(人保)、电讯(中国电信)、工业(中航科工/鸿腾) |
+
+## 4. 数据源
+
+| 数据 | 来源 | 现状 |
+| --- | --- | --- |
+| 板块 / 个股日线 | 东财 `push2his`（指数代理）/ 仓库数据层缓存 | 日线本就 EOD 刷，建议复用缓存 |
+| A股板块列表 | 东财 `push2` clist（`m:90 t:2`） | 行业板块名 + BK 代码 |
+| 港股个股行业 | 东财 `push2` `stock/get` 的 `f127` | 返回二级行业标签 |
+| 港股成分宇宙 | `HK_DEFAULT_UNIVERSE`（兜底）/ 生产用 HSI·HSTECH·国企指数成分 | 样本越全板块越稳 |
+
+**数据源注意**：本骨架直连东财公开 JSON（抓取集中在 `scripts/run_sector_strength.py` 的 `_EastmoneyClient`）。
+容器内可稳定运行；**从受限 / 境外 IP 直连可能被东财临时限流**（`RemoteDisconnected` / 带编号子域名被拒）。
+正式接入建议**复用仓库现有数据层**（[`chanlun.data.kline_fetcher`](../../src/chanlun/data/kline_fetcher.py)，xueqiu 主 + akshare 备）与本地日线缓存，板块日线随 EOD 顺带缓存，增量开销≈0。
+
+## 5. 模块结构
+
+```
+src/sector_strength/
+  classify.py   # 纯计算：classify_closes / classify_with_delta / sector_strength（单测）
+  config.py     # 一级口径关键词、港股 f127→恒生一级映射、持仓板块、港股宇宙
+scripts/
+  run_sector_strength.py   # EOD 编排：抓取→分类→排行→写 JSON→可选推飞书
+tests/
+  test_sector_strength.py  # classify 单测（无网络）
+```
+
+## 6. 输出（JSON）
+
+落地到 `data/reports/_meta/sector_strength.json`：
+
+```jsonc
+{
+  "generated_at": "2026-12-08T16:10:00+08:00",
+  "method": {"mas": [5,13,21,34,55,89,144,233], "class_range": [1,9], "a_share": "...", "hk": "..."},
+  "a_share": [{"sector": "半导体", "cls": 4, "delta": -1, "chg": 3.83, "held": true}, ...],
+  "hk":      [{"sector": "资讯科技", "strength": 3.2, "n": 6, "held": true}, ...],
+  "hk_holdings": [{"symbol": "00981", "name": "中芯国际", "industry": "半导体", "sector": "资讯科技", "cls": 4, "chg": 0.87}, ...]
+}
+```
+
+- `cls`：当日类别 1–9；`delta`：相对 5 日前的类别变化（轮动方向）；`chg`：当日涨跌%；`held`：是否含持仓。
+
+## 7. EOD 接入点
+
+与买卖点 EOD 同节奏。两种接法（二选一）：
+
+1. **独立 slot**：在容器入口 [`scripts/container_bootstrap_and_run.sh`](../../scripts/container_bootstrap_and_run.sh) 的 EOD
+   之后追加一条 `python /app/scripts/run_sector_strength.py --feishu`；
+2. **搭车 EOD**：在 [`scripts/refresh_holdings_publish_to_cloudbase.py`](../../scripts/refresh_holdings_publish_to_cloudbase.py)
+   日线刷新完成后调用本脚本（复用刚刷新的日线缓存，最省）。
+
+缺 `FEISHU_WEBHOOK_URL` 时不推送、不中断。
+
+## 8. 展示方案
+
+- **飞书**：每天一张卡片——A股一级排行（TOP/BOTTOM + ★持仓）、港股一级排行、持仓个股类别。`--feishu` 已实现。
+- **小程序**（后续）：新增「板块强弱」页，读发布包里的 `sector_strength.json`，显示排行 + 持仓高亮。
+- **轮动时序图**（后续，第106课核心用法）：把各一级板块的 `cls` 按日累积成时间序列，叠在一张折线图上看轮动次序与节奏。
+  注意：这是**折线图**，不是缠论 K 线结构图，不适用 `.github/instructions/chanlun-chart.instructions.md` 的蜡烛/笔/中枢规范。
+
+## 9. 运行耗时
+
+| 方案 | 拉取数 | 预估耗时（网络正常） |
+| --- | --- | --- |
+| 旧版 A股 369 细分 | 369 | ~6 分钟 |
+| **A股 ~30 一级（指数代理）** | ~30 | ~30 秒 |
+| **港股 ~40 成分 → 12 一级** | ~80 | ~40–60 秒 |
+| **合计** | — | **~1 分钟/天** |
+
+## 10. 后续演进
+
+1. **严格成分平均版**：A 股也抓一级行业成分股逐只分类再平均（最忠实原文，数据量大）。
+2. **恒生一级指数直取**：若找到可用行情源，港股改用一级指数代理（更快、更稳）。
+3. **轮动时序图 + 告警**：领涨板块顶背驰 / 弱板块转强（`delta` 由负转正）时推提醒。
+4. **数据源下沉**：抓取全部走仓库数据层 + 缓存，彻底规避直连限流。
