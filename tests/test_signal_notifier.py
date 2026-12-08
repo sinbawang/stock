@@ -111,6 +111,22 @@ def test_event_key_dedupes_repeated_invalidations_on_same_signal() -> None:
     assert event_key(first) == event_key(second)
 
 
+def test_event_key_dedupes_reanchored_confirmed_by_forming_at() -> None:
+    """1m 窗口重基：同一类二卖换锚点且 confirmed_at 后漂，但 forming_at 稳定 → 只推一次。"""
+    first = SignalEvent(
+        "03690", "美团", "1m", "sell2like", "类二卖", "sell", "confirmed", "确认",
+        "2026-12-07T10:40:00", 64.85,
+        forming_at="2026-12-07T10:40:00", confirmed_at="2026-12-07T10:40:00",
+    )
+    second = SignalEvent(
+        "03690", "美团", "1m", "sell2like", "类二卖", "sell", "confirmed", "确认",
+        "2026-12-07T10:30:00", 64.7,
+        forming_at="2026-12-07T10:40:00", confirmed_at="2026-12-07T11:02:00",
+    )
+    # 锚点时间（10:40 vs 10:30）与 confirmed_at（10:40 vs 11:02）都漂了，但 forming_at 一致
+    assert event_key(first) == event_key(second)
+
+
 def test_format_event_line_for_invalidated_uses_signal_time_on_main_line() -> None:
     event = next(e for e in extract_signal_events(_tech_payload()) if e.point == "sell2")
     line = _format_event_line(event)
@@ -494,6 +510,14 @@ def test_build_signal_card_renders_forming_and_confirmed_times_with_prices() -> 
     assert "确认 4.26 @ 2026-08-05 14:05" in content
     # 预备态信号只有 forming 一组，不渲染确认段
     assert "检出 4.59 @ 2026-08-06 10:15" in content
+
+
+def test_build_signal_card_shows_observed_data_time_from_generated_at() -> None:
+    """卡片并列展示「数据 HH:MM」= tech.json generated_at（北京），消除 confirmed_at 回填的穿越误解。"""
+    payload = _tech_payload_with_event_fields()
+    payload["generated_at"] = "2026-12-07T06:03:00+00:00"  # 14:03 北京
+    content = build_signal_card(extract_signal_events(payload), title="买卖点")["card"]["elements"][0]["text"]["content"]
+    assert "数据 14:03" in content
 
 
 def test_build_signal_card_omits_snapshot_line_for_legacy_payload() -> None:

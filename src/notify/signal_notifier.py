@@ -59,6 +59,7 @@ class SignalEvent:
     invalidated_premise: str = ""
     ma_direction: str = ""
     div_type: str = ""
+    observed_at: str = ""
 
 
 def _coerce_float(value: Any) -> Optional[float]:
@@ -174,6 +175,7 @@ def _event_from_point(
     *,
     ma_direction: str = "",
     div_type: str = "",
+    observed_at: str = "",
 ) -> Optional[SignalEvent]:
     if not isinstance(raw, dict):
         return None
@@ -233,6 +235,7 @@ def _event_from_point(
         invalidated_premise=str(raw.get("invalidated_premise") or ""),
         ma_direction=ma_direction,
         div_type=div_type,
+        observed_at=observed_at,
     )
 
 
@@ -256,6 +259,10 @@ def extract_signal_events(
     timeframe = str(tech_payload.get("timeframe") or summary.get("timeframe") or "")
     direction = str(ma_direction_30m if ma_direction_30m is not None else summary.get("ma_direction") or "").strip()
     div_type = str(summary.get("div_type") or "").strip()
+    # 发射/数据时刻：tech.json 的 generated_at 即「这份快照（也就是检出本信号的那一轮分析）
+    # 跑批的时刻」。类二 confirmed_at 是回填的结构 K 线时间，可能比发射时刻早数十分钟，
+    # 在卡片上并列展示这个数据时刻，消除「时间戳穿越」的误解。
+    observed_at = _format_generated_at(tech_payload.get("generated_at"))
 
     events: list[SignalEvent] = []
     seen: set[str] = set()
@@ -269,6 +276,7 @@ def extract_signal_events(
             default_lifecycle,
             ma_direction=direction,
             div_type=div_type,
+            observed_at=observed_at,
         )
         if event is None:
             return
@@ -337,15 +345,18 @@ def collect_signal_events_from_reports(
 
 
 def event_key(event: SignalEvent) -> str:
-    """去重键：同一标的/周期/方向/点类型/锚点时间/生命周期只通知一次。
+    """去重键：同一标的/周期/方向/点类型/**形成时间**/生命周期只通知一次。
 
-    生命周期纳入键，使「预备」「确认」「失效」各推送一次；失效事件仍使用买卖点
-    自身时间（``event.time``）作为时间分量，避免同一买卖点仅因 ``invalidated_at``
-    重写而重复推送。
+    身份时间分量用 ``forming_at``（缺失时回退锚点 ``time``），与 ``signal_state`` 投影
+    ``_id = symbol|timeframe|point|forming_at`` 对齐：1m 窗口每轮重基会让同一逻辑信号换锚点、
+    甚至把回填的 ``confirmed_at`` 往后漂（实测 10:40→11:02），但 ``forming_at`` 稳定，因此
+    「同一信号同一生命周期」只推一次，避免重锚 / confirmed_at 漂移造成的重复确认推送。
+    生命周期纳入键，使「预备」「确认」「失效」各推送一次。
     """
 
+    anchor = event.forming_at or event.time
     return "|".join(
-        (event.symbol, event.timeframe, event.direction, event.point, event.time, event.lifecycle)
+        (event.symbol, event.timeframe, event.direction, event.point, anchor, event.lifecycle)
     )
 
 
@@ -488,6 +499,15 @@ def _format_lifecycle_snapshot(event: SignalEvent) -> str:
     return " → ".join(parts)
 
 
+def _observed_hhmm(observed_at: str) -> str:
+    """从 ``_format_generated_at`` 结果（``YYYY-MM-DD HH:MM`` [+08:00]）取 ``HH:MM``。"""
+
+    text = str(observed_at or "").strip()
+    if len(text) >= 16 and text[10] == " ":
+        return text[11:16]
+    return ""
+
+
 def _format_event_line(event: SignalEvent) -> str:
     emoji = DIRECTION_EMOJI.get(event.direction, "🔵")
     name = event.name or event.symbol
@@ -507,6 +527,13 @@ def _format_event_line(event: SignalEvent) -> str:
         f"｜**{event.lifecycle_label}**·{event.point_label}{price}{tail}{tail_suffix}"
     )
     snapshot = _format_lifecycle_snapshot(event)
+    # 发射/数据时刻：类二 confirmed_at 是回填的结构 K 线时间，可能比真正检出早数十分钟
+    # （实测 1m 段确认滞后 56/75 min）。并列展示「数据 HH:MM」= 本信号被检出那一轮的跑批时刻，
+    # 让「结构确认 13:26 · 数据 14:03」一眼可辨，消除「时间戳穿越」的误解。
+    observed = _observed_hhmm(event.observed_at)
+    if observed:
+        data_tag = f"数据 {observed}"
+        snapshot = f"{snapshot} · {data_tag}" if snapshot else data_tag
     # 六字段另起一行缩进展示，避免把主行拉得过长（飞书 lark_md 支持换行）。
     return f"{main}\n　　{snapshot}" if snapshot else main
 
