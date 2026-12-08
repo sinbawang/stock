@@ -36,6 +36,7 @@ from refresh_holdings_publish_to_cloudbase import (
     DEFAULT_KLINE_CACHE_POINTER_PATH,
     DEFAULT_KLINE_CACHE_SOURCE_DIR,
     DEFAULT_SYNC_KLINE_SCRIPT,
+    compute_sector_strength,
     rebuild_publish_bundle,
     regenerate_holdings,
     sync_kline_cache_restore,
@@ -535,6 +536,9 @@ def _run_publish_refresh(
         kline_cache_pointer_path=str(DEFAULT_KLINE_CACHE_POINTER_PATH),
         kline_cache_clean_target_before_restore=False,
         kline_cache_restore_use_cli_download=False,
+        # 板块强弱（第106课）：小程序 EOD 也现算（盘中请求在上面已 reroute，不会走到这里）。
+        sector_strength=True,
+        sector_strength_feishu=False,
     )
     regeneration_result: dict[str, Any] | None = None
     stage_seconds: dict[str, float] = {}
@@ -554,6 +558,11 @@ def _run_publish_refresh(
         regenerate_started = time.perf_counter()
         regeneration_result = regenerate_holdings(args)
         stage_seconds["regenerate_seconds"] = round(time.perf_counter() - regenerate_started, 2)
+    # 板块强弱：regenerate 之后、build/upload 之前，非致命；算出的 JSON 由
+    # upload_publish_bundle 携带进发布包（与自动 EOD 口径一致）。
+    sector_started = time.perf_counter()
+    compute_sector_strength(args)
+    stage_seconds["sector_strength_seconds"] = round(time.perf_counter() - sector_started, 2)
     publish_started = time.perf_counter()
     result = _publish_build_and_upload(args)
     stage_seconds["build_upload_seconds"] = round(time.perf_counter() - publish_started, 2)
