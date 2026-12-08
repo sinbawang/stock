@@ -8,16 +8,22 @@
 
 数据源说明
 ---------
-本骨架直连东财公开行情 JSON（``push2`` / ``push2his``）。生产容器内可稳定运行；
-从受限 / 境外 IP 直连可能被东财临时限流（现象：``RemoteDisconnected`` / 带编号子域名被拒）。
-正式接入时建议：优先复用仓库现有数据层（``chanlun.data.kline_fetcher`` / 本地日线缓存），
-板块日线随 EOD 日线刷新顺带缓存，增量开销≈0；本脚本抓取逻辑集中在 ``_EastmoneyClient``，便于替换。
+行情直连东财公开 JSON（``push2`` / ``push2his``），但已做 EOD 级加固：
+
+- **本地缓存 + 增量**：板块/成分日线落在 ``${STOCK_LOCAL_STORE_ROOT}/sector/kline``
+  （回退 ``reports/_meta/sector_kline_cache``），每天只回抓最近 ~12 天补最新一根；
+- **限速 / 限请求量 / bound 总时长**：见 ``_EastmoneyClient``（默认 90s、320 次请求）；
+- **失败降级**：东财单主机被拒时轮换编号主机；港股再降级腾讯日线（``kline_fetcher``）；
+  仍失败则直接用本地缓存；
+- **失败不写空**：A股/港股任一段本次为空（或成功条数低于阈值）时保留上一次好数据并标记
+  ``segments.<seg>.stale``；两段都失败则不落盘，原 JSON 不变。
 
 用法
 ----
     python scripts/run_sector_strength.py                 # 跑全量, 打印 + 写 JSON
     python scripts/run_sector_strength.py --feishu        # 额外推飞书（需 FEISHU_WEBHOOK_URL）
     python scripts/run_sector_strength.py --no-hk         # 只跑 A 股（港股较慢）
+    python scripts/run_sector_strength.py --time-budget 45 --max-requests 200
 """
 
 from __future__ import annotations
@@ -27,15 +33,23 @@ import json
 import os
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from chanlun.data.local_bar_store import (  # noqa: E402
+    apply_retention_limit,
+    infer_incremental_start,
+    load_local_rows,
+    merge_rows,
+    upsert_local_rows,
+)
 from sector_strength.classify import classify_with_delta  # noqa: E402
 from sector_strength.config import (  # noqa: E402
     A_HELD_SECTOR_HINTS,
@@ -49,12 +63,68 @@ from storage_layout import REPORTS_META_DIR  # noqa: E402
 
 DEFAULT_OUT = REPORTS_META_DIR / "sector_strength.json"
 KLINE_START = "20250101"
+INCREMENTAL_OVERLAP_DAYS = 12
+MIN_CLOSES = 60
+
+# 每段最少成功条数：低于此值视为「本次抓取失败」，保留上一次的好数据，绝不覆盖。
+MIN_A_SHARE_ROWS = 10
+MIN_HK_ROWS = 4
+# 覆盖率低于该比例仍算成功，但标记 degraded（前端提示样本不完整）。
+DEGRADED_COVERAGE = 0.7
+
+DEFAULT_TIME_BUDGET_SECONDS = 90.0
+DEFAULT_MAX_REQUESTS = 320
+MIN_REQUEST_INTERVAL_SECONDS = 0.12
+
+BEIJING_TZ = ZoneInfo("Asia/Shanghai")
+QUOTE_HOSTS = ("push2.eastmoney.com", "82.push2.eastmoney.com")
+KLINE_HOSTS = (
+    "push2his.eastmoney.com",
+    "1.push2his.eastmoney.com",
+    "7.push2his.eastmoney.com",
+    "23.push2his.eastmoney.com",
+)
+A_CACHE_MARKET = "SECTOR_A"
+HK_CACHE_MARKET = "SECTOR_HK"
+
+
+def sector_cache_root() -> Path:
+    """板块日线的本地增量缓存目录。
+
+    跟随 ``STOCK_LOCAL_STORE_ROOT``（随 CloudBase 备份/恢复的持久卷）放 ``sector/kline``，
+    避免隔夜缩容重启后每次都全量重抓；未配置时退化到 ``reports/_meta``（临时目录，仅本进程有效）。
+    """
+    root = os.getenv("STOCK_LOCAL_STORE_ROOT", "").strip()
+    if root:
+        base = Path(root).expanduser()
+        if not base.is_absolute():
+            base = ROOT / base
+        return base / "sector" / "kline"
+    return REPORTS_META_DIR / "sector_kline_cache"
+
+
+def _now_beijing_iso() -> str:
+    """统一用北京时间（+08:00）落盘，避免容器 UTC 时区显示错位。"""
+    return datetime.now(BEIJING_TZ).isoformat(timespec="seconds")
 
 
 class _EastmoneyClient:
-    """集中封装东财行情抓取；替换数据源只需改这里。"""
+    """集中封装东财行情抓取；替换数据源只需改这里。
 
-    def __init__(self) -> None:
+    加固点：
+    - **限请求量**：``max_requests`` 计数所有 HTTP 尝试（含重试），到上限即停；
+    - **bound 总时长**：``time_budget_seconds`` 到点即停（``budget_exhausted`` 置位），
+      上层把没抓完的段视为失败并保留上一次的好数据；
+    - **限速**：任意两次请求间隔 >= ``MIN_REQUEST_INTERVAL_SECONDS``；
+    - **多主机降级**：单个东财子域被拒时轮换编号主机重试。
+    """
+
+    def __init__(
+        self,
+        *,
+        time_budget_seconds: float | None = DEFAULT_TIME_BUDGET_SECONDS,
+        max_requests: int | None = DEFAULT_MAX_REQUESTS,
+    ) -> None:
         import requests  # 延迟导入
 
         # 容器内通常无需代理；受限环境下系统代理可能拦截东财，故忽略 env 代理。
@@ -64,24 +134,63 @@ class _EastmoneyClient:
         self._s = requests.Session()
         self._s.trust_env = False
         self._s.headers.update({"User-Agent": "Mozilla/5.0"})
+        self.max_requests = int(max_requests) if max_requests else None
+        self.time_budget_seconds = float(time_budget_seconds) if time_budget_seconds else None
+        self._deadline = (
+            time.monotonic() + self.time_budget_seconds if self.time_budget_seconds else None
+        )
+        self._last_request_at = 0.0
+        self.requests_made = 0
+        self.budget_exhausted = False
+        self.stop_reason: str | None = None
 
-    def _get(self, url: str, params: dict, tries: int = 4) -> dict | None:
-        for _ in range(tries):
-            try:
-                return self._s.get(url, params=params, timeout=15).json()
-            except Exception:  # noqa: BLE001 - 网络抖动重试
-                time.sleep(0.5)
+    # ---- 预算 / 限速 ----
+    def _budget_hit(self) -> bool:
+        if self.budget_exhausted:
+            return True
+        if self.max_requests is not None and self.requests_made >= self.max_requests:
+            self.budget_exhausted = True
+            self.stop_reason = self.stop_reason or "max_requests"
+            return True
+        if self._deadline is not None and time.monotonic() >= self._deadline:
+            self.budget_exhausted = True
+            self.stop_reason = self.stop_reason or "time_budget"
+            return True
+        return False
+
+    def _throttle(self) -> None:
+        elapsed = time.monotonic() - self._last_request_at
+        if elapsed < MIN_REQUEST_INTERVAL_SECONDS:
+            time.sleep(MIN_REQUEST_INTERVAL_SECONDS - elapsed)
+        self._last_request_at = time.monotonic()
+
+    def _get(self, path: str, params: dict, hosts: tuple[str, ...], rounds: int = 2) -> dict | None:
+        """按主机列表轮换请求；返回首个可解析的 JSON（``data`` 为空也返回）。"""
+        for _round in range(max(1, rounds)):
+            for host in hosts:
+                if self._budget_hit():
+                    return None
+                self._throttle()
+                self.requests_made += 1
+                try:
+                    resp = self._s.get(f"https://{host}{path}", params=params, timeout=10)
+                    payload = resp.json()
+                    if isinstance(payload, dict):
+                        return payload
+                except Exception:  # noqa: BLE001 - 网络抖动 / 限流，换主机重试
+                    continue
         return None
 
     def industry_boards(self) -> list[tuple[str, str]]:
         """东财行业板块列表 -> [(bk_code, name)]。"""
         out: list[tuple[str, str]] = []
         pn = 1
-        while True:
+        while pn <= 6:
             j = self._get(
-                "https://push2.eastmoney.com/api/qt/clist/get",
+                "/api/qt/clist/get",
                 {"pn": pn, "pz": 100, "po": 1, "np": 1, "fltt": 2, "invt": 2, "fid": "f3",
                  "fs": "m:90 t:2 f:!50", "fields": "f12,f14"},
+                QUOTE_HOSTS,
             )
             diff = ((j or {}).get("data") or {}).get("diff") or []
             if not diff:
@@ -90,41 +199,174 @@ class _EastmoneyClient:
             if len(diff) < 100:
                 break
             pn += 1
-            time.sleep(0.2)
         return out
 
-    def daily_closes(self, secid: str, beg: str = KLINE_START) -> tuple[list[float], float]:
-        """日线收盘序列 + 当日涨跌%。"""
+    def daily_bars(self, secid: str, beg: str = KLINE_START) -> list[dict]:
+        """日线 OHLCV（东财 ``kline/get``）；失败返回空列表。"""
         j = self._get(
-            "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+            "/api/qt/stock/kline/get",
             {"secid": secid, "klt": 101, "fqt": 1, "beg": beg, "end": "20991231",
-             "fields1": "f1", "fields2": "f51,f53,f59"},
+             "fields1": "f1", "fields2": "f51,f52,f53,f54,f55,f56,f59"},
+            KLINE_HOSTS,
         )
-        kl = ((j or {}).get("data") or {}).get("klines") or []
-        closes = [float(x.split(",")[1]) for x in kl]
-        chg = float(kl[-1].split(",")[2]) if kl and len(kl[-1].split(",")) > 2 else float("nan")
-        return closes, chg
+        klines = ((j or {}).get("data") or {}).get("klines") or []
+        rows: list[dict] = []
+        for raw in klines:
+            parts = str(raw).split(",")
+            if len(parts) < 6:
+                continue
+            try:
+                rows.append(
+                    {
+                        "ts": parts[0],
+                        "open": float(parts[1]),
+                        "close": float(parts[2]),
+                        "high": float(parts[3]),
+                        "low": float(parts[4]),
+                        "volume": int(float(parts[5] or 0)),
+                    }
+                )
+            except (TypeError, ValueError):
+                continue
+        return rows
 
-    def hk_industry(self, code: str) -> str | None:
+    def hk_quote_info(self, code: str) -> tuple[str | None, str | None]:
+        """一次请求同时取港股名称 + 二级行业，省一半请求量。"""
         j = self._get(
-            "https://push2.eastmoney.com/api/qt/stock/get",
+            "/api/qt/stock/get",
             {"secid": f"116.{code}", "fields": "f58,f127", "fltt": 2, "invt": 2},
+            QUOTE_HOSTS,
         )
-        return ((j or {}).get("data") or {}).get("f127")
-
-    def hk_name(self, code: str) -> str | None:
-        j = self._get(
-            "https://push2.eastmoney.com/api/qt/stock/get",
-            {"secid": f"116.{code}", "fields": "f58", "fltt": 2, "invt": 2},
-        )
-        return ((j or {}).get("data") or {}).get("f58")
+        data = (j or {}).get("data") or {}
+        return data.get("f58"), data.get("f127")
 
 
 def _is_held(name: str, hints: tuple[str, ...]) -> bool:
     return any(h in name or name in h for h in hints)
 
 
-def compute_a_share(client: _EastmoneyClient) -> list[dict]:
+def _pct_change(closes: list[float]) -> float | None:
+    """由最后两根收盘算当日涨跌%（缓存命中时也能给出 chg）。"""
+    if len(closes) < 2 or not closes[-2]:
+        return None
+    return round((closes[-1] / closes[-2] - 1) * 100, 2)
+
+
+def _beg_dates(local_rows: list[dict]) -> tuple[str, str]:
+    """返回 (东财紧凑式 YYYYMMDD, 腾讯/通用 YYYY-MM-DD) 的增量起点。"""
+    if not local_rows:
+        return KLINE_START, f"{KLINE_START[:4]}-{KLINE_START[4:6]}-{KLINE_START[6:]}"
+    start = infer_incremental_start(
+        str(local_rows[-1]["ts"]), "day", overlap_bars=INCREMENTAL_OVERLAP_DAYS
+    )
+    return start.replace("-", ""), start
+
+
+def _tencent_daily(hk_code: str, start: str) -> list[dict]:
+    """港股日线降级源（腾讯）。东财被限流时仍能补齐。"""
+    from chanlun.data.kline_fetcher import fetch_kline
+
+    return fetch_kline(f"hk{hk_code}", start=start, interval="day", limit=800)
+
+
+def _load_series(
+    client: "_EastmoneyClient",
+    *,
+    cache_key: str,
+    market: str,
+    secid: str | None = None,
+    hk_code: str | None = None,
+) -> tuple[list[dict], str]:
+    """本地缓存 + 增量抓取。
+
+    缓存策略：读本地日线 -> 只回抓最近 ``INCREMENTAL_OVERLAP_DAYS`` 天（每天通常就 1 根）
+    -> 合并去重落盘。抓取失败时：港股降级腾讯；仍失败则直接用本地缓存（不写空）。
+    返回 ``(rows, source)``，``source ∈ {eastmoney, tencent, cache, none}``。
+    """
+    local_rows = load_local_rows(cache_key, market, "day", root=sector_cache_root())
+    beg_compact, beg_dash = _beg_dates(local_rows)
+    remote: list[dict] = []
+    source = "eastmoney"
+    if secid:
+        remote = client.daily_bars(secid, beg=beg_compact)
+    if not remote and hk_code:
+        try:
+            remote = _tencent_daily(hk_code, beg_dash)
+            source = "tencent"
+        except Exception:  # noqa: BLE001 - 降级源也失败则退回缓存
+            remote = []
+    if remote:
+        try:
+            merged, _stats, _path = upsert_local_rows(
+                cache_key, market, "day", remote, root=sector_cache_root()
+            )
+            return merged, source
+        except Exception:  # noqa: BLE001 - 缓存写失败不影响本次计算
+            merged, _stats = merge_rows(local_rows, remote)
+            return apply_retention_limit(merged, "day"), source
+    if local_rows:
+        return local_rows, "cache"
+    return [], "none"
+
+
+def _hk_info_cache_path() -> Path:
+    return sector_cache_root() / "hk_industry.json"
+
+
+def _load_hk_info_cache() -> dict[str, dict]:
+    path = _hk_info_cache_path()
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001 - 缓存损坏按空处理
+        return {}
+
+
+def _save_hk_info_cache(cache: dict[str, dict]) -> None:
+    if not cache:
+        return
+    try:
+        path = _hk_info_cache_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001 - 名称/行业缓存非关键
+        pass
+
+
+def _segment_meta(
+    *,
+    as_of: str | None,
+    stale: bool,
+    count: int,
+    expected: int,
+    attempted: int = 0,
+    failed: int = 0,
+    sources: dict | None = None,
+    extra: dict | None = None,
+) -> dict:
+    coverage = round(count / expected, 2) if expected else 0.0
+    meta = {
+        "as_of": as_of,
+        "stale": bool(stale),
+        "count": int(count),
+        "expected": int(expected),
+        "attempted": int(attempted),
+        "failed": int(failed),
+        "coverage": coverage,
+        "degraded": bool(expected) and coverage < DEGRADED_COVERAGE,
+        "sources": dict(sources or {}),
+    }
+    if extra:
+        meta.update(extra)
+    return meta
+
+
+def compute_a_share(client: "_EastmoneyClient") -> tuple[list[dict], dict]:
+    """A 股一级代表板块分类，返回 ``(rows, meta)``。"""
     boards = client.industry_boards()
     picked: dict[str, tuple[str, str]] = {}
     for code, name in boards:
@@ -133,68 +375,173 @@ def compute_a_share(client: _EastmoneyClient) -> list[dict]:
                 picked[kw] = (code, name)
                 break
     rows: list[dict] = []
+    sources: Counter[str] = Counter()
+    last_dates: list[str] = []
+    attempted = 0
+    failed = 0
     for _kw, (code, name) in picked.items():
-        closes, chg = client.daily_closes(f"90.{code}")
-        if len(closes) < 60:
+        if client.budget_exhausted:
+            break
+        attempted += 1
+        bars, source = _load_series(
+            client, cache_key=code, market=A_CACHE_MARKET, secid=f"90.{code}"
+        )
+        sources[source] += 1
+        closes = [b["close"] for b in bars]
+        if len(closes) < MIN_CLOSES:
+            failed += 1
             continue
+        last_dates.append(str(bars[-1]["ts"]))
         cls, delta = classify_with_delta(closes, lookback=5)
-        rows.append({"sector": name, "cls": cls, "delta": delta, "chg": chg,
+        rows.append({"sector": name, "cls": cls, "delta": delta, "chg": _pct_change(closes),
                      "held": _is_held(name, A_HELD_SECTOR_HINTS)})
-        time.sleep(0.12)
-    rows.sort(key=lambda r: (-r["cls"], -r["delta"], -r["chg"]))
-    return rows
+    rows.sort(key=lambda r: (-r["cls"], -r["delta"], -(r["chg"] if r["chg"] is not None else -999)))
+    meta = _segment_meta(
+        as_of=None,
+        stale=False,
+        count=len(rows),
+        expected=len(picked),
+        attempted=attempted,
+        failed=failed,
+        sources=dict(sources),
+        extra={"budget_exhausted": client.budget_exhausted, "stop_reason": client.stop_reason,
+               "data_as_of": max(last_dates) if last_dates else None},
+    )
+    return rows, meta
 
 
-def compute_hk(client: _EastmoneyClient, universe: tuple[str, ...]) -> tuple[list[dict], list[dict]]:
+def compute_hk(
+    client: "_EastmoneyClient", universe: tuple[str, ...]
+) -> tuple[list[dict], list[dict], dict]:
+    """港股成分分类 -> 恒生一级，返回 ``(rows, holdings, meta)``。"""
     by_l1: dict[str, list[int]] = defaultdict(list)
     held_flag: dict[str, bool] = defaultdict(bool)
     holdings: list[dict] = []
+    sources: Counter[str] = Counter()
+    info_cache = _load_hk_info_cache()
+    last_dates: list[str] = []
+    attempted = 0
+    failed = 0
+    classified = 0
     for code in dict.fromkeys(universe):
-        industry = client.hk_industry(code)
-        closes, chg = client.daily_closes(f"116.{code}")
-        if not industry or len(closes) < 60:
-            time.sleep(0.1)
+        if client.budget_exhausted:
+            break
+        attempted += 1
+        cached_info = info_cache.get(code) or {}
+        name = cached_info.get("name")
+        industry = cached_info.get("industry")
+        fresh_name, fresh_industry = client.hk_quote_info(code)
+        if fresh_name:
+            name = fresh_name
+        if fresh_industry:
+            industry = fresh_industry
+        if name or industry:
+            info_cache[code] = {"name": name, "industry": industry}
+        bars, source = _load_series(
+            client, cache_key=code, market=HK_CACHE_MARKET, secid=f"116.{code}", hk_code=code
+        )
+        sources[source] += 1
+        closes = [b["close"] for b in bars]
+        if not industry or len(closes) < MIN_CLOSES:
+            failed += 1
             continue
+        last_dates.append(str(bars[-1]["ts"]))
         cls, _ = classify_with_delta(closes, lookback=5)
         l1 = hk_sector_of(industry)
         by_l1[l1].append(cls)
+        classified += 1
         if code in HK_HELD_SYMBOLS:
             held_flag[l1] = True
-            holdings.append({"symbol": code, "name": client.hk_name(code) or code,
-                             "industry": industry, "sector": l1, "cls": cls, "chg": chg})
-        time.sleep(0.1)
+            holdings.append({"symbol": code, "name": name or code,
+                             "industry": industry, "sector": l1, "cls": cls,
+                             "chg": _pct_change(closes)})
+    _save_hk_info_cache(info_cache)
     rows = [{"sector": l1, "strength": round(sum(v) / len(v), 2), "n": len(v),
              "held": l1 in HK_HELD_SECTORS or held_flag[l1]}
             for l1, v in by_l1.items()]
     rows.sort(key=lambda r: -r["strength"])
     holdings.sort(key=lambda r: -r["cls"])
-    return rows, holdings
+    meta = _segment_meta(
+        as_of=None,
+        stale=False,
+        count=len(rows),
+        expected=len(universe),
+        attempted=attempted,
+        failed=failed,
+        sources=dict(sources),
+        extra={
+            "members": classified,
+            "budget_exhausted": client.budget_exhausted,
+            "stop_reason": client.stop_reason,
+            "data_as_of": max(last_dates) if last_dates else None,
+        },
+    )
+    return rows, holdings, meta
 
 
-def build_payload(a_rows: list[dict], hk_rows: list[dict], hk_holdings: list[dict]) -> dict:
+def build_payload(
+    a_rows: list[dict],
+    hk_rows: list[dict],
+    hk_holdings: list[dict],
+    *,
+    segments: dict | None = None,
+    warnings: list[str] | None = None,
+) -> dict:
     return {
-        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "generated_at": _now_beijing_iso(),
+        "timezone": "Asia/Shanghai",
         "method": {"mas": [5, 13, 21, 34, 55, 89, 144, 233], "class_range": [1, 9],
                    "a_share": "东财行业指数代理(一级代表)", "hk": "成分股类别平均->恒生一级"},
+        "segments": segments or {},
+        "warnings": list(warnings or []),
         "a_share": a_rows,
         "hk": hk_rows,
         "hk_holdings": hk_holdings,
     }
 
 
+def _short_time(value: str | None) -> str:
+    """统一显示成北京时间 ``YYYY-MM-DD HH:MM``（带偏移的历史值会先换算）。"""
+    text = str(value or '').strip()
+    if not text:
+        return ''
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return text.replace("T", " ")[:16]
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(BEIJING_TZ)
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+def _segment_label(meta: dict) -> str:
+    if not meta:
+        return ""
+    as_of = _short_time(meta.get("as_of"))
+    stale = "（上次数据）" if meta.get("stale") and as_of else ""
+    degraded = "（样本不全）" if meta.get("degraded") and as_of else ""
+    return f"  [{as_of}{stale}{degraded}]" if as_of else ("  [本次无数据]" if meta.get("stale") else "")
+
+
 def render_text(payload: dict) -> str:
-    lines = [f"【缠论板块强弱】{payload['generated_at'][:16]}  (类别1-9越强, Δ=相对5日前)"]
-    lines.append("— A股一级板块 —")
+    lines = [f"【缠论板块强弱】{_short_time(payload.get('generated_at'))} 北京时间  (类别1-9越强, Δ=相对5日前)"]
+    for warning in payload.get("warnings") or []:
+        lines.append(f"  [!] {warning}")
+    lines.append("— A股一级板块 —" + _segment_label((payload.get("segments") or {}).get("a_share") or {}))
     for r in payload["a_share"]:
-        lines.append(f"  第{r['cls']}类 Δ{r['delta']:+d} {r['chg']:+5.2f}% {r['sector']}"
+        chg = r.get("chg")
+        chg_text = f"{chg:+5.2f}%" if isinstance(chg, (int, float)) else "  --  "
+        lines.append(f"  第{r['cls']}类 Δ{r['delta']:+d} {chg_text} {r['sector']}"
                      + ("  ★持仓" if r["held"] else ""))
-    lines.append("— 港股恒生一级板块 —")
+    lines.append("— 港股恒生一级板块 —" + _segment_label((payload.get("segments") or {}).get("hk") or {}))
     for r in payload["hk"]:
         lines.append(f"  {r['strength']:>4} n={r['n']} {r['sector']}" + ("  ★持仓" if r["held"] else ""))
     if payload["hk_holdings"]:
         lines.append("— 港股持仓个股 —")
         for h in payload["hk_holdings"]:
-            lines.append(f"  第{h['cls']}类 {h['chg']:+5.2f}% {h['symbol']} {h['name']} [{h['sector']}]")
+            chg = h.get("chg")
+            chg_text = f"{chg:+5.2f}%" if isinstance(chg, (int, float)) else "  --  "
+            lines.append(f"  第{h['cls']}类 {chg_text} {h['symbol']} {h['name']} [{h['sector']}]")
     return "\n".join(lines)
 
 
@@ -221,21 +568,169 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no-a-share", action="store_true", help="跳过 A 股")
     p.add_argument("--no-hk", action="store_true", help="跳过港股")
     p.add_argument("--feishu", action="store_true", help="推送飞书（需 FEISHU_WEBHOOK_URL）")
+    p.add_argument("--time-budget", type=float, default=DEFAULT_TIME_BUDGET_SECONDS,
+                   help=f"抓取总时长上限（秒），默认 {DEFAULT_TIME_BUDGET_SECONDS:.0f}")
+    p.add_argument("--max-requests", type=int, default=DEFAULT_MAX_REQUESTS,
+                   help=f"HTTP 请求次数上限，默认 {DEFAULT_MAX_REQUESTS}")
     return p.parse_args()
 
 
-def run(out_path, *, do_a_share: bool = True, do_hk: bool = True, feishu: bool = False) -> dict:
-    """计算板块强弱并写入 ``out_path``（JSON），返回 payload。供 EOD 管道直接调用。"""
-    client = _EastmoneyClient()
-    a_rows = compute_a_share(client) if do_a_share else []
-    hk_rows: list[dict] = []
-    hk_holdings: list[dict] = []
-    if do_hk:
-        hk_rows, hk_holdings = compute_hk(client, HK_DEFAULT_UNIVERSE)
-    payload = build_payload(a_rows, hk_rows, hk_holdings)
+def _load_previous(out: Path) -> dict | None:
+    if not out.exists():
+        return None
+    try:
+        # utf-8-sig：兼容被外部工具写成带 BOM 的旧文件
+        data = json.loads(out.read_text(encoding="utf-8-sig"))
+    except Exception:  # noqa: BLE001 - 旧文件损坏按无历史处理
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _prev_rows(previous: dict | None, key: str) -> list[dict]:
+    rows = (previous or {}).get(key)
+    return list(rows) if isinstance(rows, list) else []
+
+
+def _prev_meta(previous: dict | None, key: str) -> dict:
+    segments = (previous or {}).get("segments") or {}
+    meta = segments.get(key)
+    if isinstance(meta, dict) and meta.get("as_of"):
+        return dict(meta)
+    rows = _prev_rows(previous, key)
+    if rows:
+        return {"as_of": (previous or {}).get("generated_at"), "stale": False,
+                "count": len(rows), "expected": len(rows)}
+    return {}
+
+
+def _carried_meta(prev_meta: dict, rows: list[dict], fresh_meta: dict, reason: str) -> dict:
+    """本次抓取失败时，用上一次的 as_of/coverage 构造 stale 段元信息。"""
+    return _segment_meta(
+        as_of=prev_meta.get("as_of"),
+        stale=True,
+        count=len(rows),
+        expected=int(prev_meta.get("expected") or len(rows) or 0),
+        attempted=int(fresh_meta.get("attempted") or 0),
+        failed=int(fresh_meta.get("failed") or 0),
+        sources=prev_meta.get("sources") or {},
+        extra={
+            "degraded": bool(prev_meta.get("degraded")),
+            "reason": reason,
+            "data_as_of": prev_meta.get("data_as_of"),
+        },
+    )
+
+
+def _write_atomic(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def run(
+    out_path,
+    *,
+    do_a_share: bool = True,
+    do_hk: bool = True,
+    feishu: bool = False,
+    time_budget_seconds: float | None = DEFAULT_TIME_BUDGET_SECONDS,
+    max_requests: int | None = DEFAULT_MAX_REQUESTS,
+) -> dict:
+    """计算板块强弱并写入 ``out_path``（JSON），返回 payload。供 EOD 管道直接调用。
+
+    **失败不写空**：A股/港股任一段本次抓取为空（或成功条数低于阈值）时，保留该段上一次
+    的好数据并标记 ``segments.<seg>.stale = true``；两段都失败则不落盘，原文件保持不变。
+    """
     out = Path(out_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    previous = _load_previous(out)
+    prev_segments = (previous or {}).get("segments") or {}
+    client = _EastmoneyClient(
+        time_budget_seconds=time_budget_seconds, max_requests=max_requests
+    )
+    warnings: list[str] = []
+    segments: dict[str, dict] = {}
+    a_fresh = False
+    hk_fresh = False
+
+    # 默认先继承上一次的数据；本次成功才替换。
+    a_rows = _prev_rows(previous, "a_share")
+    hk_rows = _prev_rows(previous, "hk")
+    hk_holdings = _prev_rows(previous, "hk_holdings")
+
+    if do_a_share:
+        try:
+            a_new, a_meta = compute_a_share(client)
+        except Exception as exc:  # noqa: BLE001 - 单段失败不阻断另一段
+            a_new, a_meta = [], {"attempted": 0, "failed": 0, "expected": 0,
+                                 "reason": f"exception: {exc}"}
+            print(f"a_share_fetch_warning={exc}", flush=True)
+        if len(a_new) >= MIN_A_SHARE_ROWS:
+            a_rows = a_new
+            a_fresh = True
+            a_meta.update(as_of=_now_beijing_iso(), stale=False)
+            segments["a_share"] = a_meta
+        else:
+            prev_meta = _prev_meta(previous, "a_share")
+            reason = a_meta.get("stop_reason") or a_meta.get("reason") or "fetch_empty"
+            segments["a_share"] = _carried_meta(prev_meta, a_rows, a_meta, reason)
+            if a_rows:
+                warnings.append(
+                    f"A股板块本次仅取到 {len(a_new)} 条（阈值 {MIN_A_SHARE_ROWS}），"
+                    f"已保留上次数据 {_short_time(prev_meta.get('as_of')) or '未知'}。"
+                )
+            else:
+                warnings.append("A股板块本次未取到数据，且无历史数据可保留。")
+    else:
+        segments["a_share"] = dict(prev_segments.get("a_share") or _prev_meta(previous, "a_share"))
+
+    if do_hk:
+        try:
+            hk_new, holdings_new, hk_meta = compute_hk(client, HK_DEFAULT_UNIVERSE)
+        except Exception as exc:  # noqa: BLE001 - 单段失败不阻断另一段
+            hk_new, holdings_new = [], []
+            hk_meta = {"attempted": 0, "failed": 0, "expected": 0,
+                       "reason": f"exception: {exc}"}
+            print(f"hk_fetch_warning={exc}", flush=True)
+        if len(hk_new) >= MIN_HK_ROWS:
+            hk_rows = hk_new
+            hk_holdings = holdings_new
+            hk_fresh = True
+            hk_meta.update(as_of=_now_beijing_iso(), stale=False)
+            segments["hk"] = hk_meta
+        else:
+            prev_meta = _prev_meta(previous, "hk")
+            reason = hk_meta.get("stop_reason") or hk_meta.get("reason") or "fetch_empty"
+            segments["hk"] = _carried_meta(prev_meta, hk_rows, hk_meta, reason)
+            if hk_rows:
+                warnings.append(
+                    f"港股板块本次仅取到 {len(hk_new)} 个一级（阈值 {MIN_HK_ROWS}），"
+                    f"已保留上次数据 {_short_time(prev_meta.get('as_of')) or '未知'}。"
+                )
+            else:
+                warnings.append("港股板块本次未取到数据，且无历史数据可保留。")
+    else:
+        segments["hk"] = dict(prev_segments.get("hk") or _prev_meta(previous, "hk"))
+
+    # 只有本次真的取到至少一段新数据才落盘；两段都失败时保持原文件不变。
+    has_fresh_data = a_fresh or hk_fresh
+    if not has_fresh_data:
+        warnings.append("本次 A股/港股均未取到有效数据，已跳过落盘（原文件保持不变）。")
+        print("sector_strength_skipped_write=no_valid_segment", flush=True)
+        if previous:
+            retained = dict(previous)
+            retained["warnings"] = list(previous.get("warnings") or []) + warnings
+            return retained
+        return build_payload([], [], [], segments=segments, warnings=warnings)
+
+    payload = build_payload(a_rows, hk_rows, hk_holdings, segments=segments, warnings=warnings)
+    payload["persisted"] = True
+    _write_atomic(out, payload)
+    print(
+        f"sector_strength rows a_share={len(a_rows)} hk={len(hk_rows)} "
+        f"requests={client.requests_made} stop={client.stop_reason or '-'}",
+        flush=True,
+    )
     if feishu:
         maybe_push_feishu(render_text(payload))
     return payload
@@ -249,9 +744,14 @@ def main() -> int:
         do_a_share=not args.no_a_share,
         do_hk=not args.no_hk,
         feishu=args.feishu,
+        time_budget_seconds=args.time_budget,
+        max_requests=args.max_requests,
     )
     print(render_text(payload))
-    print(f"\nwrote {args.out}  (用时 {time.perf_counter() - t0:.1f}s)")
+    if payload.get("persisted"):
+        print(f"\nwrote {args.out}  (用时 {time.perf_counter() - t0:.1f}s)")
+    else:
+        print(f"\n未落盘（保留原文件） {args.out}  (用时 {time.perf_counter() - t0:.1f}s)")
     return 0
 
 

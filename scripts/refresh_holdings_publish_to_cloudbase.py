@@ -192,6 +192,18 @@ def parse_args() -> argparse.Namespace:
         help="板块强弱计算后额外推一张飞书卡片（需 FEISHU_WEBHOOK_URL）。",
     )
     parser.add_argument(
+        "--sector-strength-time-budget",
+        type=float,
+        default=90.0,
+        help="板块强弱外部行情抓取的总时长上限（秒），默认 90；到点即停并保留上一次好数据。",
+    )
+    parser.add_argument(
+        "--sector-strength-max-requests",
+        type=int,
+        default=320,
+        help="板块强弱外部行情抓取的请求次数上限，默认 320。",
+    )
+    parser.add_argument(
         "--notify-state-file",
         default=None,
         help="失效通知去重状态文件；缺省 data/_meta/notify_state.json",
@@ -712,6 +724,9 @@ def compute_sector_strength(args: argparse.Namespace) -> None:
 
     非致命：外部行情抓取失败 / 限流都只打告警，绝不阻断发布。只在自动 EOD / CLI 走 ``main``
     的路径计算；小程序 EOD 不现算，仅由 ``stage_sector_strength_into_bundle`` 携带最近一次结果。
+
+    加固：``run`` 内部用本地日线缓存做增量、限速、限请求量并有总时长上限（默认 90s）；
+    任一段抓取失败时会保留上一次的好数据，不会用空结果覆盖。
     """
     if not bool(getattr(args, "sector_strength", True)):
         return
@@ -724,6 +739,10 @@ def compute_sector_strength(args: argparse.Namespace) -> None:
             do_a_share=True,
             do_hk=True,
             feishu=bool(getattr(args, "sector_strength_feishu", False)),
+            time_budget_seconds=float(
+                getattr(args, "sector_strength_time_budget", 90.0) or 90.0
+            ),
+            max_requests=int(getattr(args, "sector_strength_max_requests", 320) or 320),
         )
         print(f"sector_strength_computed={out}", flush=True)
     except Exception as exc:  # noqa: BLE001 - 板块强弱不阻断发布
