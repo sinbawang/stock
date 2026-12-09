@@ -327,6 +327,11 @@ $$
 | 飞书 | `notify_signals.py` + 去重状态 | 默认 `max_age_days=0`：预备按 `forming_at`、确认按 `confirmed_at`、失效按 `invalidated_at` 只看当天；EOD 调度命令带 `--notify-invalidated` 只补推失效且不设窗口 |
 | 信号质量（理论胜率） | `signal_state` 历史台账 | 一信号一行，含已失效 / 已结算样本；只追加，不回写 |
 
+飞书去重键同时使用 `forming_at` 与锚点 `time`（`event_identity_keys`）：1m 实盘中
+`forming_at` 会随锚点笔反向延伸而前移（002555 实测同一锚点 10:43 的 `forming_at`
+10:51→10:52→…→10:59），换锚时锚点 `time` 也会后移；任一身份命中即视为同一逻辑信号，
+避免同一确认点被反复推送。
+
 **真实实例（2026-11-30 → 12-01）**：`00175 1m buy3`，`forming_at=confirmed_at=15:23`、锚点 15:03/13.11，
 台账 `created_at=11-30 17:41`，`12-01 09:41` 以 12.95 重回中枢失效（`third_class_reentered_zs`），
 `settle_return_pct=-1.56%`。该点是旧 theory 段链的伪段产物（同向相邻段 + 跳笔），收盘后 EOD

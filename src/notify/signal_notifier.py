@@ -344,20 +344,42 @@ def collect_signal_events_from_reports(
     return events
 
 
-def event_key(event: SignalEvent) -> str:
-    """去重键：同一标的/周期/方向/点类型/**形成时间**/生命周期只通知一次。
-
-    身份时间分量用 ``forming_at``（缺失时回退锚点 ``time``），与 ``signal_state`` 投影
-    ``_id = symbol|timeframe|point|forming_at`` 对齐：1m 窗口每轮重基会让同一逻辑信号换锚点、
-    甚至把回填的 ``confirmed_at`` 往后漂（实测 10:40→11:02），但 ``forming_at`` 稳定，因此
-    「同一信号同一生命周期」只推一次，避免重锚 / confirmed_at 漂移造成的重复确认推送。
-    生命周期纳入键，使「预备」「确认」「失效」各推送一次。
-    """
-
-    anchor = event.forming_at or event.time
+def _event_key_for_anchor(event: SignalEvent, anchor: str) -> str:
     return "|".join(
         (event.symbol, event.timeframe, event.direction, event.point, anchor, event.lifecycle)
     )
+
+
+def event_key(event: SignalEvent) -> str:
+    """主去重键：同一标的/周期/方向/点类型/**形成时间**/生命周期只通知一次。
+
+    身份时间分量用 ``forming_at``（缺失时回退锚点 ``time``），与 ``signal_state`` 投影
+    ``_id = symbol|timeframe|point|forming_at`` 对齐。
+    生命周期纳入键，使「预备」「确认」「失效」各推送一次。
+    """
+
+    return _event_key_for_anchor(event, event.forming_at or event.time)
+
+
+def event_identity_keys(event: SignalEvent) -> tuple[str, ...]:
+    """同一逻辑信号的全部去重身份键（``forming_at`` + 锚点 ``time`` 各一）。
+
+    实盘 1m 上两个时间分量都会各自漂移，单用任何一个都会漏去重：
+
+    - ``forming_at`` 前移：锚点笔的确认时刻会随反向笔延伸而向后走
+      （002555 实测 10:51→10:52→…→10:59），而锚点 K 线时间稳定在 10:43；
+    - 锚点 ``time`` 后移：窗口重基/换锚时锚点时间会变，而 ``forming_at`` 稳定
+      （03690 类二卖实测 10:40→10:30）。
+
+    因此任一身份命中即视为同一逻辑信号；只有两个分量同时换新才算新信号。
+    """
+
+    keys = [event_key(event)]
+    if event.time:
+        time_key = _event_key_for_anchor(event, event.time)
+        if time_key not in keys:
+            keys.append(time_key)
+    return tuple(keys)
 
 
 def _today_in_timezone(timezone: str = DEFAULT_SIGNAL_TIMEZONE) -> date:
@@ -658,10 +680,10 @@ def notify_new_signals(
     new_events: list[SignalEvent] = []
     seen: set[str] = set()
     for event in events:
-        key = event_key(event)
-        if key in sent or key in seen:
+        identity_keys = event_identity_keys(event)
+        if any(key in sent or key in seen for key in identity_keys):
             continue
-        seen.add(key)
+        seen.update(identity_keys)
         new_events.append(event)
 
     if dry_run:
@@ -674,7 +696,10 @@ def notify_new_signals(
         )
 
     if new_events:
-        merged = sent_keys + [event_key(event) for event in new_events]
+        new_keys = [
+            key for event in new_events for key in event_identity_keys(event)
+        ]
+        merged = sent_keys + new_keys
         state["sent_keys"] = merged[-max_state_keys:]
         state["updated_at"] = datetime.now().isoformat(timespec="seconds")
         save_state(state_path, state)

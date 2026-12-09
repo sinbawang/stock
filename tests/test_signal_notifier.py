@@ -14,6 +14,7 @@ from notify.signal_notifier import (
     build_signal_card,
     collect_signal_events_from_reports,
     event_freshness_date,
+    event_identity_keys,
     event_key,
     extract_signal_events,
     filter_fresh_events,
@@ -125,6 +126,48 @@ def test_event_key_dedupes_reanchored_confirmed_by_forming_at() -> None:
     )
     # 锚点时间（10:40 vs 10:30）与 confirmed_at（10:40 vs 11:02）都漂了，但 forming_at 一致
     assert event_key(first) == event_key(second)
+
+
+def test_event_identity_keys_dedupes_drifting_forming_at_with_stable_anchor_time() -> None:
+    """1m 实盘：锚点 K 线时间稳定、forming_at 随反向笔延伸前移 → 仍是同一信号。"""
+    first = SignalEvent(
+        "002555", "三七互娱", "1m", "buy3", "三买", "buy", "confirmed", "确认",
+        "2026-12-09T10:43:00", 14.19,
+        forming_at="2026-12-09T10:51:00", confirmed_at="2026-12-09T10:51:00",
+    )
+    second = SignalEvent(
+        "002555", "三七互娱", "1m", "buy3", "三买", "buy", "confirmed", "确认",
+        "2026-12-09T10:43:00", 14.19,
+        forming_at="2026-12-09T10:59:00", confirmed_at="2026-12-09T10:59:00",
+    )
+    # forming_at 漂移导致主键不同，但锚点时间相同 → 身份键有交集。
+    assert event_key(first) != event_key(second)
+    assert set(event_identity_keys(first)) & set(event_identity_keys(second))
+
+
+def test_notify_dedupes_confirmed_when_forming_at_drifts(tmp_path: Path) -> None:
+    """同一锚点的 1m 三买确认在 forming_at 漂移后不再重复推送。"""
+    state = tmp_path / "state.json"
+    sent: list = []
+
+    def fake_sender(payload, **kwargs):
+        sent.append(payload)
+        return {"code": 0}
+
+    first = SignalEvent(
+        "002555", "三七互娱", "1m", "buy3", "三买", "buy", "confirmed", "确认",
+        "2026-12-09T10:43:00", 14.19,
+        forming_at="2026-12-09T10:51:00", confirmed_at="2026-12-09T10:51:00",
+    )
+    second = SignalEvent(
+        "002555", "三七互娱", "1m", "buy3", "三买", "buy", "confirmed", "确认",
+        "2026-12-09T10:43:00", 14.19,
+        forming_at="2026-12-09T10:54:00", confirmed_at="2026-12-09T10:54:00",
+    )
+
+    assert len(notify_new_signals([first], state_path=state, sender=fake_sender)) == 1
+    assert notify_new_signals([second], state_path=state, sender=fake_sender) == []
+    assert len(sent) == 1
 
 
 def test_format_event_line_for_invalidated_uses_signal_time_on_main_line() -> None:
