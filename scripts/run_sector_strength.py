@@ -63,6 +63,7 @@ from sector_strength.history import (  # noqa: E402
     HISTORY_WINDOW,
     build_segment_history,
     mean_points,
+    trim_segment,
 )
 from storage_layout import REPORTS_META_DIR  # noqa: E402
 
@@ -699,8 +700,9 @@ def run(
     prev_history = (previous or {}).get("history") or {}
     a_history = prev_history.get("a_share") if isinstance(prev_history, dict) else None
     hk_history = prev_history.get("hk") if isinstance(prev_history, dict) else None
-    a_history = a_history if isinstance(a_history, dict) else _empty_history_segment()
-    hk_history = hk_history if isinstance(hk_history, dict) else _empty_history_segment()
+    # 统一截到当前窗口：旧文件若按更大的 window 生成，也不会和 payload 的 window 打架。
+    a_history = trim_segment(a_history, HISTORY_WINDOW)
+    hk_history = trim_segment(hk_history, HISTORY_WINDOW)
 
     if do_a_share:
         try:

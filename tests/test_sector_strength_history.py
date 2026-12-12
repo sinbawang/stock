@@ -19,6 +19,7 @@ from sector_strength.history import (  # noqa: E402
     build_segment_history,
     last_value,
     mean_points,
+    trim_segment,
 )
 
 
@@ -91,3 +92,20 @@ def test_build_history_shape() -> None:
     assert payload["a_share"]["series"][0]["last"] == 7
     assert payload["hk"]["series"][0]["last"] == pytest.approx(6.5)
     assert payload["a_share"]["dates"] == ["2026-12-02"]
+
+
+def test_trim_segment_cuts_old_window_in_alignment() -> None:
+    dates = [f"2026-11-{day:02d}" for day in range(1, 31)]
+    segment = {
+        "dates": dates,
+        "series": [
+            {"sector": "银行", "held": True, "last": 30, "values": list(range(30))}
+        ],
+    }
+    trimmed = trim_segment(segment, 10)
+    assert trimmed["dates"] == dates[-10:]
+    assert trimmed["series"][0]["values"] == list(range(20, 30))
+    assert trimmed["series"][0]["sector"] == "银行"
+
+    assert trim_segment(None) == {"dates": [], "series": []}
+    assert trim_segment({"dates": [], "series": []}, 10) == {"dates": [], "series": []}

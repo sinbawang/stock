@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -287,3 +288,48 @@ def test_run_refreshes_history_when_segment_fresh(monkeypatch, tmp_path):
     }
     # 港股段本次失败 -> 沿用上一次时序
     assert payload["history"]["hk"]["series"][0]["sector"] == "prev"
+
+
+def test_held_hints_cover_eastmoney_appliance_names():
+    hints = module.A_HELD_SECTOR_HINTS
+    # 东财行业面板对格力有「家电行业」「白色家电」两种叫法，都必须算持仓。
+    assert module._is_held("家电行业", hints) is True
+    assert module._is_held("白色家电", hints) is True
+    assert module._is_held("银行", hints) is True
+    assert module._is_held("煤炭开采", hints) is False
+
+
+def test_run_trims_carried_history_to_current_window(monkeypatch, tmp_path):
+    out = tmp_path / "sector_strength.json"
+    dates = [(date(2026, 10, 1) + timedelta(days=index)).isoformat() for index in range(60)]
+    long_history = {
+        "window": 60,
+        "a_share": {
+            "dates": dates,
+            "series": [
+                {"sector": "prev", "held": False, "last": 59, "values": list(range(60))}
+            ],
+        },
+        "hk": {"dates": [], "series": []},
+    }
+    _write_previous(out, _rows(12, 4), _rows(5, 5), history=long_history)
+    monkeypatch.setattr(module, "_EastmoneyClient", _FakeClient)
+    monkeypatch.setattr(module, "compute_a_share", lambda client: ([], _empty_meta(), []))
+    monkeypatch.setattr(
+        module,
+        "compute_hk",
+        lambda client, universe: (
+            _rows(6, 6, "H"),
+            [],
+            {"attempted": 6, "failed": 0, "expected": 6, "sources": {"eastmoney": 6}},
+            [{"sector": "H0", "held": False, "points": {"2026-12-09": 6}}],
+        ),
+    )
+
+    payload = module.run(out, do_a_share=True, do_hk=True)
+
+    carried = payload["history"]["a_share"]
+    assert len(carried["dates"]) == module.HISTORY_WINDOW
+    assert carried["dates"][-1] == dates[-1]
+    assert carried["series"][0]["values"] == list(range(60))[-module.HISTORY_WINDOW :]
+    assert payload["history"]["window"] == module.HISTORY_WINDOW

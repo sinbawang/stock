@@ -15,7 +15,7 @@
 输出结构（写进 ``sector_strength.json`` 的 ``history``）::
 
     {
-      "window": 60,
+      "window": 30,
       "a_share": {
         "dates": ["2026-09-15", ..., "2026-12-12"],
         "series": [{"sector": "半导体", "held": true, "last": 7,
@@ -32,8 +32,9 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Iterable, Mapping, Sequence
 
-# 默认回看 60 个交易日（约 3 个自然月）：足够看出轮动次序，又不至于线条挤成一团。
-HISTORY_WINDOW = 60
+# 回看 30 个交易日（约 1 个半月）：前端只展示「近5日 / 近1月(22 交易日)」，
+# 多存几天做缓冲，避免节假日 / 停牌导致近1月短于 22 根。
+HISTORY_WINDOW = 30
 
 
 def build_date_axis(
@@ -140,3 +141,22 @@ def build_history(
         "a_share": build_segment_history(a_share_entries, window=window),
         "hk": build_segment_history(hk_entries, window=window),
     }
+
+
+def trim_segment(segment: Mapping[str, object] | None, window: int = HISTORY_WINDOW) -> dict:
+    """把已有段（例如上一次落盘的时序）截到当前窗口长度。
+
+    沿用旧数据时使用：即使旧文件按更大的 window 生成，也不会让新 payload 的
+    ``window`` 与实际长度不符。``dates`` 与每条 ``values`` 同步截尾，保持对齐。
+    """
+    if not isinstance(segment, Mapping):
+        return {"dates": [], "series": []}
+    size = max(1, int(window))
+    dates = [str(day) for day in (segment.get("dates") or [])][-size:]
+    series: list[dict] = []
+    for row in segment.get("series") or []:
+        if not isinstance(row, Mapping):
+            continue
+        values = list(row.get("values") or [])[-size:]
+        series.append({**dict(row), "values": values})
+    return {"dates": dates, "series": series}

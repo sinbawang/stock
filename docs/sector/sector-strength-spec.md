@@ -92,16 +92,16 @@ tests/
   "a_share": [{"sector": "半导体", "cls": 4, "delta": -1, "chg": 3.83, "held": true}, ...],
   "hk":      [{"sector": "资讯科技", "strength": 3.2, "n": 6, "held": true}, ...],
   "hk_holdings": [{"symbol": "00981", "name": "中芯国际", "industry": "半导体", "sector": "资讯科技", "cls": 4, "chg": 0.87}, ...],
-  "history": {"window": 60, "a_share": {"dates": [], "series": []}, "hk": {"dates": [], "series": []}}  // 轮动时序，见下
+  "history": {"window": 30, "a_share": {"dates": [], "series": []}, "hk": {"dates": [], "series": []}}  // 轮动时序，见下
 }
 ```
 
 - `cls`：当日类别 1–9；`delta`：相对 5 日前的类别变化（轮动方向）；`chg`：当日涨跌%（取不到时为 `null`）；`held`：是否含持仓。
-- `history`：**轮动时序**（默认回看 `window=60` 个交易日）。
+- `history`：**轮动时序**（回看 `window=30` 个交易日，前端只展示其中「近5日 / 近1月(22 根)」）。
   ```jsonc
   "history": {
-    "window": 60,
-    "a_share": {"dates": ["2026-09-15", "...", "2026-12-12"],
+    "window": 30,
+    "a_share": {"dates": ["2026-11-03", "...", "2026-12-12"],
                  "series": [{"sector": "半导体", "held": true, "last": 7,
                              "values": [4, 5, null, 6, "..."]}]},
     "hk":      {"dates": ["..."], "series": [{"sector": "资讯科技", "held": true, "last": 6.5, "values": ["..."]}]}
@@ -109,7 +109,7 @@ tests/
   ```
   `values` 与 `dates` **等长**，某板块当日缺数据为 `null`（前端折线断开，不插值）；
   `series` 按 `last` 降序（当日最强者在前）。A股值是当日 `cls`；港股值是「成分股当日类别平均」。
-  时序随段继承：某段本次抓取失败时 `history.<seg>` 沿用上一次，绝不写空。
+  时序随段继承：某段本次抓取失败时 `history.<seg>` 沿用上一次（并截到当前 `window`），绝不写空。
 - `segments.<seg>`：分段元信息。`as_of` = 该段数据的生成时间；`stale=true` 表示本次抓取失败、**沿用上一次的好数据**；
   `data_as_of` = 该段所有序列里最后一根 K 线的日期；`degraded=true` 表示覆盖率低于 70%（样本不全）。
 - `warnings`：给前端 / 飞书展示的不完整提示（例如「A股板块本次仅取到 3 条，已保留上次数据 …」）。
@@ -142,12 +142,16 @@ tests/
 - **小程序**：`pages/sectorStrength` 读发布包里的 `sector_strength.json`，显示排行 + 持仓高亮；
   `generated_at` 与各段 `as_of` 按**北京时间**展示并标注；**某段为空时整段隐藏**，
   用 `warnings` / `segments.<seg>.stale` 给出「本次未取到 / 上次数据」的不完整提示。
-- **轮动时序图**（已实现，第106课核心用法）：把各一级板块的类别按日叠成折线，看轮动次序与节奏。
+- **轮动时序图**（已实现，第106课核心用法）：把各一级板块的类别叠成折线，看轮动次序与节奏。
   - **后端**：`compute_a_share` / `compute_hk` 逐根回算 `classify_series`（与当日 `cls` 同口径），
     经 [`src/sector_strength/history.py`](../../src/sector_strength/history.py) 对齐公共日期轴，
     写进 `sector_strength.json` 的 `history`（港股按成分股当日类别平均）；
-  - **前端**：`pages/sectorStrength` 用 Canvas 画两组折线（A股 / 港股），默认「前 6 强 + 全部持仓」，
-    可切「仅持仓」；持仓线加粗、图例标 ★；缺口断线不插值。
+  - **前端**（`pages/sectorStrength` + 横屏全屏页 `pages/sectorRotation`）：
+    - 时间窗：**近5日 / 近1月** 两档切换；
+    - 范围：**前6强+持仓**（A股 / 港股各一张图）或 **全部持仓 A+H**（合并一张图，含所有 A/H 持仓板块）；
+    - **图例可点选多选**：点一下隐藏/显示该板块，颜色不跳变，至少保留一条；选满自动回到「全部」；
+    - 持仓线加粗、图例标 ★；缺口断线不插值；
+    - 点图表 / 「横屏全屏」进入 `pageOrientation: landscape` 的全屏页（左边两张图或一张大图 + 右边可滚动图例）。
   - 注意：这是**折线图**，不是缠论 K 线结构图，不适用 `.github/instructions/chanlun-chart.instructions.md` 的蜡烛/笔/中枢规范。
 
 ## 9. 运行耗时
