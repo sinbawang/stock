@@ -1651,7 +1651,8 @@ def analyze_chanlun_signals(
             forming_candidates.append(("buy_2", buy2_anchor))
     buy3_signal_bi: Bi | None = None
     buy3_hold_bi: Bi | None = None
-    # 三买锚点段（anchor_segment）= 回试段（hold 段）；confirmed_at 取其段级确认时刻。
+    # 三买锚点段（anchor_segment）= 回试段（hold 段）；confirmed 需锚点段已确认（spec §2.8.1）。
+    # confirmed_at 取其段级确认时刻。
     buy3_hold_seg: Segment | None = None
     if current_zs and latest_up:
         if use_segment_divergence and segments:
@@ -1660,7 +1661,7 @@ def analyze_chanlun_signals(
                 hold_bi = _bi_by_id(hold_seg.end_bi_id, bis) or _bi_by_id(hold_seg.start_bi_id, bis)
                 if hold_bi is not None:
                     buy3_hold_bi = hold_bi
-                    if latest_up.bi_id > hold_bi.bi_id:
+                    if hold_seg.is_confirmed and latest_up.bi_id > hold_bi.bi_id:
                         buy3_signal_bi = hold_bi
                         buy3_hold_seg = hold_seg
                         buy_points.append("buy_3")
@@ -1699,7 +1700,8 @@ def analyze_chanlun_signals(
             forming_candidates.append(("sell_2", sell2_anchor))
     sell3_signal_bi: Bi | None = None
     sell3_hold_bi: Bi | None = None
-    # 三卖锚点段（anchor_segment）= 反抽段（hold 段）；confirmed_at 取其段级确认时刻。
+    # 三卖锚点段（anchor_segment）= 反抽段（hold 段）；confirmed 需锚点段已确认（spec §2.8.1）。
+    # confirmed_at 取其段级确认时刻。
     sell3_hold_seg: Segment | None = None
     if current_zs and latest_down:
         if use_segment_divergence and segments:
@@ -1708,7 +1710,7 @@ def analyze_chanlun_signals(
                 hold_bi = _bi_by_id(hold_seg.end_bi_id, bis) or _bi_by_id(hold_seg.start_bi_id, bis)
                 if hold_bi is not None:
                     sell3_hold_bi = hold_bi
-                    if latest_down.bi_id > hold_bi.bi_id:
+                    if hold_seg.is_confirmed and latest_down.bi_id > hold_bi.bi_id:
                         sell3_signal_bi = hold_bi
                         sell3_hold_seg = hold_seg
                         sell_points.append("sell_3")

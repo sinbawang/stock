@@ -3815,6 +3815,94 @@ def test_build_signal_summary_fields_includes_invalidated_points_with_previous_f
     assert without_prev["invalidated_points"] == []
 
 
+def test_analyze_chanlun_signals_buy3_segment_hold_unconfirmed_only_emits_forming() -> None:
+    """BS4 三买对齐 §2.8：hold 段未确认时只能 forming，不得 confirmed。"""
+    current_zs = _segment_zhongshu(1, entering_segment_id=8, exit_segment_id=9, zs_low=10.0, zs_high=10.8)
+    segments = [
+        _segment(10, BiDirection.UP, high=11.6, low=10.9, start_day=20),
+        _segment(11, BiDirection.DOWN, high=11.3, low=11.0, start_day=22, is_confirmed=False),
+    ]
+    bis = [
+        _bi(102, BiDirection.UP, high=11.6, low=10.9, day=20),
+        _bi(112, BiDirection.DOWN, high=11.3, low=11.0, day=22),
+        _bi(113, BiDirection.UP, high=11.5, low=11.1, day=23, is_confirmed=False),
+    ]
+
+    signals = analyze_chanlun_signals([], bis, [current_zs], [], segments=segments)
+
+    assert "buy_3" not in signals["buy_points"]
+    payload = next(p for p in signals["signal_points"] if p["point"] == "buy3")
+    assert payload["lifecycle_state"] == "forming"
+    assert payload["active"] is False
+    assert payload["signal_bi_id"] == 112
+
+
+def test_analyze_chanlun_signals_buy3_segment_hold_confirmed_emits_confirmed() -> None:
+    """BS4 三买对齐 §2.8：hold 段确认后才可进入 confirmed。"""
+    current_zs = _segment_zhongshu(1, entering_segment_id=8, exit_segment_id=9, zs_low=10.0, zs_high=10.8)
+    segments = [
+        _segment(10, BiDirection.UP, high=11.6, low=10.9, start_day=20),
+        _segment(11, BiDirection.DOWN, high=11.3, low=11.0, start_day=22, is_confirmed=True),
+    ]
+    bis = [
+        _bi(102, BiDirection.UP, high=11.6, low=10.9, day=20),
+        _bi(112, BiDirection.DOWN, high=11.3, low=11.0, day=22),
+        _bi(113, BiDirection.UP, high=11.5, low=11.1, day=23, is_confirmed=False),
+    ]
+
+    signals = analyze_chanlun_signals([], bis, [current_zs], [], segments=segments)
+
+    assert "buy_3" in signals["buy_points"]
+    payload = next(p for p in signals["signal_points"] if p["point"] == "buy3")
+    assert payload["lifecycle_state"] == "confirmed"
+    assert payload["active"] is True
+    assert payload["signal_bi_id"] == 112
+
+
+def test_analyze_chanlun_signals_sell3_segment_hold_unconfirmed_only_emits_forming() -> None:
+    """BS4 三卖对齐 §2.8：hold 段未确认时只能 forming，不得 confirmed。"""
+    current_zs = _segment_zhongshu(1, entering_segment_id=8, exit_segment_id=9, zs_low=10.0, zs_high=10.8)
+    segments = [
+        _segment(10, BiDirection.DOWN, high=10.4, low=9.4, start_day=1),
+        _segment(11, BiDirection.UP, high=9.8, low=9.5, start_day=3, is_confirmed=False),
+    ]
+    bis = [
+        _bi(102, BiDirection.DOWN, high=10.4, low=9.4, day=1),
+        _bi(112, BiDirection.UP, high=9.8, low=9.5, day=3),
+        _bi(113, BiDirection.DOWN, high=9.7, low=9.3, day=4, is_confirmed=False),
+    ]
+
+    signals = analyze_chanlun_signals([], bis, [current_zs], [], segments=segments)
+
+    assert "sell_3" not in signals["sell_points"]
+    payload = next(p for p in signals["signal_points"] if p["point"] == "sell3")
+    assert payload["lifecycle_state"] == "forming"
+    assert payload["active"] is False
+    assert payload["signal_bi_id"] == 112
+
+
+def test_analyze_chanlun_signals_sell3_segment_hold_confirmed_emits_confirmed() -> None:
+    """BS4 三卖对齐 §2.8：hold 段确认后才可进入 confirmed。"""
+    current_zs = _segment_zhongshu(1, entering_segment_id=8, exit_segment_id=9, zs_low=10.0, zs_high=10.8)
+    segments = [
+        _segment(10, BiDirection.DOWN, high=10.4, low=9.4, start_day=1),
+        _segment(11, BiDirection.UP, high=9.8, low=9.5, start_day=3, is_confirmed=True),
+    ]
+    bis = [
+        _bi(102, BiDirection.DOWN, high=10.4, low=9.4, day=1),
+        _bi(112, BiDirection.UP, high=9.8, low=9.5, day=3),
+        _bi(113, BiDirection.DOWN, high=9.7, low=9.3, day=4, is_confirmed=False),
+    ]
+
+    signals = analyze_chanlun_signals([], bis, [current_zs], [], segments=segments)
+
+    assert "sell_3" in signals["sell_points"]
+    payload = next(p for p in signals["signal_points"] if p["point"] == "sell3")
+    assert payload["lifecycle_state"] == "confirmed"
+    assert payload["active"] is True
+    assert payload["signal_bi_id"] == 112
+
+
 def test_analyze_chanlun_signals_flags_third_buy_after_leave_zs_and_pullback_holds_upper_edge() -> None:
     """BS4 三买正例：向上离开中枢 + 首次回抽不重回中枢上沿之下 -> buy_3。"""
     current_zs = _zhongshu(3, zs_low=10.0, zs_high=10.8, day=20)
