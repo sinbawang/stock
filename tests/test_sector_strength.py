@@ -16,6 +16,7 @@ from sector_strength.classify import (  # noqa: E402
     MAX_CLASS,
     MIN_CLASS,
     classify_closes,
+    classify_series,
     classify_with_delta,
     sector_strength,
 )
@@ -74,6 +75,25 @@ def test_classify_with_delta_zero_when_history_too_short() -> None:
 def test_sector_strength_is_member_average() -> None:
     assert sector_strength([9, 8, 7]) == pytest.approx(8.0)
     assert sector_strength([1]) == 1.0
+
+
+def test_classify_series_matches_daily_classification() -> None:
+    closes = [100 + i for i in range(300)]
+    series = classify_series(closes, window=30)
+    assert len(series) == 30
+    # 序列最后一点必须等于当日排行用的 cls（同口径）
+    assert series[-1] == classify_closes(closes, -1)
+    assert series == [classify_closes(closes, -30 + i) for i in range(30)]
+
+
+def test_classify_series_window_longer_than_history_returns_all() -> None:
+    closes = [10.0, 11.0, 12.0]
+    assert len(classify_series(closes, window=60)) == 3
+
+
+def test_classify_series_rejects_empty() -> None:
+    with pytest.raises(ValueError):
+        classify_series([], window=10)
 
 
 def test_empty_inputs_raise() -> None:

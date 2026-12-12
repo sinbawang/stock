@@ -50,7 +50,7 @@ from chanlun.data.local_bar_store import (  # noqa: E402
     merge_rows,
     upsert_local_rows,
 )
-from sector_strength.classify import classify_with_delta  # noqa: E402
+from sector_strength.classify import classify_series, classify_with_delta  # noqa: E402
 from sector_strength.config import (  # noqa: E402
     A_HELD_SECTOR_HINTS,
     A_LEVEL1_KEYWORDS,
@@ -58,6 +58,11 @@ from sector_strength.config import (  # noqa: E402
     HK_HELD_SECTORS,
     HK_HELD_SYMBOLS,
     hk_sector_of,
+)
+from sector_strength.history import (  # noqa: E402
+    HISTORY_WINDOW,
+    build_segment_history,
+    mean_points,
 )
 from storage_layout import REPORTS_META_DIR  # noqa: E402
 
@@ -365,8 +370,17 @@ def _segment_meta(
     return meta
 
 
-def compute_a_share(client: "_EastmoneyClient") -> tuple[list[dict], dict]:
-    """A 股一级代表板块分类，返回 ``(rows, meta)``。"""
+def _history_points(bars: list[dict], closes: list[float]) -> dict[str, int]:
+    """把 ``classify_series`` 的类别序列按 K 线日期落成 ``{YYYY-MM-DD: cls}``。"""
+    series = classify_series(closes, window=HISTORY_WINDOW)
+    tail = bars[-len(series):]
+    return {str(bar["ts"])[:10]: cls for bar, cls in zip(tail, series)}
+
+
+def compute_a_share(
+    client: "_EastmoneyClient",
+) -> tuple[list[dict], dict, list[dict]]:
+    """A 股一级代表板块分类，返回 ``(rows, meta, history_entries)``。"""
     boards = client.industry_boards()
     picked: dict[str, tuple[str, str]] = {}
     for code, name in boards:
@@ -375,6 +389,7 @@ def compute_a_share(client: "_EastmoneyClient") -> tuple[list[dict], dict]:
                 picked[kw] = (code, name)
                 break
     rows: list[dict] = []
+    history_entries: list[dict] = []
     sources: Counter[str] = Counter()
     last_dates: list[str] = []
     attempted = 0
@@ -393,8 +408,12 @@ def compute_a_share(client: "_EastmoneyClient") -> tuple[list[dict], dict]:
             continue
         last_dates.append(str(bars[-1]["ts"]))
         cls, delta = classify_with_delta(closes, lookback=5)
+        held = _is_held(name, A_HELD_SECTOR_HINTS)
         rows.append({"sector": name, "cls": cls, "delta": delta, "chg": _pct_change(closes),
-                     "held": _is_held(name, A_HELD_SECTOR_HINTS)})
+                     "held": held})
+        history_entries.append(
+            {"sector": name, "held": held, "points": _history_points(bars, closes)}
+        )
     rows.sort(key=lambda r: (-r["cls"], -r["delta"], -(r["chg"] if r["chg"] is not None else -999)))
     meta = _segment_meta(
         as_of=None,
@@ -407,14 +426,15 @@ def compute_a_share(client: "_EastmoneyClient") -> tuple[list[dict], dict]:
         extra={"budget_exhausted": client.budget_exhausted, "stop_reason": client.stop_reason,
                "data_as_of": max(last_dates) if last_dates else None},
     )
-    return rows, meta
+    return rows, meta, history_entries
 
 
 def compute_hk(
     client: "_EastmoneyClient", universe: tuple[str, ...]
-) -> tuple[list[dict], list[dict], dict]:
-    """港股成分分类 -> 恒生一级，返回 ``(rows, holdings, meta)``。"""
+) -> tuple[list[dict], list[dict], dict, list[dict]]:
+    """港股成分分类 -> 恒生一级，返回 ``(rows, holdings, meta, history_entries)``。"""
     by_l1: dict[str, list[int]] = defaultdict(list)
+    by_l1_points: dict[str, list[dict]] = defaultdict(list)
     held_flag: dict[str, bool] = defaultdict(bool)
     holdings: list[dict] = []
     sources: Counter[str] = Counter()
@@ -449,6 +469,7 @@ def compute_hk(
         cls, _ = classify_with_delta(closes, lookback=5)
         l1 = hk_sector_of(industry)
         by_l1[l1].append(cls)
+        by_l1_points[l1].append(_history_points(bars, closes))
         classified += 1
         if code in HK_HELD_SYMBOLS:
             held_flag[l1] = True
@@ -461,6 +482,14 @@ def compute_hk(
             for l1, v in by_l1.items()]
     rows.sort(key=lambda r: -r["strength"])
     holdings.sort(key=lambda r: -r["cls"])
+    history_entries = [
+        {
+            "sector": l1,
+            "held": l1 in HK_HELD_SECTORS or held_flag[l1],
+            "points": mean_points(by_l1_points[l1]),
+        }
+        for l1 in by_l1_points
+    ]
     meta = _segment_meta(
         as_of=None,
         stale=False,
@@ -476,7 +505,11 @@ def compute_hk(
             "data_as_of": max(last_dates) if last_dates else None,
         },
     )
-    return rows, holdings, meta
+    return rows, holdings, meta, history_entries
+
+
+def _empty_history_segment() -> dict:
+    return {"dates": [], "series": []}
 
 
 def build_payload(
@@ -486,6 +519,7 @@ def build_payload(
     *,
     segments: dict | None = None,
     warnings: list[str] | None = None,
+    history: dict | None = None,
 ) -> dict:
     return {
         "generated_at": _now_beijing_iso(),
@@ -497,6 +531,11 @@ def build_payload(
         "a_share": a_rows,
         "hk": hk_rows,
         "hk_holdings": hk_holdings,
+        "history": history if isinstance(history, dict) else {
+            "window": HISTORY_WINDOW,
+            "a_share": _empty_history_segment(),
+            "hk": _empty_history_segment(),
+        },
     }
 
 
@@ -657,17 +696,24 @@ def run(
     a_rows = _prev_rows(previous, "a_share")
     hk_rows = _prev_rows(previous, "hk")
     hk_holdings = _prev_rows(previous, "hk_holdings")
+    prev_history = (previous or {}).get("history") or {}
+    a_history = prev_history.get("a_share") if isinstance(prev_history, dict) else None
+    hk_history = prev_history.get("hk") if isinstance(prev_history, dict) else None
+    a_history = a_history if isinstance(a_history, dict) else _empty_history_segment()
+    hk_history = hk_history if isinstance(hk_history, dict) else _empty_history_segment()
 
     if do_a_share:
         try:
-            a_new, a_meta = compute_a_share(client)
+            a_new, a_meta, a_points = compute_a_share(client)
         except Exception as exc:  # noqa: BLE001 - 单段失败不阻断另一段
-            a_new, a_meta = [], {"attempted": 0, "failed": 0, "expected": 0,
-                                 "reason": f"exception: {exc}"}
+            a_new, a_points = [], []
+            a_meta = {"attempted": 0, "failed": 0, "expected": 0,
+                      "reason": f"exception: {exc}"}
             print(f"a_share_fetch_warning={exc}", flush=True)
         if len(a_new) >= MIN_A_SHARE_ROWS:
             a_rows = a_new
             a_fresh = True
+            a_history = build_segment_history(a_points, window=HISTORY_WINDOW)
             a_meta.update(as_of=_now_beijing_iso(), stale=False)
             segments["a_share"] = a_meta
         else:
@@ -686,9 +732,9 @@ def run(
 
     if do_hk:
         try:
-            hk_new, holdings_new, hk_meta = compute_hk(client, HK_DEFAULT_UNIVERSE)
+            hk_new, holdings_new, hk_meta, hk_points = compute_hk(client, HK_DEFAULT_UNIVERSE)
         except Exception as exc:  # noqa: BLE001 - 单段失败不阻断另一段
-            hk_new, holdings_new = [], []
+            hk_new, holdings_new, hk_points = [], [], []
             hk_meta = {"attempted": 0, "failed": 0, "expected": 0,
                        "reason": f"exception: {exc}"}
             print(f"hk_fetch_warning={exc}", flush=True)
@@ -696,6 +742,7 @@ def run(
             hk_rows = hk_new
             hk_holdings = holdings_new
             hk_fresh = True
+            hk_history = build_segment_history(hk_points, window=HISTORY_WINDOW)
             hk_meta.update(as_of=_now_beijing_iso(), stale=False)
             segments["hk"] = hk_meta
         else:
@@ -723,7 +770,14 @@ def run(
             return retained
         return build_payload([], [], [], segments=segments, warnings=warnings)
 
-    payload = build_payload(a_rows, hk_rows, hk_holdings, segments=segments, warnings=warnings)
+    payload = build_payload(
+        a_rows,
+        hk_rows,
+        hk_holdings,
+        segments=segments,
+        warnings=warnings,
+        history={"window": HISTORY_WINDOW, "a_share": a_history, "hk": hk_history},
+    )
     payload["persisted"] = True
     _write_atomic(out, payload)
     print(

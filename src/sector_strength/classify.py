@@ -82,3 +82,21 @@ def sector_strength(member_classes: Iterable[int]) -> float:
     if not values:
         raise ValueError("板块成分类别不能为空")
     return sum(values) / len(values)
+
+
+def classify_series(
+    closes: Sequence[float],
+    window: int = 60,
+    mas: Sequence[int] = FIB_MAS,
+) -> list[int]:
+    """返回最近 ``window`` 根的**类别时序**（与 ``closes`` 尾部逐根对齐）。
+
+    轮动时序图用：每个点都是「该日收盘价已站上的均线条数 + 1」，与
+    :func:`classify_closes` 完全同口径（历史不足的均线按未站上处理），
+    所以序列最后一点恒等于当日排行里的 ``cls``。
+    """
+    if closes is None or len(closes) == 0:
+        raise ValueError("closes 不能为空")
+    size = max(1, int(window))
+    start = max(0, len(closes) - size)
+    return [classify_closes(closes, idx, mas) for idx in range(start, len(closes))]
