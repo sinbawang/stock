@@ -90,6 +90,102 @@ def test_replay_state_downgrades_old_false_confirmation(monkeypatch) -> None:
     assert replay["replayed_confirmed_at"] is None
 
 
+def test_replay_state_marks_post_forming_invalidation(monkeypatch) -> None:
+    state = _state()
+    state.update(
+        {
+            "point": "buy3",
+            "relatedZsHigh": 20.94,
+            "formingAt": "2026-12-10T11:30:00",
+            "lastBarTs": "2026-12-10T13:01:00",
+        }
+    )
+    rows = [
+        {
+            "ts": "2026-12-10 11:29",
+            "open": 21,
+            "high": 21.1,
+            "low": 20.95,
+            "close": 21,
+            "volume": 1,
+        },
+        {
+            "ts": "2026-12-10 13:01",
+            "open": 20.95,
+            "high": 20.98,
+            "low": 20.88,
+            "close": 20.94,
+            "volume": 1,
+        },
+    ]
+    calls = iter(
+        [
+            {
+                "signal_points": [
+                    {
+                        "point": "buy3",
+                        "time": "2026-12-10T11:20:00",
+                        "lifecycle_state": "forming",
+                    }
+                ]
+            },
+            {
+                "signal_points": [
+                    {
+                        "point": "buy3",
+                        "time": "2026-12-10T11:20:00",
+                        "lifecycle_state": "forming",
+                    }
+                ]
+            },
+        ]
+    )
+    monkeypatch.setattr(module, "analyze_cutoff", lambda *_args, **_kwargs: next(calls))
+
+    replay = module.replay_state(state, rows, {})
+
+    assert replay["decision"] == "downgraded_invalidated"
+    assert replay["criteria_state"] == "invalidated"
+    assert replay["replayed_invalidated_at"] == "2026-12-10T13:01:00"
+    assert replay["replayed_invalidated_price"] == 20.94
+
+
+def test_replay_state_rescans_already_downgraded_forming_state() -> None:
+    state = _state()
+    state.update(
+        {
+            "relatedZsHigh": 20.94,
+            "confirmedAt": None,
+            "confirmedPrice": None,
+            "criteriaVersion": "third_class_hold_segment_v2",
+            "criteriaReplayState": "forming",
+        }
+    )
+    rows = [
+        {
+            "ts": "2026-12-10 11:29",
+            "open": 21,
+            "high": 21.1,
+            "low": 20.95,
+            "close": 21,
+            "volume": 1,
+        },
+        {
+            "ts": "2026-12-10 13:01",
+            "open": 20.95,
+            "high": 20.98,
+            "low": 20.88,
+            "close": 20.94,
+            "volume": 1,
+        },
+    ]
+
+    replay = module.replay_state(state, rows, {})
+
+    assert replay["decision"] == "downgraded_invalidated"
+    assert replay["criteria_state"] == "invalidated"
+
+
 def test_replay_state_preserves_matching_v2_confirmation(monkeypatch) -> None:
     monkeypatch.setattr(
         module,

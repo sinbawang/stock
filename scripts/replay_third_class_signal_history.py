@@ -209,6 +209,37 @@ def matching_point(
     return None
 
 
+def first_post_forming_invalidation(
+    state: dict[str, Any], rows: list[dict[str, Any]]
+) -> tuple[str, float] | None:
+    point = safe_text(state.get("point"))
+    forming_at = parse_time(state.get("formingAt") or state.get("forming_at"))
+    if forming_at is None:
+        return None
+    if point == "buy3":
+        reference = state.get("relatedZsHigh") or state.get("related_zs_high")
+    elif point == "sell3":
+        reference = state.get("relatedZsLow") or state.get("related_zs_low")
+    else:
+        return None
+    try:
+        threshold = float(reference)
+    except (TypeError, ValueError):
+        return None
+    for row in rows:
+        bar_at = parse_time(row.get("ts"))
+        if bar_at is None or bar_at <= forming_at:
+            continue
+        broken = (
+            float(row["low"]) < threshold
+            if point == "buy3"
+            else float(row["high"]) > threshold
+        )
+        if broken:
+            return bar_at.isoformat(), float(row["close"])
+    return None
+
+
 def replay_state(
     state: dict[str, Any],
     rows: list[dict[str, Any]],
@@ -238,6 +269,18 @@ def replay_state(
     if parse_time(first) > parse_time(forming_at):
         return {**base, "decision": "insufficient_history", "reason": "bar_window_starts_after_forming"}
     if not old_confirmed_at:
+        if safe_text(state.get("criteriaReplayState")) == "forming":
+            invalidation = first_post_forming_invalidation(state, rows)
+            if invalidation is not None:
+                return {
+                    **base,
+                    "decision": "downgraded_invalidated",
+                    "criteria_state": "invalidated",
+                    "replayed_confirmed_at": None,
+                    "replayed_confirmed_price": None,
+                    "replayed_invalidated_at": invalidation[0],
+                    "replayed_invalidated_price": invalidation[1],
+                }
         return {**base, "decision": "not_confirmed_before", "reason": "no_old_confirmation"}
 
     confirmed_cutoff = old_confirmed_at
@@ -282,6 +325,17 @@ def replay_state(
             "replayed_confirmed_price": point_at_latest.get("confirmed_price"),
         }
     if point_at_old and point_at_old.get("lifecycle_state") == "forming":
+        invalidation = first_post_forming_invalidation(state, rows)
+        if invalidation is not None:
+            return {
+                **base,
+                "decision": "downgraded_invalidated",
+                "criteria_state": "invalidated",
+                "replayed_confirmed_at": None,
+                "replayed_confirmed_price": None,
+                "replayed_invalidated_at": invalidation[0],
+                "replayed_invalidated_price": invalidation[1],
+            }
         return {
             **base,
             "decision": "downgraded",
@@ -324,6 +378,14 @@ def build_correction_event(
         "forming_price": state.get("formingPrice") or state.get("forming_price"),
         "confirmed_at": replay.get("replayed_confirmed_at"),
         "confirmed_price": replay.get("replayed_confirmed_price"),
+        "invalidated_at": replay.get("replayed_invalidated_at"),
+        "invalidated_price": replay.get("replayed_invalidated_price"),
+        "invalidated_reason": (
+            "third_class_reentered_zs"
+            if criteria_state == "invalidated"
+            else None
+        ),
+        "invalidated_premise": "price" if criteria_state == "invalidated" else None,
         "run_id": replay_id,
         "code_fingerprint": hashlib.sha256(
             json.dumps(state, sort_keys=True, ensure_ascii=True).encode("utf-8")
@@ -373,7 +435,12 @@ def main(argv: list[str] | None = None) -> int:
         for state in group:
             replay = replay_state(state, rows, replay_cache)
             audit.append(replay)
-            if replay.get("criteria_state") in ("confirmed", "forming", "dropped"):
+            if replay.get("criteria_state") in (
+                "confirmed",
+                "forming",
+                "invalidated",
+                "dropped",
+            ):
                 events.append(build_correction_event(state, replay, replayed_at))
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
