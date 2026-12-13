@@ -183,3 +183,40 @@ def test_records_clamp_confirmed_at_before_forming_at() -> None:
     assert confirmed["forming_at"] == "2026-09-02T13:30:00"
     assert confirmed["confirmed_at"] == "2026-09-02T13:30:00"
     assert confirmed["confirmed_price"] == 33.7
+
+
+def test_records_backfill_missing_prices_from_anchor_price() -> None:
+    payload = _payload()
+    payload["summary"]["signal_points"] = [
+        {
+            "point": "buy_2",
+            "signal_bi_id": 41,
+            "lifecycle_state": "forming",
+            "time": "2026-09-02T10:00:00",
+            "price": 28.6,
+            "detected_at": "2026-09-02T10:03:00",
+            "forming_price": None,
+        }
+    ]
+    payload["summary"]["invalidated_points"] = [
+        {
+            "point": "sell_2",
+            "signal_bi_id": 52,
+            "price": 29.8,
+            "lifecycle_state": "invalidated",
+            "from_state": "forming",
+            "forming_at": "2026-09-02T11:00:00",
+            "forming_price": 29.6,
+            "invalidated_at": "2026-09-02T11:30:00",
+            "invalidated_price": None,
+        }
+    ]
+
+    records = module.build_event_records(payload, run_id="run-1")
+    forming = next(record for record in records if record["event"] == "forming")
+    invalidated = next(record for record in records if record["event"] == "invalidated")
+
+    assert forming["forming_price"] == 28.6
+    assert forming["event_price"] == 28.6
+    assert invalidated["invalidated_price"] == 29.8
+    assert invalidated["event_price"] == 29.8

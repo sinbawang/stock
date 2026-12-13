@@ -64,6 +64,14 @@ def maybe_float(value: Any) -> float | None:
         return None
 
 
+def first_price(*candidates: Any) -> float | None:
+    for candidate in candidates:
+        price = maybe_float(candidate)
+        if price is not None:
+            return price
+    return None
+
+
 def sanitize_id_part(value: Any) -> str:
     raw = safe_text(value)
     return _ID_SANITIZER.sub("-", raw)
@@ -110,7 +118,21 @@ def _base_record(
     confirmed_at = safe_text(point.get("confirmed_at")) or (
         safe_text(event_at) if event == "confirmed" else ""
     ) or None
-    confirmed_price = point.get("confirmed_price")
+    anchor_price = maybe_float(point.get("price"))
+    forming_price = first_price(point.get("forming_price"), anchor_price)
+    confirmed_price = first_price(point.get("confirmed_price"))
+    invalidated_at = safe_text(point.get("invalidated_at")) or None
+    invalidated_price = first_price(point.get("invalidated_price"))
+    # 线上历史里存在「有时间但缺价格」的信号；优先补同条锚点价，补不了再留空。
+    if invalidated_at and invalidated_price is None:
+        invalidated_price = anchor_price
+    event_price_value = maybe_float(event_price)
+    if event == "forming" and event_price_value is None:
+        event_price_value = forming_price
+    elif event == "confirmed" and event_price_value is None:
+        event_price_value = confirmed_price
+    elif event == "invalidated" and event_price_value is None:
+        event_price_value = invalidated_price
     # `forming_expired` settlement needs a time-paired latest bar close. The
     # value already exists in tech.json summary.lifecycle_frame; carry it
     # explicitly so older consumers do not need to parse the lifecycle frame.
@@ -123,7 +145,7 @@ def _base_record(
     # 夹紧后两者同属一根事件 K 线，价格改取 forming_price 保持配对。
     if forming_at and confirmed_at and confirmed_at < forming_at:
         confirmed_at = forming_at
-        confirmed_price = point.get("forming_price")
+        confirmed_price = forming_price
     return {
         "_id": build_event_id(symbol, timeframe, point_name, anchor_key, event),
         "symbol": symbol,
@@ -137,16 +159,16 @@ def _base_record(
         "to_state": event if event != "invalidated" else "invalidated",
         "anchor_key": safe_text(anchor_key),
         "event_at": safe_text(event_at) or None,
-        "event_price": maybe_float(event_price),
+        "event_price": event_price_value,
         "anchor_time": safe_text(point.get("time")) or None,
-        "anchor_price": maybe_float(point.get("price")),
+        "anchor_price": anchor_price,
         "detected_at": safe_text(point.get("detected_at")) or None,
         "forming_at": forming_at,
-        "forming_price": maybe_float(point.get("forming_price")),
+        "forming_price": forming_price,
         "confirmed_at": confirmed_at,
-        "confirmed_price": maybe_float(confirmed_price),
-        "invalidated_at": safe_text(point.get("invalidated_at")) or None,
-        "invalidated_price": maybe_float(point.get("invalidated_price")),
+        "confirmed_price": confirmed_price,
+        "invalidated_at": invalidated_at,
+        "invalidated_price": invalidated_price,
         "invalidated_reason": safe_text(point.get("invalidated_reason")) or None,
         "invalidated_premise": safe_text(point.get("invalidated_premise")) or None,
         "basis": safe_text(point.get("basis")) or None,
