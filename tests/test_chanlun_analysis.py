@@ -3198,8 +3198,10 @@ def test_replay_forming_reanchored_is_not_invalidated() -> None:
 
 def test_derive_signal_lifecycle_transitions_locates_invalidated_at_by_bar_rescan() -> None:
     """spec §2.8.4：invalidated_at 取「上一帧末 bar 之后逐根回扫首次命中」的 K 线，不取帧末。"""
+    previous_point = _confirmed_point("buy1", 5, 9.8)
+    previous_point["time"] = "2026-08-05T09:20:00"
     previous_frame = {
-        "signal_points": [_confirmed_point("buy1", 5, 9.8)],
+        "signal_points": [previous_point],
         "data_window": None,
         "last_bar_ts": "2026-08-05T09:30:00",
     }
@@ -3221,6 +3223,7 @@ def test_derive_signal_lifecycle_transitions_locates_invalidated_at_by_bar_resca
     assert inv["invalidated_at"] == "2026-08-05T09:32:00"
     assert inv["invalidated_price"] == 9.45
     assert inv["from_state"] == "confirmed"
+    assert inv["time"] == "2026-08-05T09:20:00"
 
 
 def test_derive_signal_lifecycle_transitions_never_invalidates_before_entry() -> None:
