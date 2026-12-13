@@ -3223,6 +3223,38 @@ def test_derive_signal_lifecycle_transitions_locates_invalidated_at_by_bar_resca
     assert inv["from_state"] == "confirmed"
 
 
+def test_derive_signal_lifecycle_transitions_never_invalidates_before_entry() -> None:
+    previous_point = _confirmed_point("buy1", 5, 9.8)
+    previous_point.update(
+        {
+            "forming_at": "2026-08-05T09:35:00",
+            "forming_price": 10.0,
+            "confirmed_at": "2026-08-05T09:36:00",
+            "confirmed_price": 9.9,
+        }
+    )
+    previous_frame = {
+        "signal_points": [previous_point],
+        "data_window": None,
+        "last_bar_ts": "2026-08-05T09:30:00",
+    }
+    signals = {
+        "signal_points": [],
+        "latest_down": _bi(7, BiDirection.DOWN, high=10.4, low=9.3, day=7),
+    }
+    bars = [
+        Bar(datetime(2026, 8, 5, 9, 32), 9.88, 9.9, 9.4, 9.45),
+        Bar(datetime(2026, 8, 5, 9, 37), 9.7, 9.75, 9.4, 9.45),
+    ]
+
+    result = derive_signal_lifecycle_transitions(previous_frame, signals, raw_bars=bars)
+
+    assert len(result["invalidated_points"]) == 1
+    invalidated = result["invalidated_points"][0]
+    assert invalidated["invalidated_at"] == "2026-08-05T09:37:00"
+    assert invalidated["invalidated_price"] == 9.45
+
+
 def test_replay_marks_rebased_instead_of_repaint_when_data_window_changes() -> None:
     """RS0 增量4：K 线窗口重基（笔编号整体重排）时锚点消失记为 rebased，不再误报 repaint 违规。"""
     frame_a = _lifecycle_frame(

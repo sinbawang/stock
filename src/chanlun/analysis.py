@@ -3022,19 +3022,44 @@ def derive_signal_lifecycle_transitions(
         point = str(entry.get("point"))
         event_at = entry.get("invalidated_at")
         event_price = entry.get("invalidated_price")
+        entry_at = None
+        for value in (previous_last_ts, entry.get("forming_at"), entry.get("confirmed_at")):
+            parsed = _parse_event_ts(value)
+            if parsed is not None and (entry_at is None or parsed > entry_at):
+                entry_at = parsed
         # 价格型失效：自上一帧末 bar 起逐根回扫，定位「首次成立」的那根 K 线。
+        # 回扫下界同时夹紧到形成/确认时点，避免旧窗口重基时取到信号发生前的 bar。
         # 结构型失效没有 bar 级证据，保留回放层给的判定帧末 bar。
         if entry.get("invalidated_premise") != "structure":
             scanned_at, scanned_price = _first_premise_break_bar(
                 raw_bars,
                 point,
                 entry.get("price"),
-                since_ts=previous_last_ts,
+                since_ts=entry_at,
                 related_zs_low=entry.get("related_zs_low"),
                 related_zs_high=entry.get("related_zs_high"),
             )
             if scanned_at is not None:
                 event_at, event_price = scanned_at, scanned_price
+        parsed_event_at = _parse_event_ts(event_at)
+        lifecycle_start_at = max(
+            (
+                parsed
+                for parsed in (
+                    _parse_event_ts(entry.get("forming_at")),
+                    _parse_event_ts(entry.get("confirmed_at")),
+                )
+                if parsed is not None
+            ),
+            default=None,
+        )
+        if (
+            parsed_event_at is not None
+            and lifecycle_start_at is not None
+            and parsed_event_at < lifecycle_start_at
+        ):
+            event_at = None
+            event_price = None
         invalidated_points.append(
             {
                 "point": entry.get("point"),
