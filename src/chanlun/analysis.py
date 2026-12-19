@@ -2346,16 +2346,32 @@ def build_signal_summary_fields(
     structure_phase = build_structure_phase(signals.get("structure_state"))
     trend_type = build_trend_type(signals.get("structure_state"))
     div_type = build_div_type(signals)
+    current_frame = to_lifecycle_frame(signals, data_window=data_window, raw_bars=raw_bars)
+    self_broken_forming_keys = _collect_self_broken_forming_keys(
+        signals,
+        current_frame,
+        raw_bars=raw_bars,
+    )
+    filtered_signal_points = [
+        payload
+        for payload in list(signals.get("signal_points", []))
+        if not (
+            payload.get("lifecycle_state") == SignalLifecycleState.FORMING.value
+            and (str(payload.get("point") or ""), payload.get("signal_bi_id")) in self_broken_forming_keys
+        )
+    ]
+    signals_for_lifecycle = dict(signals)
+    signals_for_lifecycle["signal_points"] = filtered_signal_points
     transitions = derive_signal_lifecycle_transitions(
         previous_frame,
-        signals,
+        signals_for_lifecycle,
         data_window=data_window,
         raw_bars=raw_bars,
     )
     return {
         "buy_points": [_format_signal_point_name(str(point)) for point in signals.get("buy_points", [])],
         "sell_points": [_format_signal_point_name(str(point)) for point in signals.get("sell_points", [])],
-        "signal_points": list(signals.get("signal_points", [])),
+        "signal_points": filtered_signal_points,
         "signal_catalog": list(signals.get("signal_catalog", [])),
         "forming_points": list(signals.get("forming_points", [])),
         "invalidated_points": list(transitions.get("invalidated_points", [])),
@@ -2366,7 +2382,7 @@ def build_signal_summary_fields(
         "lifecycle_rebased_points": list(transitions.get("rebased_points", [])),
         "lifecycle_superseded_points": list(transitions.get("superseded_points", [])),
         "lifecycle_window_rebased": bool(transitions.get("window_rebased", False)),
-        "lifecycle_frame": to_lifecycle_frame(signals, data_window=data_window, raw_bars=raw_bars),
+        "lifecycle_frame": to_lifecycle_frame(signals_for_lifecycle, data_window=data_window, raw_bars=raw_bars),
         "structure_state": signals.get("structure_state"),
         "same_level_decomposition_mode": signals.get("same_level_decomposition_mode"),
         "same_level_consumption_level": same_level_consumption_level,
@@ -2672,19 +2688,21 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                 )
                 continue
             premise: str | None = None
-            if not window_changed:
-                price = _safe_float(record.get("price"))
-                price_broken = price is not None and _signal_premise_broken(
+            price = _safe_float(record.get("price"))
+            price_broken = (
+                price is not None
+                and _signal_premise_broken(
                     point_name,
                     float(price),
                     frame,
                     anchor_zs_low=record.get("anchor_zs_low"),
                     anchor_zs_high=record.get("anchor_zs_high"),
                 )
-                if price_broken:
-                    premise = "price"
-                elif _structural_premise_broken(point_name, frame):
-                    premise = "structure"
+            )
+            if price_broken:
+                premise = "price"
+            elif not window_changed and _structural_premise_broken(point_name, frame):
+                premise = "structure"
             if premise is None:
                 forming_dropped.append(
                     {
@@ -2981,6 +2999,61 @@ def to_lifecycle_frame(
         "last_bar_close": float(last_bar_close) if isinstance(last_bar_close, (int, float)) else None,
         "data_window": data_window,
     }
+
+
+def _collect_self_broken_forming_keys(
+    signals: dict[str, object],
+    frame: dict[str, object],
+    *,
+    raw_bars: list[Bar] | None = None,
+) -> set[tuple[str, object]]:
+    """同帧兜底：forming 当帧已破前提时，不对外暴露 forming（静默过滤）。"""
+    last_bar = raw_bars[-1] if raw_bars else None
+    blocked: set[tuple[str, object]] = set()
+    for payload in signals.get("signal_points", []) or []:
+        if payload.get("lifecycle_state") != SignalLifecycleState.FORMING.value:
+            continue
+        point_name = str(payload.get("point") or "")
+        key = (point_name, payload.get("signal_bi_id"))
+        if key in blocked:
+            continue
+        price = _safe_float(payload.get("price"))
+        can_check_price = price is not None or point_name in ("buy3", "sell3")
+        price_broken = (
+            _signal_premise_broken(
+                point_name,
+                float(price) if price is not None else 0.0,
+                frame,
+                anchor_zs_low=payload.get("related_zs_low"),
+                anchor_zs_high=payload.get("related_zs_high"),
+            )
+            if can_check_price
+            else False
+        )
+        if not price_broken and last_bar is not None:
+            price_broken = _bar_breaks_signal_premise(
+                point_name,
+                last_bar,
+                price,
+                related_zs_low=payload.get("related_zs_low"),
+                related_zs_high=payload.get("related_zs_high"),
+            )
+        forming_price = _safe_float(payload.get("forming_price"))
+        anchor_break = (
+            point_name == "buy3"
+            and forming_price is not None
+            and price is not None
+            and forming_price < price
+        ) or (
+            point_name == "sell3"
+            and forming_price is not None
+            and price is not None
+            and forming_price > price
+        )
+        if not price_broken and not anchor_break and not _structural_premise_broken(point_name, frame):
+            continue
+        blocked.add(key)
+    return blocked
 
 
 def derive_signal_lifecycle_transitions(

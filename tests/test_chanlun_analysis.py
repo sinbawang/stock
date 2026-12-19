@@ -3135,6 +3135,41 @@ def test_replay_forming_dropped_when_premise_intact() -> None:
     assert [entry["kind"] for entry in result["forming_dropped"]] == ["forming_dropped"]
 
 
+def test_replay_forming_still_invalidates_on_price_break_across_data_window_change() -> None:
+    """窗口重基不豁免 forming 的价格型失效（与 confirmed 保持同口径）。"""
+    frame_a = _lifecycle_frame(
+        [
+            _forming_point(
+                "buy3",
+                249,
+                55.61,
+                related_zs_low=55.01,
+                related_zs_high=55.42,
+                time="2026-12-15T14:50:00",
+                forming_at="2026-12-16T09:30:00",
+                forming_price=55.01,
+            )
+        ],
+        latest_down=_bi(249, BiDirection.DOWN, high=56.2, low=55.61, day=15),
+        data_window="2026-12-10T09:30:00",
+    )
+    frame_b = _lifecycle_frame(
+        [],
+        latest_down=_bi(250, BiDirection.DOWN, high=55.8, low=55.01, day=16),
+        data_window="2026-12-11T09:30:00",
+    )
+
+    result = replay_confirmed_signal_lifecycle([frame_a, frame_b])
+
+    assert result["repaint_violations"] == []
+    assert len(result["invalidated"]) == 1
+    invalidated = result["invalidated"][0]
+    assert invalidated["point"] == "buy3"
+    assert invalidated["from_state"] == "forming"
+    assert invalidated["invalidated_reason"] == "third_class_reentered_zs"
+    assert invalidated["invalidated_premise"] == "price"
+
+
 def test_derive_forming_dropped_keeps_forming_at_for_projection_merge() -> None:
     """终态事件也要带 forming_at：投影层按 symbol|timeframe|point|forming_at 归并跨锚点信号。"""
     previous_frame = _lifecycle_frame(
@@ -3166,6 +3201,142 @@ def test_derive_forming_dropped_keeps_forming_at_for_projection_merge() -> None:
     assert dropped[0]["forming_at"] == "2026-08-20T09:30:00"
     assert dropped[0]["forming_price"] == 9.8
     assert dropped[0]["price"] == 9.8
+
+
+def test_build_signal_summary_fields_filters_self_broken_forming_without_emitting_invalidated() -> None:
+    """同帧 forming 已破前提时：静默过滤，不对外产出当帧 invalidated 事件。"""
+    signals = {
+        "buy_points": [],
+        "sell_points": [],
+        "signal_points": [
+            {
+                "point": "buy3",
+                "active": False,
+                "lifecycle_state": "forming",
+                "invalidated_reason": None,
+                "signal_bi_id": 249,
+                "time": "2026-12-15T14:50:00",
+                "price": 55.61,
+                "basis": "leave_zs_then_pullback_holds_upper_edge",
+                "related_zs_id": 7,
+                "related_bi_ids": [1, 2, 3],
+                "related_zs_low": 55.01,
+                "related_zs_high": 55.42,
+                "detected_at": "2026-12-16T09:30:00",
+                "forming_at": "2026-12-16T09:30:00",
+                "forming_price": 55.01,
+            }
+        ],
+        "signal_catalog": [],
+        "forming_points": [],
+        "latest_down": None,
+        "latest_confirmed_up": None,
+        "current_zs": _zhongshu(7, zs_low=55.01, zs_high=55.42, day=10),
+        "signal_gate_anchors": {
+            "buy3_hold": 249,
+            "sell3_hold": None,
+            "buy2like_anchor": None,
+            "sell2like_anchor": None,
+        },
+        "structure_state": None,
+        "same_level_decomposition_mode": "dual_interpretation_pending",
+        "same_level_consumption_level": "pending",
+        "post_divergence_route": None,
+        "oscillation_rhythm_state": None,
+        "divergence": None,
+        "zs_monitor_alert": "none",
+        "zs_monitor_midline": None,
+        "zs_monitor_bias": "neutral",
+    }
+    bars = [
+        Bar(
+            datetime(2026, 12, 16, 9, 30),
+            55.61,
+            55.70,
+            55.01,
+            55.01,
+        )
+    ]
+
+    summary = build_signal_summary_fields(
+        signals,
+        previous_frame=None,
+        data_window="2026-12-10T09:30:00",
+        raw_bars=bars,
+    )
+
+    assert summary["signal_points"] == []
+    assert summary["lifecycle_frame"]["signal_points"] == []
+    assert summary["invalidated_points"] == []
+    assert summary["forming_invalidated_points"] == []
+
+
+def test_build_signal_summary_fields_filters_buy3_forming_when_forming_price_below_anchor_price() -> None:
+    """buy3 同帧 forming 价跌破锚点价说明回试仍在延伸，应静默过滤。"""
+    signals = {
+        "buy_points": [],
+        "sell_points": [],
+        "signal_points": [
+            {
+                "point": "buy3",
+                "active": False,
+                "lifecycle_state": "forming",
+                "invalidated_reason": None,
+                "signal_bi_id": 260,
+                "time": "2026-12-15T10:50:00",
+                "price": 14.5,
+                "basis": "leave_zs_then_pullback_holds_upper_edge",
+                "related_zs_id": 8,
+                "related_bi_ids": [22, 23, 24],
+                "related_zs_low": 13.54,
+                "related_zs_high": 14.28,
+                "detected_at": "2026-12-15T11:30:00",
+                "forming_at": "2026-12-15T11:30:00",
+                "forming_price": 14.45,
+            }
+        ],
+        "signal_catalog": [],
+        "forming_points": [],
+        "latest_down": None,
+        "latest_confirmed_up": None,
+        "current_zs": _zhongshu(8, zs_low=13.54, zs_high=14.28, day=15),
+        "signal_gate_anchors": {
+            "buy3_hold": 260,
+            "sell3_hold": None,
+            "buy2like_anchor": None,
+            "sell2like_anchor": None,
+        },
+        "structure_state": None,
+        "same_level_decomposition_mode": "single_confirmed",
+        "same_level_consumption_level": "pending",
+        "post_divergence_route": None,
+        "oscillation_rhythm_state": None,
+        "divergence": None,
+        "zs_monitor_alert": "none",
+        "zs_monitor_midline": None,
+        "zs_monitor_bias": "neutral",
+    }
+    bars = [
+        Bar(
+            datetime(2026, 12, 15, 11, 30),
+            14.52,
+            14.56,
+            14.40,
+            14.45,
+        )
+    ]
+
+    summary = build_signal_summary_fields(
+        signals,
+        previous_frame=None,
+        data_window="2026-12-15T09:30:00",
+        raw_bars=bars,
+    )
+
+    assert summary["signal_points"] == []
+    assert summary["lifecycle_frame"]["signal_points"] == []
+    assert summary["invalidated_points"] == []
+    assert summary["forming_invalidated_points"] == []
 
 
 def test_replay_forming_confirmed_is_not_invalidated() -> None:

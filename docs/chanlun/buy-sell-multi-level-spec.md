@@ -371,6 +371,10 @@ K 线收盘价」**字段，统一口径为「**事件发生那根 K 线的收�
   - 结构：类二锚点门控 / 三类 hold 段消失（同 §2.8.1）。
 - **reason 与 `invalidated_premise`**：reason 沿用该点类型枚举（见 §2.8.1），`invalidated_premise` 取
   `price` / `structure`，并额外携带 `from_state = forming`。
+- **同帧兜底**：若某点在当前帧仍被构造成 `forming`，但当帧价格 / 结构前提已破坏，
+  则该点不得继续对外暴露为 forming（静默过滤，不额外产出当帧 invalidated 事件）。
+  三类点补充：若 `forming_price` 相对锚点价反向穿越（买三 `forming_price < price`、卖三
+  `forming_price > price`），视作回试 / 反抽段仍在延伸，同样静默过滤该 forming。
 - **不与 repaint 红线冲突**：`forming` 失效不算 repaint 违规；但同一 `point` + 同一锚点一旦
   `forming → invalidated`，其后**不得**再回到 forming / confirmed（否则记 `reconfirm_after_invalidated`）；
   同 `point` 换新锚点重新形成不受限（属「顺延 / 新信号」）。
