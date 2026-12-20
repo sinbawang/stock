@@ -203,8 +203,7 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 - `first_bi_break_then_third_extends`：转折点第一笔破坏前线段，且第三笔破第一笔结束位置，前线段确认终结（71课第一种情况）
 - `first_bi_break_then_contained_third_breaks_end`：转折点第一笔破坏前线段，第三笔被第一笔包含，后续先破第一笔结束位置，前线段确认终结（71课复杂情形）
 - `reverse_break`：反向笔直接破坏最近关键低点或关键高点，前一线段立即确认终结
-- `reverse_break_after_gap`：首根反向笔尚未破坏最近关键低点/高点，但后续同向恢复失败，并由再次反向扩张完成确认破坏
-- `no_followup_same_direction`：出现反向回撤后，没有等到后续同向推进笔
+- `reverse_break_after_gap`：保留码（契约声明、当前实现不产出；对应场景当前解析为 `reverse_break`）
 - `same_direction_slot_not_filled`：按“两笔一组”应该出现同向推进笔的位置，没有出现同向笔
 - `same_direction_not_extending`：出现了同向笔，但没有继续创新高或新低
 - `unexpected_same_direction`：在预期应出现反向回撤笔的位置，直接又来了同向笔
@@ -302,9 +301,9 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 - 段越长，分越高：`segment_len * 3`
 - 若首段已经被确认终结，额外加分：`+80`
 - 若终结原因属于较强确认类型，额外加分：`+40`
-- 对应状态码：`feature_sequence_fractal`、`feature_sequence_gap_fractal`、`feature_sequence_gap_fractal_delayed_true`、`first_bi_break_then_third_extends`、`reverse_break`、`reverse_break_after_gap`
+- 对应状态码：`feature_sequence_fractal`、`feature_sequence_gap_fractal`、`feature_sequence_gap_fractal_delayed_true`、`first_bi_break_then_third_extends`、`reverse_break`（以及保留码 `reverse_break_after_gap`，当前不产出）
 - 若终结或停驻原因偏弱，扣分：`-20`
-- 对应状态码：`unexpected_same_direction`、`same_direction_slot_not_filled`、`same_direction_not_extending`、`no_followup_same_direction`
+- 对应状态码：`unexpected_same_direction`、`same_direction_slot_not_filled`、`same_direction_not_extending`
 - 若只是因为确认笔用尽而停住，重扣：`-120`
 - 对应状态码：`exhausted_confirmed_bis`
 
@@ -463,7 +462,7 @@ A/B 最小验证命令：
 - 验收：
 	- 新增多标的、多级别地标用例并固定关键段边界。
 	- 变更时自动输出差异摘要（新增/消失/位移的段）；当前已落地摘要脚手架 `tests/segment_regression_support.py`，支持首个错位地标的 `start_bi/end_bi` 位移幅度统计、净新增/净减少段计数，并按 `stop_reason` 聚合增减计数。
-	- 对 `feature_sequence_gap_fractal`、`reverse_break_after_gap` 等敏感状态做专项回归。
+	- 对 `feature_sequence_gap_fractal`、`reverse_break`（含缺口后弱反弹路径）等敏感状态做专项回归。
 - 代码锚点：`tests/test_segment.py`、`tests/test_segment_regression_000591.py`。
 
 ### 8.2 P0 再分辨用例矩阵（实施入口）
@@ -536,8 +535,12 @@ A/B 最小验证命令：
 判决优先级（高 → 低）：
 
 1. **CONFIRMED**：立即按缺口分型终结，`stop_reason` 为 `feature_sequence_gap_fractal` 或
-   `feature_sequence_gap_fractal_delayed_true`。唯一例外是“下行弱缺口未破 `last_same_extreme`”
-   会继续保持 pending，不提前确认。
+   `feature_sequence_gap_fractal_delayed_true`。唯一例外是 practical 下的 DOWN 段弱缺口延迟：
+   当前同向笔未破 `last_same_extreme` 时暂缓确认，随后在 DOWN 分支由 `weak_down_rebound`
+   （下一反向笔越过当前反向笔极值，`_reverse_confirms_gap_break`）按 `reverse_break` 兑现；
+   该路径不要求 `allow_fallback_reverse_break`。UP 段没有对称的 `weak_up_rebound` 延迟，
+   缺口确认即终结（当前有意的 DOWN-only 工程启发式，引脚见
+   `tests/test_segment_rediscrimination_matrix.py::test_weak_down_rebound_after_gap_confirms_reverse_break_only_for_down_direction`）。
 2. **INVALIDATED + reclaim**：非 defer 窗口下，先尝试 `_reclaims_transition_back_to_prior_segment(...)`；
    若反向笔已破第一笔起点、转折被收回前段，则回退 cursor、清空 gap 候选、继续扫描。
 3. **DEFERRED**：更新 `last_same_extreme / last_reverse_extreme`、置 `defer_next_reverse_break=True`、
@@ -548,7 +551,7 @@ A/B 最小验证命令：
 pending / confirmed 共存红线：
 
 - 只有 `CONFIRMED` 才允许写 confirmed 终结码；`DEFERRED / INVALIDATED / PENDING` 一律不得提前写 confirmed。
-- `DEFERRED` 期间 `defer_next_reverse_break=True` 会抑制下一轮 fallback `reverse_break`，保证结构未落定前不确认。
+- `DEFERRED` 期间 `defer_next_reverse_break=True` 会在下一轮同时抑制 theory stop 与 fallback `reverse_break`（主路径与尾块守卫一致），保证结构未落定前不确认。
 - `INVALIDATED` 后 `gap_false_locked=True`，后续不再接受 gap 候选 True 翻案（“先破起点优先”），
   已作废的 pending 候选不得与后续 confirmed 在同一角色并存。
 - 下游中枢层只消费 confirmed 段（未确认尾段被裁，见 [zhongshu-input-qualification.md](zhongshu-input-qualification.md)），

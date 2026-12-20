@@ -36,6 +36,6 @@ def test_00700_day_segments_keep_gap_and_tail_landmarks() -> None:
 
     tail = segments[-1]
     assert tail.direction.value == "up"
-    assert tail.stop_reason in {"exhausted_confirmed_bis", "no_followup_same_direction"}
+    assert tail.stop_reason == "exhausted_confirmed_bis"
     assert tail.is_confirmed is False
 

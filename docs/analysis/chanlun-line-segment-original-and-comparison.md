@@ -74,7 +74,7 @@
 原文的目标非常明确：线段的终结应基于“特征序列的分型 / 缺口分型”这一严格几何条件。当前实现虽然在 [src/chanlun/segment.py](src/chanlun/segment.py) 中实现了 `_feature_sequence_break()` 和 `_gap_feature_sequence_candidate()`，但实际判定流程中又加入了大量别的中间状态：
 
 - `reverse_break`
-- `reverse_break_after_gap`
+- `reverse_break_after_gap`（契约保留码，当前实现不产出）
 - `unexpected_same_direction`
 - `same_direction_not_extending`
 - `same_direction_slot_not_filled`

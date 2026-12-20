@@ -14,9 +14,11 @@ STOP_REASON_LABELS = {
     "first_bi_break_then_third_extends": "转折点第一笔破坏前线段，且第三笔破第一笔结束位置，前线段确认终结",
     "first_bi_break_then_contained_third_breaks_end": "转折点第一笔破坏前线段，第三笔被第一笔包含，后续先破第一笔结束位置，前线段确认终结",
     "reverse_break": "反向笔直接突破最近关键低/高点，旧线段立即确认终结",
+    # 保留码：契约声明但当前实现不产出（对应场景当前解析为 reverse_break），
+    # 见 docs/chanlun/segment-stop-reason-contract.md 与
+    # tests/test_segment_rediscrimination_matrix.py::test_reverse_break_after_gap_documented_scenario_pins_current_resolution。
     "reverse_break_after_gap": "缺口候选后，后续反向扩张再次破坏关键点，旧线段确认终结",
     "unexpected_same_direction": "在预期反向位置直接出现同向笔，当前线段停止扩展",
-    "no_followup_same_direction": "出现反向回撤后，没有等到后续同向推进笔",
     "same_direction_slot_not_filled": "按两笔一组的节奏，预期同向推进笔未出现",
     "same_direction_not_extending": "出现同向笔，但没有继续创新高或新低",
     "transition_pending": "初始反向笔已破坏前线段，但后续回拉/重合尚未形成明确的新线段，先进入待确认过渡态",
@@ -40,7 +42,6 @@ STOP_REASON_CATEGORIES = {
     "reverse_break": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "reverse_break_after_gap": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "unexpected_same_direction": StopOutcomeCategory.PENDING,
-    "no_followup_same_direction": StopOutcomeCategory.PENDING,
     "same_direction_slot_not_filled": StopOutcomeCategory.PENDING,
     "same_direction_not_extending": StopOutcomeCategory.PENDING,
     "transition_pending": StopOutcomeCategory.PENDING,
@@ -129,14 +130,6 @@ def build_segment_tail_interpretations(
             )
             suggested_catalyst = (
                 "关注后续是否出现更强的反向突破，或新的三笔起段种子。"
-            )
-        elif stop_reason == "no_followup_same_direction":
-            confidence = "medium"
-            uncertainty = (
-                "出现反向回撤后，后续同向推进笔未跟上，因此尾段仍保持未确认。"
-            )
-            suggested_catalyst = (
-                "若后续同向笔重新创出新高/新低，尾段解释会转为更强的延续信号。"
             )
         elif stop_reason == "exhausted_confirmed_bis":
             confidence = "low"
@@ -1407,8 +1400,10 @@ def _extend_segment(
                     break_bi_id = bis[break_idx].bi_id
                     break
 
+            # 与主路径一致：DEFERRED 后的延迟轮不触发 fallback reverse_break。
             if (
-                enable_fallback_reverse_break
+                not should_defer_break
+                and enable_fallback_reverse_break
                 and allow_fallback_reverse_break
                 and _reverse_breaks_last_reverse_extreme(direction, reverse_bi, last_reverse_extreme)
             ):
@@ -1619,20 +1614,13 @@ def _extend_segment(
                                 )
                             )
                             if gap_state == GapCandidateState.CONFIRMED:
-                                should_defer_down_weak_gap = (
-                                    direction == BiDirection.DOWN
-                                    and pending_gap_break_idx == cursor
-                                    and same_dir_bi.low >= last_same_extreme
-                                )
-                                if should_defer_down_weak_gap:
-                                    pass
-                                else:
-                                    end_idx = resolved_end_idx
-                                    break_idx = resolved_break_idx
-                                    is_confirmed = True
-                                    break_bi_id = bis[break_idx].bi_id
-                                    stop_reason = resolved_stop_reason
-                                    break
+                                # UP 段没有 DOWN 专属的弱反弹延迟（weak_down_rebound），缺口确认即终结。
+                                end_idx = resolved_end_idx
+                                break_idx = resolved_break_idx
+                                is_confirmed = True
+                                break_bi_id = bis[break_idx].bi_id
+                                stop_reason = resolved_stop_reason
+                                break
                             if gap_state in {GapCandidateState.INVALIDATED, GapCandidateState.DEFERRED}:
                                 reclaimed_idx = None
                                 if gap_state == GapCandidateState.INVALIDATED and not defer_next_reverse_break:

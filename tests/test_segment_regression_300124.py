@@ -42,7 +42,7 @@ def test_300124_day_segments_keep_current_landmarks() -> None:
     assert_landmarks_equal(expected, landmarks)
 
 
-def test_300124_30m_segments_keep_tail_and_no_followup_state() -> None:
+def test_300124_30m_segments_keep_tail_state() -> None:
     segments = identify_segments_from_csv(SAMPLE_30M_CSV)
 
     landmarks = [

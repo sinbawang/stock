@@ -33,11 +33,10 @@ tests: tests/test_segment_rediscrimination_matrix.py, tests/test_segment.py
 
 2. `fallback_confirmed`
 - `reverse_break`
-- `reverse_break_after_gap`
+- `reverse_break_after_gap`（保留码，当前实现不产出，见“保留码说明”）
 
 3. `pending`
 - `unexpected_same_direction`
-- `no_followup_same_direction`
 - `same_direction_slot_not_filled`
 - `same_direction_not_extending`
 - `transition_pending`
@@ -45,6 +44,11 @@ tests: tests/test_segment_rediscrimination_matrix.py, tests/test_segment.py
 
 4. `unknown`
 - 空集合（仅用于未知码或空值兜底）
+
+## 保留码说明
+
+- `reverse_break_after_gap`：契约中声明的 fallback 确认码，**当前实现不产出**。文档描述的“首根反向笔未破坏最近关键低点/高点，后续同向恢复失败，再由再次反向扩张完成确认”场景，当前实际解析为普通 `reverse_break`，由 `tests/test_segment_rediscrimination_matrix.py::test_reverse_break_after_gap_documented_scenario_pins_current_resolution` 锁定现状。
+- 消费方可提前保留该码的映射以兼容未来实现，但不应假设当前输出会出现该码。
 
 ## 消费约定
 

@@ -537,6 +537,11 @@ def test_theory_mode_confirms_down_gap_fractal_without_weak_down_deferral() -> N
     场景：down 段的 up 笔特征序列在 bi3 出现缺口，bi5 包含 bi3，bi7 向上越过 bi5
     （再分辨通过），但 bi6 是同向弱 down 笔（未破前低）。严格理论此时应确认 down 段；
     `should_defer_down_weak_gap` 是防过早终结的工程启发式，只应在 practical 生效。
+
+    注：当前夹具实际走的是 gap defer -> INVALIDATED -> `hits_non_extending_same_direction_pair`
+    -> `reverse_break` 路径（两方向对称）；真正命中 `should_defer_down_weak_gap` /
+    `weak_down_rebound` 的 DOWN-only 引脚见
+    `test_weak_down_rebound_after_gap_confirms_reverse_break_only_for_down_direction`。
     """
     bis = [
         _bi(0, BiDirection.DOWN, 6.330, 5.890),
@@ -564,6 +569,66 @@ def test_theory_mode_confirms_down_gap_fractal_without_weak_down_deferral() -> N
     assert practical[0].direction == BiDirection.DOWN
     assert practical[0].is_confirmed is True
     assert practical[0].stop_reason == "reverse_break"
+
+
+def test_weak_down_rebound_after_gap_confirms_reverse_break_only_for_down_direction() -> None:
+    """引脚：post-gap 弱反弹（weak_down_rebound）确认路径当前仅 DOWN 方向存在。
+
+    价格镜像对称夹具：
+    - DOWN 段：缺口分型再分辨为 True 后，因弱 down 笔（bi4）未破前低而暂缓确认；
+      随后下一根 up 笔（bi5）越过当前 up 笔（bi3）高点（`_reverse_confirms_gap_break`），
+      practical 模式按 `reverse_break` 确认（strict 锚定 end=cursor-1、break=next_reverse_bi）。
+      此路径不要求 `allow_fallback_reverse_break`（首轮 transition PENDING 时也为 False）。
+    - 镜像 UP 段：没有 weak_up_rebound 对称路径，缺口确认即按
+      `feature_sequence_gap_fractal` 终结（break=缺口候选笔 bi3）。
+
+    该不对称属当前有意的 DOWN 工程启发式；若未来补 UP 镜像或收窄 DOWN 行为，
+    本测试会失败并提示同步更新 docs/chanlun/segment-spec.md §5.3 与 segment-implementation-guide.md。
+    """
+    down_bis = [
+        _bi(0, BiDirection.DOWN, 110, 100),
+        _bi(1, BiDirection.UP, 105, 100),
+        _bi(2, BiDirection.DOWN, 103, 85),
+        _bi(3, BiDirection.UP, 92, 88),    # 与 bi1 形成缺口候选，再分辨为 True（bi5 越过 bi3）
+        _bi(4, BiDirection.DOWN, 91, 90),  # 弱 down 笔：未破前低 85
+        _bi(5, BiDirection.UP, 94, 90),    # 越过 bi3 高点 92 -> reverse_confirm 通过
+    ]
+    mirror = 200.0
+    up_bis = [
+        _bi(
+            bi.bi_id,
+            BiDirection.DOWN if bi.direction == BiDirection.UP else BiDirection.UP,
+            mirror - bi.low,
+            mirror - bi.high,
+        )
+        for bi in down_bis
+    ]
+
+    down_theory = identify_segments(down_bis, termination_mode="theory")
+    assert down_theory[0].direction == BiDirection.DOWN
+    assert down_theory[0].is_confirmed is True
+    assert down_theory[0].stop_reason == "feature_sequence_gap_fractal"
+    assert down_theory[0].end_bi_id == 2
+    assert down_theory[0].break_bi_id == 3
+
+    down_practical = identify_segments(down_bis, termination_mode="practical")
+    assert down_practical[0].direction == BiDirection.DOWN
+    assert down_practical[0].is_confirmed is True
+    assert down_practical[0].stop_reason == "reverse_break"
+    assert down_practical[0].end_bi_id == 2
+    assert down_practical[0].break_bi_id == 5
+
+    up_theory = identify_segments(up_bis, termination_mode="theory")
+    assert up_theory[0].direction == BiDirection.UP
+    assert up_theory[0].stop_reason == "feature_sequence_gap_fractal"
+    assert up_theory[0].break_bi_id == 3
+
+    up_practical = identify_segments(up_bis, termination_mode="practical")
+    assert up_practical[0].direction == BiDirection.UP
+    assert up_practical[0].is_confirmed is True
+    assert up_practical[0].stop_reason == "feature_sequence_gap_fractal"
+    assert up_practical[0].end_bi_id == 2
+    assert up_practical[0].break_bi_id == 3
 
 
 def test_theory_mode_looks_ahead_two_reverse_bis_for_stalled_down_gap_fractal() -> None:
@@ -729,7 +794,6 @@ def test_stop_reason_category_buckets_match_expected_semantics() -> None:
     )
     assert contract[StopOutcomeCategory.PENDING.value] == (
         "unexpected_same_direction",
-        "no_followup_same_direction",
         "same_direction_slot_not_filled",
         "same_direction_not_extending",
         "transition_pending",

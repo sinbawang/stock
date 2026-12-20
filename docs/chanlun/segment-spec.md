@@ -99,7 +99,8 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 ### 5.3 反向笔破坏关键点
 
 - **直接破坏**：反向下/上笔跌破/突破当前线段最近关键低/高点，线段立即终结（`reverse_break`）。
-- **震荡未破坏后二次确认**：反向笔未破坏关键点时旧段暂不终结；若后续同向笔未创新高/新低，且再下一根反向笔突破最近关键低/高点，则确认旧线段被破坏（`reverse_break_after_gap`），这根最早的反向笔作为新线段第一笔。
+- **震荡未破坏后二次确认**：反向笔未破坏关键点时旧段暂不终结；若后续同向笔未创新高/新低，且再下一根反向笔突破最近关键低/高点，则确认旧线段被破坏，当前实现输出为 `reverse_break`（`break_idx` 指向突破反向笔）。契约中的 `reverse_break_after_gap` 为**保留码，当前实现不产出**（见 [segment-stop-reason-contract.md](segment-stop-reason-contract.md)）。
+- **弱缺口延迟（DOWN-only 工程启发式）**：practical 模式下，DOWN 段的缺口分型再分辨通过但当前同向笔未破 `last_same_extreme` 时暂缓确认，随后由下一根反向笔越过当前反向笔极值（`_reverse_confirms_gap_break`）时按 `reverse_break` 确认；UP 段无对称的 `weak_up_rebound` 延迟，缺口确认即按 `feature_sequence_gap_fractal` 终结。详见 [segment-implementation-guide.md](segment-implementation-guide.md) §8.5。
 
 一旦发生有效破坏，前一线段标记 `is_confirmed=True`。
 
@@ -144,7 +145,7 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 ## 7. theory / practical 双模式
 
 - **theory**：只认严格几何终结（`feature_sequence_*` 系列），不把 fallback 反向破坏当确认。
-- **practical**：允许消费 fallback 确认（`reverse_break`、`reverse_break_after_gap`）。
+- **practical**：允许消费 fallback 确认（当前实际产出为 `reverse_break`；`reverse_break_after_gap` 为保留码，当前不产出）。
 
 消费语义与状态码分类见 [segment-stop-reason-contract.md](segment-stop-reason-contract.md)。
 
