@@ -55,6 +55,12 @@
   （`1B · 000591 day`、`2SL · 000651 1m`）下架并重锚；`000651 1m` 增量塌缩 xfail 删除。
   同属**正确性修复**，不调整百分比；见 [segment-implementation-changelog.md](segment-implementation-changelog.md)
   2026-12-01 快照与 [segment-tasks.md](segment-tasks.md) C1 / T2。
+- **2026-12-20 71课 reclaim 后判定修复**：`_extend_segment()` 的 71课「第一笔破坏前线段 +
+  第三笔破第一笔结束位置」判定不再绑死 seed 后首轮，reclaim 推出新极值后的第一根反向笔同样检测；
+  修复 `000651 1m 2026-12-14 13:11~12-15 10:50` 的 `down` 段 `end_price > start_price` 伪段
+  （39.90→40.01 → 39.90→39.61）。同属**正确性修复**，不调整百分比；见
+  [segment-implementation-changelog.md](segment-implementation-changelog.md) 2026-12-20 快照与
+  [segment-tasks.md](segment-tasks.md) C1 / T2。
 - **2026-12-01 伪 buy3 台账产物**：同一段链断裂在 `00175 1m 2026-11-30` 产出
   `00175|1m|buy3|2026-11-30T15-23-00`（EOD 回溯确认，次日以 `third_class_reentered_zs` 失效）。
   修复后冻结 fixture 不再产出该点；回归

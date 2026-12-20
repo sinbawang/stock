@@ -38,6 +38,14 @@ flowchart LR
   随后 `bi12-up` 高点仅 2.43（未推进前段极值）。旧实现跳过 `bi11` 输出第二段 up，
   图上出现「up 段 — 孤立 down 笔 — up 段」。正确处置：链尾保持待定，只保留前一段
   （`tests/test_segment.py::test_theory_mode_rejects_later_same_direction_segment_that_does_not_advance`）。
+- **段链反例（2026-12-20）**：`000651 格力电器 1m 2026-12-14 13:11~12-15 10:50`——
+  S20 标 `down` 但起止价 `39.90 → 40.01`（开始笔 bi166 end_price 39.79 < 结束笔 bi176
+  end_price 40.01），图上与两侧 up 段连成「连续三个向上的线段」。根因：bi169 起的过渡在
+  bi172 被 reclaim 后，旧实现把 71 课「第一笔破坏前线段」判定绑死 seed 后首轮，漏判
+  bi173（up，40.45 > 段起点 39.90）+ bi175（40.54 > 40.45）的阻断形态。正确处置：S20
+  确认结束在 bi172（39.61，`first_bi_break_then_third_extends`，break=bi173），S21 从
+  bi173 起 up 段。回归：`tests/test_segment.py::test_theory_reclaim_then_first_bi_break_confirms_prior_segment_at_true_low`
+  + `tests/test_segment_chain_integrity.py` 的段方向-起止价一致性断言。
 
 ## 2. 段内两笔一组扩展示例
 
@@ -512,6 +520,7 @@ flowchart TD
 - 方向成立依据（突破第 1 笔结束位置的是哪一根同向笔；或哪根反向笔先破了第 1 笔起点）：
 - 是否允许起段：是 | 否
 - 段链连续性（上一段结束笔的下一笔是否就是本段起点；若中间跳过笔，必须说明他们属于哪一段）：
+- 方向-起止价一致性：向下段 end_price < start_price | 向上段 end_price > start_price（不一致即伪段）：
 
 ### 10.2 终结卡片
 

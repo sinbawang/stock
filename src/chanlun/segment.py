@@ -1343,11 +1343,13 @@ def _extend_segment(
             is_first_transition_round and transition_state == TransitionState.PENDING
         )
         if (
-            is_first_transition_round
-            and not enable_fallback_reverse_break
+            not enable_fallback_reverse_break
             and _first_bi_breaks_prior_segment_and_third_extends(bis, cursor, direction, segment_first_bi)
         ):
             # 71课：第一笔破坏前线段，且第三笔破第一笔结束位置 → 前线段一定结束。
+            # 判定不限于 seed 后的首个转折轮次：reclaim 把段尾推进到新极值后，
+            # 新极值后的第一根反向笔同样是「转折点第一笔」；否则会漏判并靠
+            # 特征序列缺口把段尾错误地定在更高的低点，产出方向与价格矛盾的伪段。
             end_idx = cursor - 1
             break_idx = cursor
             is_confirmed = True

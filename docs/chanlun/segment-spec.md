@@ -108,7 +108,7 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 从转折点开始，第一笔反向笔就破坏前线段，且该笔延伸出三笔后第三笔破第一笔结束位置 → 新线段一定形成、前线段一定结束。
 
 - 状态码：`first_bi_break_then_third_extends`（`theory_confirmed`）。
-- 判定入口：`_first_bi_breaks_prior_segment_and_third_extends()`，仅在首个转折轮次、theory 模式触发。
+- 判定入口：`_first_bi_breaks_prior_segment_and_third_extends()`，theory 模式在**每个转折轮次**检测（不限于 seed 后的首轮）：reclaim 把段尾推进到新极值后，新极值后的第一根反向笔同样是 71 课「转折点第一笔」；2026-12-20 修复了旧实现只检测首轮导致 reclaim 后漏判、段尾被缺口分型错定的缺陷。
 - 若第三笔完全落在第一笔范围内（71课复杂情形），`_first_bi_break_with_contained_third_confirms()` 向后扫描：后续先破第一笔结束位置 → `first_bi_break_then_contained_third_breaks_end`（`theory_confirmed`）确认；先破第一笔开始位置 → 旧线段延续。
 
 ## 6. 未确认尾段（forming segment）
@@ -137,6 +137,9 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
   （旧段延续），而不是新增一段。
 - 推论：图上不存在「线段 — 孤立笔 — 线段」的空档；同向候选若未推进前段极值，只能保持
   「上一段仍为最后一段 + 尾部待定」，不能输出为新段。
+- 段方向必须与起止价一致：向下段 `end_price < start_price`，向上段 `end_price > start_price`；
+  方向-起止价矛盾的段视为伪段。`test_segment_chain_integrity.py` 的全窗口 theory 链闸门自
+  2026-12-20 起直接拦截该情况。
 
 ## 7. theory / practical 双模式
 

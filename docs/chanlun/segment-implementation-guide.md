@@ -103,7 +103,7 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 - practical 分支保留旧的宽口径（允许跳过 pending 中段 / strict 同向合流），不受本不变量约束。
 
 闸门：`tests/test_segment_chain_integrity.py::test_theory_chain_is_contiguous_and_alternating`
-（全部冻结窗口）；构造回归见 `tests/test_segment.py` 的
+（全部冻结窗口，并断言段方向与起止价一致）；构造回归见 `tests/test_segment.py` 的
 `test_theory_mode_rejects_later_same_direction_segment_that_does_not_advance`。
 
 ## 3. 段内扩展
@@ -151,7 +151,8 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 ### 第一笔破坏前线段（71课第一种情况）
 
 - 从转折点开始，若第一笔反向笔就破坏了前线段，且该笔延伸出三笔后第三笔破第一笔的结束位置，则新线段一定形成、前线段一定结束
-- 当前实现把这条主路径正式建模为理论确认：`_first_bi_breaks_prior_segment_and_third_extends()` 在首个转折轮次检测该条件，满足时以 `first_bi_break_then_third_extends`（`theory_confirmed`）确认前线段结束，下一段从该转折第一笔开始
+- 当前实现把这条主路径正式建模为理论确认：`_first_bi_breaks_prior_segment_and_third_extends()` 在**每个转折轮次**检测该条件（不限于 seed 后的首轮：reclaim 把段尾推进到新极值后，新极值后的第一根反向笔同样是「转折点第一笔」），满足时以 `first_bi_break_then_third_extends`（`theory_confirmed`）确认前线段结束，下一段从该转折第一笔开始
+- 反例（2026-12-20 修复）：旧实现把判定绑死 `is_first_transition_round`（`cursor == seed_end_idx + 1`），`000651 1m 2026-12-14 13:11~12-15 10:50` 在 reclaim 后漏判 bi173 的 71 课形态，段尾被特征序列缺口错定到 bi176（40.01 > 段起点 39.90），产出「方向 down 但 end_price > start_price」的伪段；现在段尾正确确认在 bi172（39.61）。
 - 若第三笔完全落在第一笔范围内（71课复杂情形），则 `_first_bi_break_with_contained_third_confirms()` 向后扫描：后续先破第一笔结束位置时以 `first_bi_break_then_contained_third_breaks_end`（`theory_confirmed`）确认；先破第一笔开始位置时旧线段延续
 - 仅在 theory 模式触发；practical 模式下同一形态由 `reverse_break` 兜底覆盖
 
@@ -221,6 +222,9 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 5. 每次同向延长时，是不是创出了新高或新低。
 6. 如果一条线段结束了，是否存在直接特征序列分型，或一笔反向笔破坏了最近关键低点或高点。
 7. 如果最后一条线段没有结束，它是否应当是一个未确认尾段。
+8. 段的起止价是否与方向一致：向下段 `end_price < start_price`、向上段 `end_price > start_price`；
+   不一致说明段尾被特征序列分型错定（2026-12-20 `000651 1m` 实例），优先检查该转折点是否满足
+   71 课第一笔破坏条件（含 reclaim 后新极值的第一根反向笔）。
 
 ## 8. 特征序列上下文约束（N5）
 

@@ -115,7 +115,7 @@
 
 而如果第三笔完全落在第一笔的范围内，则需要继续看是先破结束位置还是先破起始位置，才能决定是新线段成立还是旧线段继续延续。
 
-当前实现已把「第一笔破坏前线段 + 第三笔破第一笔结束位置」这条主路径正式建模为理论确认：`_first_bi_breaks_prior_segment_and_third_extends()` 在首个转折轮次检测该条件，满足时以 `first_bi_break_then_third_extends`（`theory_confirmed`）确认前线段结束。
+当前实现已把「第一笔破坏前线段 + 第三笔破第一笔结束位置」这条主路径正式建模为理论确认：`_first_bi_breaks_prior_segment_and_third_extends()` 在每个转折轮次检测该条件（含 reclaim 后新极值的第一根反向笔，不限于 seed 后首轮），满足时以 `first_bi_break_then_third_extends`（`theory_confirmed`）确认前线段结束。
 
 仍待补充的是「第三笔完全落在第一笔范围内」的中间地带：当前 `_reclaims_transition_back_to_prior_segment()` 主要通过“反向笔是否重新回到原段方向/破坏起点”来做回收判断，属于经验式处理；`transition_pending` 已作为待定过渡态存在，但该分支尚未完整覆盖原文的先破终点/先破起点两种后续分叉的严格几何判据。
 

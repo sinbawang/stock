@@ -254,6 +254,59 @@ class TestIdentifySegments:
         # 链尾的 bi11.. 只是待定过渡区，不属于任何已成立线段。
         assert all(bi_id <= 10 for bi_id in theory[0].bi_ids)
 
+    def test_theory_reclaim_then_first_bi_break_confirms_prior_segment_at_true_low(self):
+        """000651 1m 2026-12-14 13:11~12-15 10:50：reclaim 后仍须执行 71 课第一笔破坏判定。
+
+        旧实现把 71 课判定绑死在 `is_first_transition_round`（仅 seed 后第一轮）：
+        bi3 起的过渡在 bi6 被回收到向下段新低 39.61（reclaim 后 cursor 直接跳到 bi7），
+        导致 bi7-up 突破段起点 39.90、bi9-up 突破 bi7 高点 40.45 的 71 课形态被漏判，
+        随后特征序列缺口把段尾错定在 bi10（40.01 > 起段 39.90），产出「方向 down
+        但开始笔 end_price 39.79 < 结束笔 end_price 40.01」的矛盾段。
+        """
+        bis = [
+            _bi(0, BiDirection.DOWN, 39.90, 39.79),
+            _bi(1, BiDirection.UP, 39.88, 39.79),
+            _bi(2, BiDirection.DOWN, 39.88, 39.78),
+            _bi(3, BiDirection.UP, 39.89, 39.78),
+            _bi(4, BiDirection.DOWN, 39.89, 39.82),
+            _bi(5, BiDirection.UP, 39.85, 39.82),
+            _bi(6, BiDirection.DOWN, 39.85, 39.61),
+            _bi(7, BiDirection.UP, 40.45, 39.61),
+            _bi(8, BiDirection.DOWN, 40.45, 40.29),
+            _bi(9, BiDirection.UP, 40.54, 40.29),
+            _bi(10, BiDirection.DOWN, 40.54, 40.01),
+            _bi(11, BiDirection.UP, 40.18, 40.01),
+            _bi(12, BiDirection.DOWN, 40.18, 40.06),
+            _bi(13, BiDirection.UP, 40.24, 40.06),
+            _bi(14, BiDirection.DOWN, 40.24, 40.07),
+            _bi(15, BiDirection.UP, 40.16, 40.07),
+            _bi(16, BiDirection.DOWN, 40.16, 40.10),
+            _bi(17, BiDirection.UP, 40.32, 40.10),
+            _bi(18, BiDirection.DOWN, 40.32, 40.02),
+        ]
+
+        theory = identify_segments(
+            bis,
+            termination_mode="theory",
+            bootstrap_mode=SEGMENT_BOOTSTRAP_FIRST_VALID_SEED,
+            strict_segment_rules=True,
+        )
+
+        assert len(theory) == 2
+        prior, following = theory
+        assert prior.direction == BiDirection.DOWN
+        assert prior.bi_ids == [0, 1, 2, 3, 4, 5, 6]
+        assert prior.start_price == pytest.approx(39.90)
+        assert prior.end_price == pytest.approx(39.61)
+        assert prior.end_price < prior.start_price
+        assert prior.is_confirmed is True
+        assert prior.stop_reason == "first_bi_break_then_third_extends"
+        assert prior.break_bi_id == 7
+        # 下一段必须紧接 bi7 起向上段，而不是把 bi10.. 继续包进 down 段。
+        assert following.direction == BiDirection.UP
+        assert following.start_bi_id == 7
+        assert following.start_price == pytest.approx(39.61)
+
     def test_theory_mode_enforces_initial_direction_rule(self):
         """theory 模式也必须遵守 71 课起段方向：第三笔未推进首笔 → 不是线段。
 

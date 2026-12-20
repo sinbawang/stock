@@ -7,6 +7,65 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-20 快照：71 课第一笔破坏判定在 reclaim 后漏判（方向-起止价矛盾伪段）
+
+### 现象
+
+`000651 格力电器 1m` 2026-12-14 10:28~12-15 13:33 被用户上报：图上连续三段上升
+（S19 up 39.67→39.90、S20 标 `down` 但 39.90→40.01、S21 up 40.01→40.32）；
+S20 开始笔 bi166 `end_price=39.79` 低于结束笔 bi176 `end_price=40.01`，方向却是 `down`。
+复现：把导出 JSON（`1m (22).json`）里的 240 根笔直接喂给 `identify_segments`，32 段逐段一致。
+
+### 根因
+
+- 向下段 S20 起于 bi166（39.90），真正低点是 bi172（12-15 09:31，39.61）；
+- `_extend_segment()` 在 cursor=169 经 `_reclaims_transition_back_to_prior_segment()` 把段尾
+  回收到 bi172、`cursor = reclaimed_idx + 1 = 173`；
+- 但 71 课分支仍被 `is_first_transition_round`（写死 `cursor == seed_end_idx + 1`，即 169）
+  挡住：bi173（up，40.45 > 段起点 39.90）+ bi175（40.54 > 40.45）已满足
+  「第一笔破坏前线段 + 第三笔破第一笔结束位置」，`_first_bi_breaks_prior_segment_and_third_extends()`
+  根本没被调用；
+- 随后特征序列在 175/177/179 形成缺口底分型（pivot=bi177），把段尾错定在 bi176（40.01），
+  产出「方向 down 但 end_price > start_price」的伪段。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `segment.py::_extend_segment()` | 71 课 `_first_bi_breaks_prior_segment_and_third_extends()` 分支去掉 `is_first_transition_round` 限制：theory 模式每个转折轮次都检测（含 reclaim 推出新极值后的第一根反向笔）。practical 模式因 `enable_fallback_reverse_break=True` 不进入该分支，行为不变。 |
+| `tests/test_segment.py` | 新增 `test_theory_reclaim_then_first_bi_break_confirms_prior_segment_at_true_low`（000651 1m 几何构造回归：down 0→6 39.90→39.61、`first_bi_break_then_third_extends`、break=7；up 从 7 续接）。 |
+| `tests/test_segment_chain_integrity.py` | `test_theory_chain_is_contiguous_and_alternating` 增加段方向-起止价一致性断言（down: `end_price < start_price`；up: `end_price > start_price`）。 |
+| 文档 | `segment-spec.md` §5.4/§6.1、`segment-implementation-guide.md` §2.1/§4/§7、`chanlun-line-segment-original-and-comparison.md` §3.3、`segment-visual-example-library.md` §1/§10.1、`segment-tasks.md` C1/T2/blocker、`chanlun-spec-tasks.md` §1、`buy-sell-multi-level-tasks.md` D2/T1/T3。 |
+
+### 下游影响
+
+- 该 000651 1m 窗口段链 32 → 34 段、不变量异常 0：S20 down 166→172（39.90→39.61，break=bi173），
+  S21 up 173→175（39.61→40.54），S22 down 176→178，S23 up 179→183，恢复方向交替 + 首尾相接。
+- 冻结回放（287 帧）：`confirmed buy3` 18 → 20 帧、`forming buy3` 7 → 5 帧；标准卡锚点零变化。
+- 基线既有红灯（修复前后均失败，与本次无关）：`3S · 000591 5m` 卡片（cutoff=2000 无 confirmed sell3）、
+  `test_signal_forming_reachability::test_three_class_forming_shadowed_by_confirmed_on_frozen_windows`
+  （修复前 7 帧、修复后 5 帧 buy3 forming，期望 0）、`test_signal_repaint_gate`（本地 gitignored
+  `data/reports/**/tech.json` 静态违规）、`test_cls_handler` 3 例（缺 `tencentcloud`）。
+
+### 闸门结果
+
+- `python scripts/run_segment_safety_gates.py --only core regression`：core **114 passed** /
+  regression **185 passed**（含链闸门新增的方向-起止价一致性断言）。
+- consumer：104 passed / 2 skipped / 1 failed（既有 `3S · 000591 5m` 卡片）；
+  signal-lifecycle：37 passed / 2 failed（既有 repaint gate + forming 遮蔽）。
+- 全量（除缺 `httpx2` 的 `test_chanlun_api_app.py`）：**1401 passed / 2 skipped / 6 failed**
+  （3 例 `test_cls_handler` + 上述 3 例既有红灯）。
+
+### 变更说明（提交模板）
+
+```text
+Segment Scope: _extend_segment 71课第一笔破坏判定（去掉 is_first_transition_round 限制）
+Expected Behavior Delta:
+  - 改变：theory 模式下 reclaim 推出新极值后的第一根反向笔也参与 71课第一笔破坏判定；段尾不再被特征序列缺口错定在更高低点
+  - 不变：practical 模式、起段方向条件、stop_reason 契约、其余终结路径
+Safety Gates: run_segment_safety_gates.py core 114 passed / regression 185 passed；新回归 test_theory_reclaim_then_first_bi_break_confirms_prior_segment_at_true_low；链闸门新增方向-起止价一致性
+```
+
 ## 2026-12-01 快照：段链连续性（首尾相接 + 方向交替）
 
 ### 现象

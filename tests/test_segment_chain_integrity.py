@@ -142,6 +142,17 @@ def test_theory_chain_is_contiguous_and_alternating(label: str, csv_path, timefr
         assert segment.bi_ids[0] == segment.start_bi_id
         assert segment.bi_ids[-1] == segment.end_bi_id
         assert len(segment.bi_ids) == len(set(segment.bi_ids))
+        # 段方向必须与起止价一致：000651 1m 曾因漏判 71 课产出「down 段但 end > start」的伪段。
+        if segment.direction.value == "down":
+            assert segment.end_price < segment.start_price, (
+                f"{label}: 向下段 S{segment.segment_id} 起止价矛盾 "
+                f"({segment.start_price} -> {segment.end_price})"
+            )
+        else:
+            assert segment.end_price > segment.start_price, (
+                f"{label}: 向上段 S{segment.segment_id} 起止价矛盾 "
+                f"({segment.start_price} -> {segment.end_price})"
+            )
     for prev, cur in zip(segments, segments[1:]):
         assert cur.start_bi_id == prev.end_bi_id + 1, (
             f"{label}: 段链跳空 S{prev.segment_id}(end {prev.end_bi_id}) -> "
