@@ -128,6 +128,7 @@ def test_build_event_records_emits_dropped_and_superseded_audit_events() -> None
         {
             "point": "buy_2",
             "signal_bi_id": 31,
+            "time": "2026-11-13T09:50:00",
             "forming_at": "2026-11-13T10:00:00",
             "forming_price": 26.5,
             "price": 26.6,
@@ -138,6 +139,7 @@ def test_build_event_records_emits_dropped_and_superseded_audit_events() -> None
             "point": "sell_3",
             "signal_bi_id": 32,
             "superseded_evidence": "reanchored",
+            "time": "2026-11-12T13:50:00",
             "forming_at": "2026-11-12T14:00:00",
             "forming_price": 28.1,
             "price": 28.2,
@@ -151,12 +153,14 @@ def test_build_event_records_emits_dropped_and_superseded_audit_events() -> None
     assert dropped["from_state"] == "forming"
     assert dropped["event_at"] == "2026-11-14T15:30:00"
     assert dropped["anchor_key"] == "31"
-    # 终态事件也带 forming_at：投影层按形成时间归并跨锚点信号（design §2.1 P1）。
+    # 终态事件带 anchor_time / forming_at：投影层按锚点时间归并到原 state 行。
+    assert dropped["anchor_time"] == "2026-11-13T09:50:00"
     assert dropped["forming_at"] == "2026-11-13T10:00:00"
     assert dropped["forming_price"] == 26.5
     assert superseded["from_state"] == "confirmed"
     assert superseded["event_at"] == "2026-11-14T15:30:00"
     assert superseded["anchor_key"] == "32"
+    assert superseded["anchor_time"] == "2026-11-12T13:50:00"
     assert superseded["forming_at"] == "2026-11-12T14:00:00"
 
 

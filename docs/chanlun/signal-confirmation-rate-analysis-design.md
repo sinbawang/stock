@@ -75,15 +75,15 @@
 一个信号的身份：
 
 ```
-signal_id = symbol | timeframe | point | forming_at
+signal_id = symbol | timeframe | point | anchor_time   # 缺失时回退 forming_at
 ```
 
-- `forming_at` = 结构检出时刻（= `detected_at`），同一逻辑信号在整个生命周期内不变；缺失时退化到锚点 `time`，再退化到锚点 `signal_bi_id`。
-- **不再用 `signal_bi_id` 作为分析身份**：它是窗口内的笔序号（`bi.py` 中 `enumerate` 产生），`data_window` 变化（全量重抓 / 重算 / EOD 滚动窗口）时整条笔序列会重排，同一逻辑信号会以新旧两个锚点入库，在明细里表现为「同标的、同点、同形成时间」的重复行，并重复计入确认率分母。
-- 同一 `point` 换新锚点（`signal_bi_id` 变化）但 `forming_at` 相同 → **同一信号**，归并为一行；`forming_at` 不同才是新信号。
+- 优先使用结构锚点时间 `anchor_time`（载荷字段 `time`）；缺失时回退结构检出时刻 `forming_at`（= `detected_at`），再退化到锚点 `signal_bi_id`。
+- **不再用 `signal_bi_id` 作为分析身份**：它是窗口内的笔序号（`bi.py` 中 `enumerate` 产生），`data_window` 变化（全量重抓 / 重算 / EOD 滚动窗口）时整条笔序列会重排、甚至被新信号复用。
+- 同一 `point` 换新 `signal_bi_id` 但锚点时间相同 → **同一信号**，归并为一行；锚点时间不同才是新信号（旧信号按前提破坏与否走 `invalidated` / `dropped`，不得静默 `forming_reanchored`）。
 - 同一信号的多条迁移事件（forming / confirmed / invalidated / dropped / superseded）在 `signal_state` 中合并为一行。
-- `signal_state._id = <symbol>|<timeframe>|<point>|<forming_at>`（各段按 `[^0-9A-Za-z_-]` 替换为 `-`，如 `00700|day|sell3|2026-08-05T00-00-00`）。它**不再**等于事件 `_id` 的前四段：`signal_events._id` 仍按锚点生成（事实源不动），投影层按逻辑身份归并。
-- 无快照的终态事件（只带 `point + signal_bi_id` 的旧 `dropped` / `superseded`）：投影层先按 `symbol|timeframe|point|anchor_key` 反查已有投影，命中即并入同一行，避免另起一行。新版发布链路已让 `forming_dropped_points` / `lifecycle_superseded_points` 携带 `forming_at`。
+- `signal_state._id = <symbol>|<timeframe>|<point>|<anchor_time>`（各段按 `[^0-9A-Za-z_-]` 替换为 `-`，如 `00700|day|sell3|2026-08-05T00-00-00`）；无 `anchor_time` 的旧行回退 `forming_at`。它**不再**等于事件 `_id` 的前四段：`signal_events._id` 仍按锚点生成（事实源不动），投影层按逻辑身份归并。
+- 无快照的终态事件（只带 `point + signal_bi_id` 的旧 `dropped` / `superseded`）：投影层先按 `symbol|timeframe|point|anchor_key` 反查已有投影，并优先用 `forming_at` 精确对齐；命中即并入同一行，无法对齐时 fail closed，避免误关同 anchor_key 的新信号。新版发布链路已让 `forming_dropped_points` / `lifecycle_superseded_points` 携带 `time` / `forming_at`。
 
 > 这是对 design §6.2.1 中“可选 `signal_state`：`_id = symbol|timeframe|point`”的**有意偏离**：按 point 合并会把“同 point 换锚点重新形成”误并成一条，无法满足 spec §2.8.5 的“同 point 换新锚点 = 新信号”。改用 `forming_at` 后，锚点重编号不再产生新身份，只有真正的新检出（新的 `forming_at`）才会开新行。
 

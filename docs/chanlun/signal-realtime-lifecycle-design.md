@@ -52,8 +52,8 @@ stateDiagram-v2
 | --- | --- | --- |
 | `forming → confirmed` | 反向转折已确认且锚点满足 §3.3 | 发点门控；记 `forming_confirmed` 审计 |
 | `forming → invalidated` | 成立前提被破坏（§3.2.1） | `_signal_premise_broken` / `_structural_premise_broken`；`from_state=forming` |
-| `forming → forming` | 同 `point` 锚点随重绘平移（顺延） | 只记 `forming_reanchored` 审计，不失效 |
-| `forming → dropped` | 锚点被纯重绘抹掉、前提未破 | 只记 `forming_dropped` 审计，不失效 |
+| `forming → forming` | 同 `point` 且同锚点时间 `time`，仅 `signal_bi_id` 随重绘重排（顺延） | 只记 `forming_reanchored` 审计，不失效 |
+| `forming → dropped` | 锚点被纯重绘抹掉、前提未破（含同 point 但锚点时间已变的新信号顶替） | 只记 `forming_dropped` 审计（事件带 `time` / `forming_at`），不失效 |
 | `confirmed → invalidated` | 失效条件命中（§3.2） | 回放判据，优先级最高 |
 | `confirmed → superseded` | 结构自然更替 | §3.5 证据链（`reanchored` / `zs_superseded` / `sibling_new_anchor`） |
 
@@ -87,8 +87,9 @@ stateDiagram-v2
   `invalidated_premise ∈ {price, structure}`。
 - **不得误伤**：
   - 同 `point` + 同锚点已升 `confirmed` → 只记 `forming_confirmed`，不失效。
-  - 同 `point` 换新锚点仍 forming → 只记 `forming_reanchored`（顺延），不失效。
-  - 锚点消失且前提未破 → `forming_dropped`（自然终止，仅审计）。
+  - 同 `point`、同锚点时间 `time` 仅笔号重排仍 forming → 只记 `forming_reanchored`（顺延），不失效。
+  - 同 `point` 但锚点时间不同 = 新信号；旧信号按前提破坏与否走 `forming_invalidated` / `forming_dropped`，不得静默顺延。
+  - 锚点消失且前提未破 → `forming_dropped`（自然终止，仅审计；事件必须带 `time` 锚点时间供投影归并）。
 - **终态约束**：同一 `point` + 同一锚点 `forming → invalidated` 后不得回 forming / confirmed，
   否则记 `reconfirm_after_invalidated`（与 confirmed 失效同一条护栏）。
 - **无 TTL**：当前不设有效期。若后续引入，必须新增独立 reason（如 `forming_expired`），

@@ -2608,6 +2608,27 @@ def _structural_premise_broken(point: str, frame: dict[str, object]) -> bool:
     return anchors.get(gate) is None
 
 
+def _forming_identity_continues(
+    record: dict[str, object], payload: dict[str, object]
+) -> bool:
+    """同 point 的 forming 是否仍是同一逻辑信号（锚点平移 → 顺延）。
+
+    `signal_bi_id` 是窗口内笔序号，窗口重基会整体重排；真正的逻辑身份是
+    锚点时间 `time`（缺失时回退 `forming_at`）。锚点时间不同 = 新信号，旧信号
+    必须走 dropped / invalidated 收口，不能静默当作 reanchored 吞掉。
+    旧帧两侧都无身份字段时保持历史行为（视为同一信号）。
+    """
+    record_time = str(record.get("time") or "").strip()
+    payload_time = str(payload.get("time") or "").strip()
+    if record_time and payload_time:
+        return record_time == payload_time
+    record_forming_at = str(record.get("forming_at") or "").strip()
+    payload_forming_at = str(payload.get("forming_at") or "").strip()
+    if record_forming_at and payload_forming_at:
+        return record_forming_at == payload_forming_at
+    return True
+
+
 def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[str, object]:
     """按时间序回放多帧 `analyze_chanlun_signals` 输出，产出 confirmed 信号的生命周期时间线。
 
@@ -2663,7 +2684,6 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
         current_anchors: dict[str, set] = {}
         for point_name, anchor in current:
             current_anchors.setdefault(point_name, set()).add(anchor)
-        current_forming_points = {point_name for point_name, _anchor in current_forming}
 
         # --- forming 集合的跨帧归宿（spec §2.8.3 / design §3.2.1）---
         # 只在**本帧仍可比较**（窗口未重基）时判 forming 失效，否则一律按自然终止处理。
@@ -2678,8 +2698,12 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                     {"frame": idx, "point": key[0], "signal_bi_id": key[1], "transition": "forming_confirmed"}
                 )
                 continue
-            if point_name in current_forming_points:
-                # 顺延：同 point 仍有 forming，只是锚点随重绘平移
+            if any(
+                str(payload.get("point") or "") == point_name
+                and _forming_identity_continues(record, payload)
+                for payload in current_forming.values()
+            ):
+                # 顺延：同 point、同一锚点时间的 forming 仍在，仅 signal_bi_id 随窗口重排
                 forming_reanchored.append(
                     {"frame": idx, "point": key[0], "signal_bi_id": key[1], "kind": "forming_reanchored"}
                 )
@@ -2710,8 +2734,9 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                         "point": key[0],
                         "signal_bi_id": key[1],
                         "kind": "forming_dropped",
-                        # 六字段快照：终态事件也要带形成时间，投影层才能按
-                        # symbol|timeframe|point|forming_at 归并到同一条信号。
+                        # 六字段快照 + 锚点时间：终态事件补齐 time，投影层才能按
+                        # symbol|timeframe|point|anchor_time 命中原 state 行。
+                        "time": record.get("time"),
                         "forming_at": record.get("forming_at"),
                         "forming_price": record.get("forming_price"),
                         "price": record.get("price"),
@@ -2896,7 +2921,8 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                             "signal_bi_id": key[1],
                             "kind": "vanished_on_structure_advance",
                             "evidence": evidence,
-                            # 六字段快照：见 forming_dropped，保证投影归并可用。
+                            # 六字段快照 + 锚点时间：见 forming_dropped，保证投影归并可用。
+                            "time": record.get("time"),
                             "forming_at": record.get("forming_at"),
                             "forming_price": record.get("forming_price"),
                             "price": price,
@@ -3170,7 +3196,8 @@ def derive_signal_lifecycle_transitions(
             "point": entry.get("point"),
             "signal_bi_id": entry.get("signal_bi_id"),
             "superseded_evidence": entry.get("evidence"),
-            # 六字段快照：终态事件带形成时间，投影层才能归并到同一条信号。
+            # 六字段快照 + 锚点时间：终态事件带身份字段，投影层才能归并到同一条信号。
+            "time": entry.get("time"),
             "forming_at": entry.get("forming_at"),
             "forming_price": entry.get("forming_price"),
             "price": entry.get("price"),

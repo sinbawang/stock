@@ -3171,13 +3171,14 @@ def test_replay_forming_still_invalidates_on_price_break_across_data_window_chan
 
 
 def test_derive_forming_dropped_keeps_forming_at_for_projection_merge() -> None:
-    """终态事件也要带 forming_at：投影层按 symbol|timeframe|point|forming_at 归并跨锚点信号。"""
+    """终态事件也要带 identity 字段：投影层按 anchor_time / forming_at 归并跨锚点信号。"""
     previous_frame = _lifecycle_frame(
         [
             _forming_point(
                 "buy1",
                 5,
                 9.8,
+                time="2026-08-20T09:20:00",
                 forming_at="2026-08-20T09:30:00",
                 forming_price=9.8,
             )
@@ -3198,6 +3199,7 @@ def test_derive_forming_dropped_keeps_forming_at_for_projection_merge() -> None:
 
     dropped = result["forming_dropped_points"]
     assert len(dropped) == 1
+    assert dropped[0]["time"] == "2026-08-20T09:20:00"
     assert dropped[0]["forming_at"] == "2026-08-20T09:30:00"
     assert dropped[0]["forming_price"] == 9.8
     assert dropped[0]["price"] == 9.8
@@ -3365,6 +3367,77 @@ def test_replay_forming_reanchored_is_not_invalidated() -> None:
 
     assert result["invalidated"] == []
     assert [entry["kind"] for entry in result["forming_reanchored"]] == ["forming_reanchored"]
+
+
+def test_replay_forming_same_anchor_time_new_bi_is_reanchored() -> None:
+    """窗口重基导致笔号变化但锚点时间相同 → 同一信号，顺延。"""
+    frame_a = _lifecycle_frame(
+        [
+            _forming_point(
+                "buy1",
+                5,
+                9.8,
+                time="2026-12-15T09:44:00",
+                forming_at="2026-12-15T09:54:00",
+            )
+        ]
+    )
+    frame_b = _lifecycle_frame(
+        [
+            _forming_point(
+                "buy1",
+                9,
+                9.4,
+                time="2026-12-15T09:44:00",
+                forming_at="2026-12-15T09:54:00",
+            )
+        ],
+        latest_down=_bi(9, BiDirection.DOWN, high=10.2, low=9.4, day=8),
+    )
+
+    result = replay_confirmed_signal_lifecycle([frame_a, frame_b])
+
+    assert result["forming_dropped"] == []
+    assert [entry["kind"] for entry in result["forming_reanchored"]] == ["forming_reanchored"]
+
+
+def test_replay_forming_different_anchor_time_is_dropped_not_reanchored() -> None:
+    """同 point 但锚点时间不同 = 新信号；旧 forming 必须 dropped，不能静默 reanchor。"""
+    frame_a = _lifecycle_frame(
+        [
+            _forming_point(
+                "buy3",
+                186,
+                2.75,
+                time="2026-12-15T09:44:00",
+                forming_at="2026-12-15T09:54:00",
+                forming_price=2.755,
+            )
+        ]
+    )
+    frame_b = _lifecycle_frame(
+        [
+            _forming_point(
+                "buy3",
+                177,
+                2.74,
+                time="2026-12-15T11:10:00",
+                forming_at="2026-12-15T11:31:00",
+                forming_price=2.745,
+            )
+        ]
+    )
+
+    result = replay_confirmed_signal_lifecycle([frame_a, frame_b])
+
+    assert result["forming_reanchored"] == []
+    assert result["invalidated"] == []
+    assert len(result["forming_dropped"]) == 1
+    dropped = result["forming_dropped"][0]
+    assert dropped["signal_bi_id"] == 186
+    assert dropped["time"] == "2026-12-15T09:44:00"
+    assert dropped["forming_at"] == "2026-12-15T09:54:00"
+    assert dropped["forming_price"] == 2.755
 
 
 def test_derive_signal_lifecycle_transitions_locates_invalidated_at_by_bar_rescan() -> None:
@@ -3882,7 +3955,8 @@ def test_derive_signal_lifecycle_transitions_reports_superseded_points() -> None
             "point": "sell2like",
             "signal_bi_id": 64,
             "superseded_evidence": "reanchored",
-            # 六字段快照：终态事件也要带 forming_at，投影层才能按形成时间归并。
+            # 六字段快照 + 锚点时间：终态事件带 identity 字段，投影层才能归并。
+            "time": None,
             "forming_at": None,
             "forming_price": None,
             "price": 12.0,

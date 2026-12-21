@@ -294,10 +294,10 @@ tests: tests/test_chanlun_analysis.py
 
   | 归宿 | 判定 | 记录 | 是否计入失效 |
   | --- | --- | --- | --- |
-  | 顺延（`forming_reanchored`） | 同 `point` 仍有 forming，但 `signal_bi_id` 已换 | 只记审计事件，不产出 `invalidated` | 否 |
+  | 顺延（`forming_reanchored`） | 同 `point` 且**同锚点时间 `time`** 的 forming 仍在，仅 `signal_bi_id` 随窗口重排 | 只记审计事件，不产出 `invalidated` | 否 |
   | 兑现（`forming_confirmed`） | 同 `point` 在当前帧已 `confirmed`（锚点可换，属兑现 / 更替） | 正常升 confirmed，不产出 `invalidated` | 否 |
   | 失效（`forming_invalidated`） | 同锚点消失，**且**价格 / 结构前提已破坏（判据同 §2.8.5） | 产出 `lifecycle_state=invalidated` + `invalidated_reason` + `from_state=forming` | 是 |
-  | 自然终止（`forming_dropped`） | 同锚点消失，但前提未破坏（纯重绘抹掉） | 只记审计事件，不产出 `invalidated` | 否 |
+  | 自然终止（`forming_dropped`） | 同锚点消失，但前提未破坏（纯重绘抹掉；或同 point 新锚点时间信号顶替） | 只记审计事件（带 `time` / `forming_at`），不产出 `invalidated` | 否 |
 
 - `forming_at` / `forming_price` / `detected_at` 对同一 `point|time` 跨轮取**最早**值（沿用既有「尾部分型
   过滤导致后续帧轻微前移时不顶走首次检出」口径，见 design §4 检出时间修正），避免重绘把早期预警时刻顶走。
