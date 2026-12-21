@@ -50,6 +50,7 @@ from chanlun.data.kline_fetcher import fetch_kline, get_last_fetch_metadata, sav
 from chanlun.data.local_bar_store import MergeStats, detect_incremental_discontinuity, infer_incremental_start, load_local_rows, tail_rows, upsert_local_rows
 from chanlun.data.source_profiles import describe_source_chain, resolve_a_share_intraday_source_label, resolve_hk_minute_source_selection
 from chanlun.fractal import filter_consecutive_fractals, identify_fractals
+from chanlun.indicators import calculate_atr
 from chanlun.models import Bar
 from chanlun.normalize import normalize_bars
 from chanlun.segment import identify_segments
@@ -966,6 +967,7 @@ def build_technical_summary(
         "conclusion": conclusion,
         "suggestion": _extract_prefixed_value_from_text(advice_text, "建议：") or None,
         **_compute_ma_direction(raw_bars),
+        **calculate_atr(raw_bars),
         **build_technical_score_summary(raw_bars, signals, conclusion=conclusion, precision_entry=precision_entry),
         **build_signal_summary_fields(
             signals,

@@ -598,6 +598,27 @@ def test_build_technical_summary_omits_ma_direction_when_bars_insufficient() -> 
     )
 
     assert "ma_direction" not in summary
+    assert "atr" not in summary
+
+
+def test_build_technical_summary_includes_atr_from_ohlc_bars() -> None:
+    signals = {
+        "current_zs": None,
+        "buy_points": [],
+        "sell_points": [],
+        "signal_points": [],
+        "signal_catalog": [],
+        "structure_state": {},
+    }
+    raw_bars = [SimpleNamespace(high=11.0, low=10.0, close=10.5) for _ in range(15)]
+
+    summary = build_technical_summary(
+        "30M", signals, "结论：震荡。\n建议：观察。", raw_bars=raw_bars
+    )
+
+    assert summary["atr"] == 1.0
+    assert summary["atr_period"] == 14
+    assert summary["atr_percent"] == 9.52
 
 
 def test_build_technical_summary_includes_action_value_score() -> None:

@@ -29,6 +29,7 @@ from chanlun.analysis import (
 )
 from chanlun.analysis_contract import SIGNAL_INVALIDATED_REASON_LABELS
 from chanlun.data.quote_repair import repair_nonpositive_quotes
+from chanlun.indicators import calculate_atr
 from chanlun.models import Bi, BiDirection
 from chanlun.segment import (
     build_segment_tail_interpretations,
@@ -1622,6 +1623,9 @@ def build_technical_section(tech_payload: dict[str, Any]) -> dict[str, Any]:
         "ma10": summary.get("ma10"),
         "ma_direction_source": tech_payload.get("timeframe") or PRIMARY_TECHNICAL_TIMEFRAME,
         "ma_direction_inherited": False,
+        "atr": summary.get("atr"),
+        "atr_period": summary.get("atr_period"),
+        "atr_percent": summary.get("atr_percent"),
         "conclusion": summary.get("conclusion"),
         "suggestion": summary.get("suggestion"),
         "buy_points": summary.get("buy_points") or [],
@@ -1658,6 +1662,20 @@ def build_technical_section(tech_payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def attach_atr_from_latest_bars(stock_dir: Path, timeframe: str, section: dict[str, Any]) -> None:
+    """旧 tech.json 未落盘 ATR 时，用同周期最新 K 线 CSV 现算回填。"""
+    if not isinstance(section, dict) or section.get("atr") is not None:
+        return
+    bars_csv = find_latest_chart_bars_csv(stock_dir / timeframe, timeframe)
+    if bars_csv is None:
+        return
+    bars_records = read_csv_records(bars_csv)
+    bars_records, _ = repair_nonpositive_quotes(bars_records)
+    for key, value in calculate_atr(bars_records).items():
+        if section.get(key) is None:
+            section[key] = value
+
+
 def build_timeframe_technical_sections(
     stock_dir: Path,
     timeframes: tuple[str, ...],
@@ -1669,6 +1687,7 @@ def build_timeframe_technical_sections(
         if not tech_path.exists():
             continue
         section = build_technical_section(read_json(tech_path))
+        attach_atr_from_latest_bars(stock_dir, timeframe, section)
         label = TIMEFRAME_LABELS.get(timeframe, timeframe.upper())
         section["key"] = "technical" if timeframe == primary_timeframe else f"technical_{timeframe}"
         section["title"] = f"{label} 技术面"
@@ -2360,6 +2379,9 @@ def build_summary_payload(
             "ma10": tech_summary.get("ma10"),
             "ma_direction_source": tech_payload.get("timeframe") or primary_technical_timeframe,
             "ma_direction_inherited": False,
+            "atr": tech_summary.get("atr"),
+            "atr_period": tech_summary.get("atr_period"),
+            "atr_percent": tech_summary.get("atr_percent"),
             "conclusion": tech_summary.get("conclusion"),
             "suggestion": tech_summary.get("suggestion"),
             "buy_points": tech_summary.get("buy_points") or [],
@@ -2396,6 +2418,8 @@ def build_summary_payload(
             "precision_window_display": precision_window_display,
         }
         tech_card_payload = attach_signal_detected_at(tech_card_payload, fallback_technical, updated_at)
+    if isinstance(tech_card_payload, dict):
+        attach_atr_from_latest_bars(stock_dir, primary_technical_timeframe, tech_card_payload)
     return {
         "schema_version": "v1",
         "symbol": holding.symbol,
@@ -2465,6 +2489,12 @@ def build_detail_payload(
         fallback_technical_sections.get("technical"),
         updated_at,
     )
+    if isinstance(technical, dict):
+        attach_atr_from_latest_bars(
+            stock_dir,
+            safe_text(technical.get("timeframe")) or primary_technical_timeframe,
+            technical,
+        )
     segment_stop_line = (
         build_latest_segment_stop_reason_line(stock_dir, primary_technical_timeframe, tech_payload)
         if tech_payload

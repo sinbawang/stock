@@ -1196,6 +1196,53 @@ def test_build_technical_section_publishes_ma_direction_fields() -> None:
     assert section["ma_direction_inherited"] is False
 
 
+def test_build_technical_section_publishes_atr_fields() -> None:
+    section = module.build_technical_section(
+        {
+            "timeframe": "30m",
+            "summary": {
+                "atr": 0.1234,
+                "atr_period": 14,
+                "atr_percent": 2.35,
+            },
+        }
+    )
+
+    assert section["atr"] == 0.1234
+    assert section["atr_period"] == 14
+    assert section["atr_percent"] == 2.35
+
+
+def test_build_timeframe_technical_sections_backfills_atr_from_latest_bars_csv(tmp_path: Path) -> None:
+    stock_dir = tmp_path / "000591"
+    day_dir = stock_dir / "day"
+    analyze_dir = day_dir / "analyze"
+    analyze_dir.mkdir(parents=True)
+    (day_dir / "tech.json").write_text(
+        json.dumps(
+            {
+                "timeframe": "day",
+                "summary": {"operation_level": "DAY", "conclusion": "震荡"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    bars_csv = analyze_dir / "000591_day_20260102_to_20260123.csv"
+    lines = ["ts,open,high,low,close,volume"]
+    for index in range(15):
+        lines.append(f"2026-01-{index + 2:02d},10.5,11.0,10.0,10.5,1000")
+    bars_csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    sections = module.build_timeframe_technical_sections(stock_dir, ("day",))
+
+    assert len(sections) == 1
+    assert sections[0]["key"] == "technical_day"
+    assert sections[0]["atr"] == 1.0
+    assert sections[0]["atr_period"] == 14
+    assert sections[0]["atr_percent"] == 9.52
+
+
 def test_build_technical_section_publishes_phase_trend_and_div_type() -> None:
     section = module.build_technical_section(
         {
