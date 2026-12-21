@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from .models import Bar, Bi, Segment, Zhongshu
+from .take_profit import attach_take_profit_targets
 from .zhongshu import is_zhongshu_expansion
 from .zhongshu_contract import (
     CONSUMPTION_LEVEL_LABELS,
@@ -2340,27 +2341,44 @@ def build_signal_summary_fields(
     previous_frame: dict[str, object] | None = None,
     data_window: str | None = None,
     raw_bars: list[Bar] | None = None,
+    timeframe: str | None = None,
 ) -> dict[str, object]:
     # spec_id: SPEC.BUY_SELL.CORE（见 docs/chanlun/buy-sell-multi-level-spec.md）
     same_level_consumption_level = signals.get("same_level_consumption_level")
     structure_phase = build_structure_phase(signals.get("structure_state"))
     trend_type = build_trend_type(signals.get("structure_state"))
     div_type = build_div_type(signals)
-    current_frame = to_lifecycle_frame(signals, data_window=data_window, raw_bars=raw_bars)
+    source_signal_points = [
+        dict(payload)
+        for payload in (signals.get("signal_points") or [])
+        if isinstance(payload, dict)
+    ]
+    source_catalog = [
+        dict(payload)
+        for payload in (signals.get("signal_catalog") or [])
+        if isinstance(payload, dict)
+    ]
+    if timeframe:
+        attach_take_profit_targets(source_signal_points, raw_bars, timeframe)
+        attach_take_profit_targets(source_catalog, raw_bars, timeframe)
+    working_signals = dict(signals)
+    working_signals["signal_points"] = source_signal_points
+    working_signals["signal_catalog"] = source_catalog
+    current_frame = to_lifecycle_frame(working_signals, data_window=data_window, raw_bars=raw_bars)
     self_broken_forming_keys = _collect_self_broken_forming_keys(
-        signals,
+        working_signals,
         current_frame,
         raw_bars=raw_bars,
     )
     filtered_signal_points = [
         payload
-        for payload in list(signals.get("signal_points", []))
+        for payload in source_signal_points
         if not (
             payload.get("lifecycle_state") == SignalLifecycleState.FORMING.value
             and (str(payload.get("point") or ""), payload.get("signal_bi_id")) in self_broken_forming_keys
         )
     ]
-    signals_for_lifecycle = dict(signals)
+    signals_for_lifecycle = dict(working_signals)
     signals_for_lifecycle["signal_points"] = filtered_signal_points
     transitions = derive_signal_lifecycle_transitions(
         previous_frame,
@@ -2372,7 +2390,7 @@ def build_signal_summary_fields(
         "buy_points": [_format_signal_point_name(str(point)) for point in signals.get("buy_points", [])],
         "sell_points": [_format_signal_point_name(str(point)) for point in signals.get("sell_points", [])],
         "signal_points": filtered_signal_points,
-        "signal_catalog": list(signals.get("signal_catalog", [])),
+        "signal_catalog": source_catalog,
         "forming_points": list(signals.get("forming_points", [])),
         "invalidated_points": list(transitions.get("invalidated_points", [])),
         "forming_invalidated_points": list(transitions.get("forming_invalidated_points", [])),

@@ -958,10 +958,15 @@ def build_technical_summary(
     precision_entry: dict[str, object] | None = None,
     previous_frame: dict[str, object] | None = None,
     data_window: str | None = None,
+    timeframe: str | None = None,
 ) -> dict[str, object]:
     conclusion = _extract_prefixed_value_from_text(advice_text, "结论：") or None
     route_fields = _build_route_level_fields(timeframe_label, signals)
     transition_fields = _extract_transition_state_fields(signals)
+    effective_timeframe = timeframe
+    if not effective_timeframe:
+        normalized_label = str(timeframe_label or "").strip().lower()
+        effective_timeframe = "day" if normalized_label == "日线" else normalized_label
     return {
         "operation_level": timeframe_label,
         "conclusion": conclusion,
@@ -974,6 +979,7 @@ def build_technical_summary(
             previous_frame=previous_frame,
             data_window=data_window,
             raw_bars=raw_bars,
+            timeframe=effective_timeframe,
         ),
         **route_fields,
         **transition_fields,
@@ -1349,6 +1355,7 @@ def export_case(
         raw_bars=raw_bars,
         previous_frame=previous_frame,
         data_window=resolve_lifecycle_data_window(raw_bars),
+        timeframe=timeframe,
     )
     report_text = analysis_text + "\n\n" + advice_text + "\n"
     latest_zhongshu = serialize_zhongshu(zhongshus[-1]) if zhongshus else None

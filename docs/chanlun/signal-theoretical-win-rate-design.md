@@ -1,6 +1,6 @@
 # 买卖点理论胜率（Spec + Design）
 
-> 状态：**待实现复核**（2026-11-28 口径已确认）
+> 状态：**待实现复核**（2026-11-28 口径已确认；2026-12-21 新增止盈结算 `take_profit`）
 > 目标页面：`westock/miniprogram/pages/signalConfirmation/index`（页面名「信号质量」，Tab：确认率 / 理论胜率）
 > 数据源：CloudBase `signal_state`（由 `signal_events` 派生）
 > 关联文档：
@@ -17,12 +17,13 @@
 
 | # | 决策 | 结论 |
 | --- | --- | --- |
-| 1 | 结算时机 | 至少包含 `invalidated`、`reverse_signal`、`forming_expired`。**不再用 `resolved_kind`**（首次解决 ≠ 最终了结）。 |
+| 1 | 结算时机 | 包含 `invalidated`、`reverse_signal`、`take_profit`、`forming_expired`。**不再用 `resolved_kind`**（首次解决 ≠ 最终了结）。 |
 | 2 | 胜率分母 | **只含 `settled`**（已了结且价格可用的信号），衡量「已了结信号的胜负」。 |
 | 3 | 持平 | `flat` 计入分母，但不计为赢。 |
 | 4 | 结算价 | **必须落库 `settle_price`**，并与 `settle_at` 同 bar 配对。 |
 | 5 | 日聚合 | 按 `forming_at` 归属，与确认率同 cohort；每桶返回 `settled` / `evaluated` / `unsettled` 与 `maturity`。 |
 | 6 | 页面 | 保留 `pages/signalConfirmation` 路径，标题/入口改为「信号质量」，Tab 切换不重新请求。 |
+| 7 | 止盈结算 | 新增 `take_profit` 出场候选；止盈百分比 = `max(本周期ATR × 周期对应ATR倍数, 对应周期最低止盈百分比)`，例如 1m = `max(5ATR, 1%)`；目标价的首次触及按盘中 `high/low` 判定，早于其他了结事件时按目标价结算为 `win`。 |
 
 ---
 
@@ -54,12 +55,20 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `settle_status` | string | `open` / `settled` / `missing_price` / `void` |
-| `settle_reason` | string/null | `invalidated` / `reverse_signal` / `forming_expired` |
+| `settle_reason` | string/null | `invalidated` / `reverse_signal` / `take_profit` / `forming_expired` |
 | `settle_at` | string/null | 结算事件时间（naive 北京时间），与 `settle_price` 同 bar |
-| `settle_price` | number/null | 结算价（事件 K 线收盘价） |
+| `settle_price` | number/null | 结算价（事件 K 线收盘价；`take_profit` 为理论止盈价） |
 | `settle_return_pct` | number/null | 方向调整后的毛收益，百分数（`2.31` = +2.31%） |
 | `settle_outcome` | string/null | `win` / `loss` / `flat` |
-| `settle_version` | string | 结算规则版本，当前 `chronological_v1` |
+| `settle_version` | string | 结算规则版本；新增止盈口径时升为 `chronological_v3` |
+| `forming_atr` | number/null | 形成时点冻结的同周期 ATR(14)（价格单位，Wilder） |
+| `forming_atr_percent` | number/null | `forming_atr / forming_price × 100`，形成快照 |
+| `forming_atr_period` | number | ATR 周期，默认 14 |
+| `take_profit_pct` | number/null | 该信号的止盈百分比（按 §3.1.1 公式计算） |
+| `take_profit_price` | number/null | 止盈目标价（买点上浮 / 卖点下浮） |
+| `take_profit_source` | string/null | `atr`（ATR 决定） / `floor`（最低止盈兜底） / `atr_missing_fallback` |
+| `take_profit_hit_at` | string/null | 首次触及止盈价的 bar 时间（naive 北京时间） |
+| `take_profit_hit_price` | number/null | 首次触及时的理论成交价（= `take_profit_price`，与 `take_profit_hit_at` 配对） |
 | `last_bar_ts` | string/null | 最近一次同步的 K 线时间（来自 `lifecycle_frame`） |
 | `last_bar_close` | number/null | 该 K 线收盘价，与 `last_bar_ts` 配对 |
 
@@ -84,6 +93,7 @@ stateDiagram-v2
   [*] --> open: forming / confirmed
   open --> settled: invalidated（失效价）
   open --> settled: reverse_signal（反向信号检出价）
+  open --> settled: take_profit（目标止盈价）
   open --> settled: forming_expired（超时，最新 bar 收盘价）
   open --> void: dropped
   open --> missing_price: 有结算时机但价格缺失
@@ -98,19 +108,64 @@ stateDiagram-v2
 
 1. `invalidated`：`invalidated_at` + `invalidated_price`。
 2. `reverse_signal`：同组中**严格晚于入场**的第一条反向信号（`side` 相反）的 `forming_at` + `forming_price`。
-3. `forming_expired`：仅 `state=forming` 且未确认、未失效、未遇反向信号；超过 TTL 后取 `last_bar_close`。
+3. `take_profit`：目标价首次被触及的 bar（`take_profit_hit_at`）+ 理论止盈价（`take_profit_hit_price`）。
+4. `forming_expired`：仅 `state=forming` 且未确认、未失效、未遇反向信号；超过 TTL 后取 `last_bar_close`。
 
-选择**时间最早**的候选；同一时刻按 `invalidated > reverse_signal > forming_expired` 排序。
+选择**时间最早**的候选；同一时刻按 `invalidated > reverse_signal > take_profit > forming_expired` 排序。
+
+#### 3.1.1 止盈结算（`take_profit`，2026-12-21 新增）
+
+**口径**：按本周期 ATR 计算动态止盈百分比，并设周期最低止盈下限：
+
+$$
+tp\_pct = \max\left(atr\_pct \times k_{tf},\; floor_{tf}\right)
+$$
+
+其中：
+
+- `forming_atr`：复用 `chanlun.indicators.calculate_atr(raw_bars, period=14)`（Wilder ATR），取 `forming_at` 所在 bar 及之前的原始 K 线计算；它在信号形成时**冻结快照**，不随后续帧 ATR 变化。
+- `atr_pct = forming_atr / forming_price × 100`（以入场价 `forming_price` 为分母）。
+- `k_tf`：周期对应 ATR 倍数；`floor_tf`：对应周期最低止盈百分比。
+- `forming_atr` 缺失（少于 14 根 bar 或无高低价）时，`tp_pct = floor_tf`，记录 `take_profit_source = atr_missing_fallback`，不得伪造 ATR。
+
+**v1 默认配置**：
+
+| 周期 | ATR 周期 | ATR 倍数 `k` | 最低止盈 `floor` | 说明 |
+| --- | --- | --- | --- | --- |
+| `1m` | 14 | 5 | 1% | 已确认口径：`max(5ATR, 1%)` |
+| `5m` | 14 | 5 | 2% | v1 建议默认，可配置复核 |
+| `30m` | 14 | 4 | 3% | v1 建议默认，可配置复核 |
+| `day` | 14 | 3 | 5% | v1 建议默认，可配置复核 |
+
+- 配置可覆盖：按周期环境变量/配置项覆盖 `ATR 倍数` 与 `最低止盈`（如 `SIGNAL_TAKE_PROFIT_ATR_MULTIPLE_1M` / `SIGNAL_TAKE_PROFIT_MIN_PCT_1M`，其他周期同后缀），并支持统一默认值。
+- 目标价（价格按 4 位小数存储）：
+
+$$
+P^{tp} =
+\begin{cases}
+round(forming\_price \times (1 + tp\_pct/100), 4), & side = buy \\
+round(forming\_price \times (1 - tp\_pct/100), 4), & side = sell
+\end{cases}
+$$
+
+- **首次触及判定**：只看严格晚于 `forming_at` 所在 bar 的 K 线：
+  - 买点：`bar.high >= take_profit_price`；
+  - 卖点：`bar.low <= take_profit_price`。
+  - 首次命中时：`take_profit_hit_at = bar.ts`，`take_profit_hit_price = take_profit_price`（理论成交价，不用该 bar 收盘价）；该候选按 `settle_price = take_profit_price`、`settle_at = take_profit_hit_at` 结算，`settle_return_pct` 按 §3.3 公式计算（方向调整后约为 `+tp_pct`），`settle_outcome = win`。
+- **适用范围**：`forming` / `confirmed` 且 `forming_price` 有效的信号；`dropped` 仍为 `void`，不进胜率分母（另行统计“止盈命中率”时再单独消费命中字段）。
+- **同 bar 冲突（保守优先）**：同一根 K 线可能同时触及止盈和失效（或反向/到期），OHLC 无法确定先后，按 `invalidated > reverse_signal > take_profit > forming_expired` 处理；即同 bar 同时触及止盈与失效价时记失效，避免胜率虚高。
+- **时间先后**：严格按候选时间最早者取胜；止盈命中晚于到期 bar 时，`forming_expired` 胜出；止盈命中晚于 `reverse_signal`/`invalidated` 时不生效。
+- **数据来源要求**：`signal_state` 目前只有 `last_bar_ts/last_bar_close`，不足以判断盘中是否触及目标；必须由采集端（有原始 K 线的一方）扫描 `high/low` 后把 `forming_atr*`、`take_profit_*`、`take_profit_hit_at/price` 写入事件载荷/投影，云端 `signal_state` 以最早命中快照单调合并。缺这些字段时 `take_profit` 候选直接跳过，不得用收盘价冒充盘中触及。
 
 关键约定：
 
-- **不看最终 `state` 决定出场**，而是按时间找第一个了结事件。`confirmed` 但尚未失效/反向的信号是 `open`，**不进胜率分母**。
+- **不看最终 `state` 决定出场**，而是按时间找第一个了结事件。`confirmed` 但尚未失效/反向/止盈的信号是 `open`，**不进胜率分母**。
 - `reverse_signal` 用**检出**（forming）而非确认；人工交易在信号出现时就会反应。
 - 第一条反向信号即使缺价也**不跳过**（跳过会引入未来信息）；缺价 → `missing_price`。
 - `superseded` 不是出场；同侧更替不改变 `open` 状态。
 - `dropped` 是作废，不是亏损；`void` 排除。
 - 价格/时间必须同 bar 配对；缺任一 → `missing_price`，不计入胜率。
-- **结算单调性**：已 `settled` / `void` 的信号不会因后续重算退回 `open`；若之后补到更早的出场事件（例如迟到的失效/反向信号），按更早者更新；同一时刻按 `invalidated > reverse_signal > forming_expired` 取优先级。
+- **结算单调性**：已 `settled` / `void` 的信号不会因后续重算退回 `open`；若之后补到更早的出场事件（例如迟到的失效/反向/止盈信号），按更早者更新；同一时刻按 `invalidated > reverse_signal > take_profit > forming_expired` 取优先级。
 
 ### 3.2 `forming_expired` TTL
 
@@ -251,6 +306,7 @@ $$
 - `winRateMissingPrice`
 - `settleUnknown`（迁移前没有 `settle_status` 的行）
 - `winRateOutcomeMissing`（`settled` 但缺 `settle_outcome`，正常应为 0）
+- `takeProfitAtrFallback`（缺少 ATR、回退到周期最低止盈的信号数）
 
 ### 6.2 `listSignals`
 
@@ -264,7 +320,15 @@ $$
   "settlePrice": 110,
   "settleReturnPct": 10,
   "settleOutcome": "win",
-  "settleVersion": "chronological_v1",
+  "settleVersion": "chronological_v3",
+  "formingAtr": 0.12,
+  "formingAtrPercent": 0.8,
+  "formingAtrPeriod": 14,
+  "takeProfitPct": 4,
+  "takeProfitPrice": 114.4,
+  "takeProfitSource": "atr",
+  "takeProfitHitAt": null,
+  "takeProfitHitPrice": null,
   "settlement": {
     "status": "settled",
     "reason": "reverse_signal",
@@ -297,7 +361,7 @@ $$
   - 6 张卡：理论胜率、已结算、胜负结构、未结算、平均收益、整体成熟度。
   - 趋势：盈利/亏损/持平堆叠柱 + 胜率线 + 4 期加权 MA；低成熟度桶浅色 + 虚线描边。
   - 选中桶：`settled` / `evaluated` / `unsettled`、胜负结构、胜率/MA、平均收益、成熟度与提示。
-  - 明细：结算状态、结算时间、入场→结算价、收益、结果、最近 bar；缺价/超时/待了结用行标记。
+  - 明细：结算状态、结算时间、入场→结算价、收益、结果、最近 bar；缺价/超时/待了结用行标记；`settleReason=take_profit` 显示「止盈」，并展示 `takeProfitPct` / `takeProfitPrice` / `takeProfitHitAt` 审计字段。
 - 确认率 Tab 保持原内容不变。
 
 ---
@@ -315,6 +379,10 @@ $$
 | 多信号重叠 | 每个信号独立结算；不做组合/仓位层面胜率 |
 | 费用/滑点 | 不计；页面注明毛收益 |
 | 跨周期比较 | 过滤周期后再比较；1m 与 day 的持有期差异很大 |
+| ATR 缺失（不足 14 根 / 无高低价） | 回退 `floor_tf` 最低止盈，`take_profit_source=atr_missing_fallback`，`dataQuality.takeProfitAtrFallback +1` |
+| 缺 `take_profit_hit_at/price`（旧事件或未回填） | 跳过 `take_profit` 候选，仅保留既有 `invalidated/reverse_signal/forming_expired` 结算，不伪造止盈 |
+| 同 bar 同时触及止盈与失效/反向 | 保守按 `invalidated > reverse_signal > take_profit > forming_expired` 取优先级 |
+| 止盈口径变更 | `settle_version` 升为 `chronological_v3`；旧 `chronological_v2` 行保留原值，需回填时按 K 线重算命中字段后再 `settleStates` |
 | 历史台账包含修复前代码产物 | 台账只追加、不回写；按 `code_fingerprint` / `created_at` 识别旧口径样本，必要时按 cohort 排除（默认保留） |
 
 ### 8.1 三个入口为什么可能不一致（00175 实例）

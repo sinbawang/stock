@@ -42,6 +42,14 @@ def _payload() -> dict:
                     "price": 27.01,
                     "forming_at": "2026-11-14T10:06:00",
                     "forming_price": 27.08,
+                    "forming_atr": 0.05,
+                    "forming_atr_percent": 0.1846,
+                    "forming_atr_period": 14,
+                    "take_profit_pct": 1.0,
+                    "take_profit_price": 27.35,
+                    "take_profit_source": "floor",
+                    "take_profit_hit_at": "2026-11-14T10:12:00",
+                    "take_profit_hit_price": 27.35,
                 },
                 {
                     "point": "buy_3",
@@ -86,6 +94,15 @@ def test_build_event_records_emits_forming_confirmed_and_invalidated() -> None:
     # 结算超时需要「最新 bar 时间 + 同 bar 收盘价」配对。
     assert confirmed["last_bar_ts"] == "2026-11-14T15:00:00"
     assert confirmed["last_bar_close"] == 27.66
+    forming = next(record for record in records if record["event"] == "forming")
+    assert forming["forming_atr"] == 0.05
+    assert forming["forming_atr_percent"] == 0.1846
+    assert forming["forming_atr_period"] == 14.0
+    assert forming["take_profit_pct"] == 1.0
+    assert forming["take_profit_price"] == 27.35
+    assert forming["take_profit_source"] == "floor"
+    assert forming["take_profit_hit_at"] == "2026-11-14T10:12:00"
+    assert forming["take_profit_hit_price"] == 27.35
 
     invalidated = records[-1]
     assert invalidated["invalidated_at"] == "2026-11-14T11:02:00"
