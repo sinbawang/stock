@@ -7,6 +7,52 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-21 快照：包含第三笔的种子未纳入方向成立笔（S22/S30 伪段与过早 pending）
+
+### 现象
+
+`1c1b29a` 修复 reclaim 后 `000651 1m` 仍有三段被用户指出「特征序列不构成顶底分型」：
+- S21 `up 173-175`（39.61→40.54）：71 课复杂情形确认（第一笔 bi176 破坏前段、第三笔 bi178 被
+  bi176 包含、bi188 先破 bi176 结束位 40.01），属合法无分型确认；
+- S22 `down 176-178`（40.54→40.06）：`first_bi_break_then_contained_third_breaks_end`，但该段
+  三笔本身「第三笔低点 40.06 > 第一笔低点 40.01」尚无方向，方向到 bi188（低点 39.85）才成立；
+- S30 `down 210-212`（39.66→39.18）：`exhausted_confirmed_bis` 停在 3 笔，方向同样要到
+  bi222（低点 39.01）才成立；其后仍另起 S31（213-217）等段。
+
+### 根因
+
+`_initial_direction_established()` 只返回 bool；`_extend_segment()` 在 `initial_direction_ok=True`
+时仍把 `seed_end_idx` 写死为 `start_idx + 2`、`cursor = start_idx + 3`。第三笔被包含时，方向实际
+由更晚的同向笔（bi188 / bi222）才成立，但终结循环提前在 bi179 / bi213 开跑：
+- S22 在 cursor=179 用 71 课包含第三笔分支（扫描到未来 bi183）把段尾收在 178；
+- S30 在弱同向笔 bi214 处直接 `exhausted_confirmed_bis` 停成 3 笔 pending。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `segment.py` | 新增 `_initial_direction_established_idx()` 返回方向成立笔下标；`_extend_segment()` 的种子区间取 `max(start_idx+2, established_idx)`，`cursor` 与初始 `reverse_indices` 从种子尾巴重算；fallback seed 路径同样扩展。`_initial_direction_established()` 保留为 bool 包装。 |
+| `tests/test_segment.py` | 新增 000651 1m 两段几何回归：`test_theory_contained_seed_extends_to_direction_establishing_bi`（S21 保持 71 课确认、S22 应为 down 176-190 `feature_sequence_gap_fractal`、无 179 起 up 段）、`test_theory_contained_seed_not_ended_early_as_pending_before_establishing_bi`（S30 应为 down 210-222 `feature_sequence_fractal` 而非 pending 210-212）。 |
+| 文档 | `segment-spec.md` §6、`segment-implementation-guide.md` §2；`docs/chanlun/segment-feature-sequence-and-fractal-confirmation.md` 从会话附件恢复到仓库并加入 `segment-doc-map.md`。 |
+| 真实卡片 | `1B · 300124 1m` 关联中枢 `zs3→zs2`（旧 81-83 伪 pending 段并入 down 81-113）；`1BL · 00700 1m` 旧 94-96 伪 pending 段并入 down 94-126，forming buy1like 锚点 `bi96/436.4 → bi126/425.2`（f12–f13）。同步 `tests/test_example_library_real_cases.py` 与 `buy-sell-multi-level-example-cases.md`。 |
+
+### 下游影响
+
+- `000651 1m 20261130~20261218`（239 确认笔）：段链 34 → 22；关键变化：S12 down 160-172
+  吸收旧中段 pending，S13 up 173-175 保持 71 课确认，S14 down 176-190（gap fractal，break=191），
+  S20 down 210-222（feature fractal，break=223）。
+- `300124 1m` / `00700 1m` 冻结窗口：移除 3 笔伪 pending 段（81-83 / 94-96），两卡锚点按上表更新。
+- 已知未在本轮变动范围：`_build_standard_feature_sequence()` 仍以单一 `feature_sequence_id` 合并全部相邻包含元素，未实现恢复文档 §2.4 的「e1↔e2 跨分界不合并 / 段方向合并」，作为后续单独收口项。
+
+### 闸门结果
+
+- `python scripts/run_segment_safety_gates.py --only core regression`：core **117 passed** /
+  regression **185 passed**。
+- `test_example_library_real_cases.py::test_case_card_reproduces_on_frozen_window`：5 passed /
+  1 failed（既有 `3S · 000591 5m` 红灯，与本次无关）；consumer 其余 84 passed。
+- 全量基线既有红灯未变（`test_cls_handler` 3 例缺 `tencentcloud`、`3S · 000591 5m`、
+  `test_signal_forming_reachability`、`test_signal_repaint_gate`）。
+
 ## 2026-12-20 快照：71 课第一笔破坏判定在 reclaim 后漏判（方向-起止价矛盾伪段）
 
 ### 现象

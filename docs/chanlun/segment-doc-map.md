@@ -17,6 +17,8 @@
 2. 原文复核与示例支撑（理论/评审文档）
 - [segment-review-entry.md](segment-review-entry.md)
 - 用途：给下一轮线段 review 一个单页入口，统一原文定义、当前实现、pending/重写样例和消费红线。
+- [segment-feature-sequence-and-fractal-confirmation.md](segment-feature-sequence-and-fractal-confirmation.md)
+- 用途：严格按 67/71/72/77/78/79/81 课梳理特征序列的包含关系处理（含跨分界 e1-e2 不合并、第二特征序列全并）与顶底分型确认口径。
 - [segment-original-review-matrix.md](segment-original-review-matrix.md)
 - 用途：逐课对照线段原文定义与当前仓库线段口径，显式标注理论与工程边界。
 - [segment-visual-example-library.md](segment-visual-example-library.md)

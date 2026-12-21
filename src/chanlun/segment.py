@@ -463,17 +463,18 @@ def _forms_initial_segment(window: List[Bi], *, strict_segment_rules: bool = Fal
     return True
 
 
-def _initial_direction_established(bis: List[Bi], start_idx: int) -> bool:
-    """71 课：转折后第一笔为 first，后续同向笔先破 first 结束位置 → 新段方向成立。
+def _initial_direction_established_idx(bis: List[Bi], start_idx: int) -> Optional[int]:
+    """71 课：返回「起段方向成立」的同向笔下标；方向不成立/数据不足返回 None。
 
-    若第三笔完全落在第一笔范围内，三笔尚无方向；继续向后看：
-    - 任一后续同向笔突破 first 结束位置 → 新线段成立；
-    - 反向笔先突破 first 开始位置 → 旧线段延续，候选不成立。
+    若第三笔完全落在第一笔范围内，三笔尚无方向，必须继续向后看：
+    - 任一后续同向笔突破 first 结束位置 → 从该笔起新线段方向成立（返回其下标）；
+    - 反向笔先突破 first 开始位置 → 旧线段延续，候选不成立（返回 None）。
 
-    该判定只回答「方向是否成立」，不回答线段终结；终结仍由特征序列/破坏笔处理。
+    该下标必须被 `_extend_segment` 纳入种子区间；否则会在方向尚未成立时提前
+    进入终结判定，产出靠未来笔「倒推」出来的伪段或过早 pending 段。
     """
     if start_idx + 2 >= len(bis):
-        return False
+        return None
     first = bis[start_idx]
     direction = first.direction
     if direction == BiDirection.UP:
@@ -488,9 +489,9 @@ def _initial_direction_established(bis: List[Bi], start_idx: int) -> bool:
         if bi.direction == direction:
             if direction == BiDirection.UP:
                 if bi.high > first_end:
-                    return True
+                    return idx
             elif bi.low < first_end:
-                return True
+                return idx
         else:
             # 起段前三笔里的第二笔是自然回抽，不参与「先破 first 起点」的回收判定；
             # 71 课的分叉从第三笔之后才开始。
@@ -498,10 +499,15 @@ def _initial_direction_established(bis: List[Bi], start_idx: int) -> bool:
                 continue
             if direction == BiDirection.UP:
                 if bi.low < first_start:
-                    return False
+                    return None
             elif bi.high > first_start:
-                return False
-    return False
+                return None
+    return None
+
+
+def _initial_direction_established(bis: List[Bi], start_idx: int) -> bool:
+    """兼容旧调用：只回答方向是否成立；需要知道成立位置时用 `_initial_direction_established_idx`。"""
+    return _initial_direction_established_idx(bis, start_idx) is not None
 
 
 def _feature_sequence_has_gap(left_bi: Bi, right_bi: Bi) -> bool:
@@ -1277,14 +1283,22 @@ def _extend_segment(
     is_confirmed = False
 
     initial_forms = _forms_initial_segment(initial, strict_segment_rules=strict_segment_rules)
-    initial_direction_ok = (
-        not require_initial_progression or _initial_direction_established(bis, start_idx)
-    )
+    established_idx: Optional[int] = None
+    if require_initial_progression:
+        established_idx = _initial_direction_established_idx(bis, start_idx)
+        initial_direction_ok = established_idx is not None
+    else:
+        initial_direction_ok = True
     if initial_forms and initial_direction_ok:
         seed_start_idx = start_idx
-        seed_end_idx = start_idx + 2
+        # 第三笔被第一笔包含时，方向要到更晚的同向笔才成立；该笔之前的笔
+        # 都只是待定过渡区，必须纳入种子区间后才能开始找线段终结。
+        seed_end_idx = max(
+            start_idx + 2,
+            established_idx if established_idx is not None else start_idx + 2,
+        )
         direction = initial[0].direction
-        cursor = start_idx + 3
+        cursor = seed_end_idx + 1
     else:
         # 起段三笔有重叠但方向始终未成立：该起点本身不是合法线段起点，
         # 不得再向后找 fallback seed 并把更晚的种子硬套回当前起点（会产出方向矛盾的伪段）。
@@ -1303,13 +1317,21 @@ def _extend_segment(
             return None
 
         seed_start_idx, seed_end_idx = fallback_seed
+        if require_initial_progression:
+            fallback_established_idx = _initial_direction_established_idx(bis, seed_start_idx)
+            if fallback_established_idx is not None:
+                seed_end_idx = max(seed_end_idx, fallback_established_idx)
         direction = bis[seed_start_idx].direction
-        cursor = seed_start_idx + 3
+        cursor = seed_end_idx + 1
 
     end_idx = seed_end_idx
-    reverse_indices = [seed_start_idx + 1]
+    reverse_indices = [
+        idx
+        for idx in range(seed_start_idx + 1, seed_end_idx + 1)
+        if bis[idx].direction != direction
+    ]
 
-    last_same_extreme, last_reverse_extreme = _segment_extremes(bis, start_idx, end_idx)
+    last_same_extreme, last_reverse_extreme = _segment_extremes(bis, seed_start_idx, end_idx)
     pending_gap_break_idx: Optional[int] = None
     # 冲突规则：一旦缺口再分辨先触发 False（先破第一笔起点），
     # 当前线段后续不再接受 gap 候选的 True 翻案，避免同形态窗口漂移。

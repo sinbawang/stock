@@ -52,6 +52,8 @@ CASE_CARDS = (
         # 2026-12-01 重锚：原 `1B · 000591 day @f10/1010 (bi77)` 依赖 bi73-77 的伪 down 段
         # （与前段同为 down 且未创新低、中间还跳过 bi72）。段链不变量落地后该帧不合法，
         # 改钉 300124 1m 的真实 buy1 样本（同一 `bottom_divergence_near_zs_low` 依据码）。
+        # 2026-12-21：包含第三笔的种子方向成立笔修复后，旧 81-83 伪 pending 段并入
+        # down 81-113，中枢编号顺移（旧 zs3 → zs2），锚点/价格不变。
         "card": "1B · 300124 1m",
         "symbol": "300124",
         "timeframe": "1m",
@@ -60,23 +62,25 @@ CASE_CARDS = (
         "point": "buy1",
         "signal_bi": 215,
         "price": 54.4,
-        "related_zs": 3,
+        "related_zs": 2,
         "basis": "bottom_divergence_near_zs_low",
     },
     {
+        # 2026-12-21 重锚：包含第三笔的种子方向成立笔修复后，旧 94-96 伪 pending 段并入
+        # down 94-126，forming buy1like 由 bi96/436.4 后移到 bi126/425.2（f12–f13 可复现）。
         "card": "1BL · 00700 1m",
         "symbol": "00700",
         "timeframe": "1m",
         "cutoff_index": 13,
         "cutoff": 3500,
         "point": "buy1like",
-        "signal_bi": 96,
-        "price": 436.4,
+        "signal_bi": 126,
+        "price": 425.2,
         "related_zs": 0,
         "basis": "consolidation_divergence_reverse_low",
         # spec §2.8.1 例外 / §2.8.2：类一 confirmed 需「回中枢」（价格重回 [ZD, ZG]）。
-        # 本窗口离开段破 ZD=440.6 后，后续反向向上笔最高仅 439.8（< ZD），价格始终未回中枢，
-        # 故该类一买在全窗口（f9–f13）稳定为 **forming**（watch 档），不升 confirmed。
+        # 本窗口离开段破 ZD=440.6 后，后续反向向上段最高仅 430.8（< ZD），价格始终未回中枢，
+        # 故该类一买保持 **forming**（watch 档），不升 confirmed。
         "lifecycle": "forming",
     },
     {

@@ -307,6 +307,110 @@ class TestIdentifySegments:
         assert following.start_bi_id == 7
         assert following.start_price == pytest.approx(39.61)
 
+    def test_theory_contained_seed_extends_to_direction_establishing_bi(self):
+        """000651 1m 2026-12-15 10:19~12-16 11:15：第三笔被第一笔包含时，
+        必须先等后续同向笔破第一笔结束位置（bi188 破 bi176 低点 40.01）才算方向成立，
+        不能把 176-178 直接收成向下段（原「S22 down 40.54->40.06」伪段），
+        也不能在 179 起再造一个 up 段。
+
+        注：S21 up 173-175 仍由 71 课复杂情形（第一笔 bi176 破坏前段、第三笔 bi178
+        被 bi176 包含、bi188 先破 bi176 结束位）确认，本身不要求特征序列分型。
+        """
+        bis = [
+            _bi(173, BiDirection.UP, 40.45, 39.61),
+            _bi(174, BiDirection.DOWN, 40.45, 40.29),
+            _bi(175, BiDirection.UP, 40.54, 40.29),
+            _bi(176, BiDirection.DOWN, 40.54, 40.01),
+            _bi(177, BiDirection.UP, 40.18, 40.01),
+            _bi(178, BiDirection.DOWN, 40.18, 40.06),
+            _bi(179, BiDirection.UP, 40.24, 40.06),
+            _bi(180, BiDirection.DOWN, 40.24, 40.07),
+            _bi(181, BiDirection.UP, 40.16, 40.07),
+            _bi(182, BiDirection.DOWN, 40.16, 40.10),
+            _bi(183, BiDirection.UP, 40.32, 40.10),
+            _bi(184, BiDirection.DOWN, 40.32, 40.02),
+            _bi(185, BiDirection.UP, 40.14, 40.02),
+            _bi(186, BiDirection.DOWN, 40.14, 40.06),
+            _bi(187, BiDirection.UP, 40.23, 40.06),
+            _bi(188, BiDirection.DOWN, 40.23, 39.85),
+            _bi(189, BiDirection.UP, 40.05, 39.85),
+            _bi(190, BiDirection.DOWN, 40.05, 39.69),
+            _bi(191, BiDirection.UP, 39.83, 39.69),
+            _bi(192, BiDirection.DOWN, 39.83, 39.74),
+            _bi(193, BiDirection.UP, 39.92, 39.74),
+            _bi(194, BiDirection.DOWN, 39.92, 39.68),
+            _bi(195, BiDirection.UP, 39.73, 39.68),
+            _bi(196, BiDirection.DOWN, 39.73, 39.58),
+        ]
+
+        theory = _identify_segments(
+            bis,
+            termination_mode="theory",
+            bootstrap_mode=SEGMENT_BOOTSTRAP_FIRST_VALID_SEED,
+            strict_segment_rules=True,
+        )
+
+        assert len(theory) >= 3
+        prior, following, next_up = theory[:3]
+        assert prior.direction == BiDirection.UP
+        assert (prior.start_bi_id, prior.end_bi_id) == (173, 175)
+        assert prior.stop_reason == "first_bi_break_then_contained_third_breaks_end"
+
+        assert following.direction == BiDirection.DOWN
+        assert (following.start_bi_id, following.end_bi_id) == (176, 190)
+        assert following.is_confirmed is True
+        assert following.stop_reason == "feature_sequence_gap_fractal"
+        assert following.break_bi_id == 191
+        assert following.end_price == pytest.approx(39.69)
+
+        assert next_up.direction == BiDirection.UP
+        assert (next_up.start_bi_id, next_up.end_bi_id) == (191, 193)
+        assert not any(s.start_bi_id == 179 for s in theory)
+
+    def test_theory_contained_seed_not_ended_early_as_pending_before_establishing_bi(self):
+        """000651 1m 2026-12-17 09:51~11:27：down 210-212 第三笔未创新低，
+        方向要到 bi222（低点 39.01）才成立；不能像旧实现那样在 bi214 附近就
+        以 `exhausted_confirmed_bis` 停在 210-212，再另起 213-217。
+        正确结果：down 210-222 由特征序列底分型确认（break=223）。
+        """
+        bis = [
+            _bi(210, BiDirection.DOWN, 39.66, 39.16),
+            _bi(211, BiDirection.UP, 39.23, 39.16),
+            _bi(212, BiDirection.DOWN, 39.23, 39.18),
+            _bi(213, BiDirection.UP, 39.25, 39.18),
+            _bi(214, BiDirection.DOWN, 39.25, 39.20),
+            _bi(215, BiDirection.UP, 39.29, 39.20),
+            _bi(216, BiDirection.DOWN, 39.29, 39.24),
+            _bi(217, BiDirection.UP, 39.35, 39.24),
+            _bi(218, BiDirection.DOWN, 39.35, 39.27),
+            _bi(219, BiDirection.UP, 39.30, 39.27),
+            _bi(220, BiDirection.DOWN, 39.30, 39.22),
+            _bi(221, BiDirection.UP, 39.34, 39.22),
+            _bi(222, BiDirection.DOWN, 39.34, 39.01),
+            _bi(223, BiDirection.UP, 39.29, 39.01),
+            _bi(224, BiDirection.DOWN, 39.29, 39.16),
+            _bi(225, BiDirection.UP, 39.31, 39.16),
+        ]
+
+        theory = _identify_segments(
+            bis,
+            termination_mode="theory",
+            bootstrap_mode=SEGMENT_BOOTSTRAP_FIRST_VALID_SEED,
+            strict_segment_rules=True,
+        )
+
+        assert len(theory) == 2
+        down, tail = theory
+        assert down.direction == BiDirection.DOWN
+        assert (down.start_bi_id, down.end_bi_id) == (210, 222)
+        assert down.is_confirmed is True
+        assert down.stop_reason == "feature_sequence_fractal"
+        assert down.break_bi_id == 223
+        assert down.end_price == pytest.approx(39.01)
+        assert tail.direction == BiDirection.UP
+        assert tail.start_bi_id == 223
+        assert tail.is_confirmed is False
+
     def test_theory_mode_enforces_initial_direction_rule(self):
         """theory 模式也必须遵守 71 课起段方向：第三笔未推进首笔 → 不是线段。
 
