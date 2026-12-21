@@ -108,6 +108,7 @@ def test_notify_invalidated_signals_uses_invalidated_only(monkeypatch, tmp_path)
     module.notify_invalidated_signals(args)
 
     assert captured["only_invalidated"] is True
+    assert captured["include_take_profit"] is True
     assert captured["include_forming"] is False
     assert captured["freshness_max_age_days"] is None
     assert captured["timeframes"] == ["30m", "5m", "1m"]

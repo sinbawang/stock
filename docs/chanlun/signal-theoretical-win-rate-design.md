@@ -40,7 +40,7 @@
 ### 1.2 非目标
 
 - 不做实际执行跟踪、不引入 `execution_status` / `entry_price_actual`。
-- 不做逐笔复盘页面、不改造飞书推送。
+- 不做逐笔复盘页面；飞书仅新增「止盈命中」事件推送，不改现有买卖点生命周期口径。
 - 不修改买卖点判定算法。
 - 不采购实时行情接口；只使用 `tech.json` 已有的 `lifecycle_frame.last_bar_ts/last_bar_close`。
 - 不计手续费、印花税、滑点、仓位；所有收益均为**毛收益**。
@@ -392,7 +392,7 @@ $$
 | 入口 | 读源 | 行为 |
 | --- | --- | --- |
 | 买卖点页 | 最新发布包 `summary.json` / `detail.json` | 只含当前生效 / 已确认信号；已失效或新段链不再产出的点不显示 |
-| 飞书 | `notify_signals.py` + 去重状态 | 默认 `max_age_days=0`：预备按 `forming_at`、确认按 `confirmed_at`、失效按 `invalidated_at` 只看当天；EOD 调度命令带 `--notify-invalidated` 只补推失效且不设窗口 |
+| 飞书 | `notify_signals.py` + 去重状态 | 默认 `max_age_days=0`：预备按 `forming_at`、确认按 `confirmed_at`、失效按 `invalidated_at`、止盈按 `take_profit_hit_at` 只看当天；EOD 调度命令带 `--notify-invalidated` 只补推失效与止盈命中且不设窗口 |
 | 信号质量（理论胜率） | `signal_state` 历史台账 | 一信号一行，含已失效 / 已结算样本；只追加，不回写 |
 
 飞书去重键同时使用 `forming_at` 与锚点 `time`（`event_identity_keys`）：1m 实盘中

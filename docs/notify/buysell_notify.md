@@ -14,6 +14,7 @@
 - 扫描 `data/reports/<symbol>/<timeframe>/tech.json` 里的买卖点（`summary.signal_points` + `summary.forming_points` + `summary.invalidated_points`）。
 - 覆盖全部点类型：一/二/三类买卖点、类一/类二买卖点。
 - 同时推送**确认**、**预备/迹象**、**已失效**三种生命周期（预备=提前预警；可用 `--no-forming` 只推确认+失效）。
+- 当信号带止盈命中快照（`take_profit_hit_at` / `take_profit_hit_price`）时，额外推送独立的**止盈**事件：展示止盈目标幅度/价格、来源（ATR / 最低止盈 / ATR 缺失回退）以及首次命中时间/命中价；同一逻辑信号只推一次。
 - 失效信号带「失效时间 / 失效价 / 失效原因」，不再静默跳过。
 - **去重**：同一「标的 | 周期 | 方向 | 点类型 | 事件时间 | 生命周期」只推一次，重复运行不会刷屏；
   失效事件用 `invalidated_at` 作时间分量，同一信号二次失效也能区分。
@@ -25,6 +26,7 @@
   - 第二行（spec §2.8.4 事件六字段，缩进展示）：「检出 `forming_price` @ `forming_at` → 确认 `confirmed_price` @ `confirmed_at` → 失效 `invalidated_price` @ `invalidated_at`」
     （标签与小程序买卖点表的「检出 / 确认」两行一致）；缺哪段就省略哪段，
     旧 tech.json 缺字段时自动省略整行。
+  - 止盈事件另起一行：主行展示「**止盈**·点类型 价命中时间」，第二行展示「目标 `take_profit_pct` · 价 `take_profit_price`（来源）→ 命中 `take_profit_hit_price` @ `take_profit_hit_at`」。
 - 每次推送会在信号列表下方附上 `data/reports/HSTECH/1m/tech.json` 的**恒生科技指数 1M 技术面最新建议**；只推**标题 + 结论 / 理由 / 建议**（外加数据时间，统一转为北京时间并显示 `+08:00`），`结构说明`、`监视器`、`信号说明`、`消费说明`、`转场说明`、`节奏监视` 等长尾内容留在 tech.json / advice.txt 里，卡片不再携带；文件缺失时自动省略，不影响买卖点通知。
 
 > 说明：通知器只**读取现有 tech.json**，自己不跑缠论检测。请在生成/刷新 tech.json 之后再调用它。
@@ -112,7 +114,7 @@ python scripts/run_scheduled_technical_refresh.py --refresh-mode m30_intraday \
   --tech-timeframes 30m 5m 1m --publish-timeframes 30m 5m 1m day --notify
 ```
 
-`run_m30_intraday_scheduler.py` 的盘中内置档位（`intraday` / `m5_intraday` / `m1_intraday`）**已默认带 `--notify`**，所以用调度器跑盘中刷新时会自动推送；`eod` 档默认带 `--notify-invalidated`，**只补推收盘后新失效的信号**（避免把确认/预备在收盘时重复刷屏）。缺 `FEISHU_WEBHOOK_URL` 时只打印 `..._notify_skip` / `eod_notify_invalidated_skip` 并继续，不中断刷新。
+`run_m30_intraday_scheduler.py` 的盘中内置档位（`intraday` / `m5_intraday` / `m1_intraday`）**已默认带 `--notify`**，所以用调度器跑盘中刷新时会自动推送（含新止盈命中）；`eod` 档默认带 `--notify-invalidated`，**只补推收盘后新失效和新止盈命中的信号**（避免把确认/预备在收盘时重复刷屏）。缺 `FEISHU_WEBHOOK_URL` 时只打印 `..._notify_skip` / `eod_notify_invalidated_skip` 并继续，不中断刷新。
 
 > ⚠️ 首次启用自动化前，务必先手动跑一次 `python scripts/notify_signals.py --seed-only` 建基线，否则第一次刷新会把当前所有历史信号一次性推出来。
 
@@ -143,7 +145,8 @@ schtasks /Create /TN "buysell-notify" /SC MINUTE /MO 5 ^
 ## 7. 去重与状态
 
 - 状态文件默认 `data/_meta/notify_state.json`，结构：`{"sent_keys": [...], "updated_at": "..."}`。
-- 去重键含**生命周期**，因此同一个点「预备」推一次、「确认」再推一次（预备预警 + 确认提醒）。
+- 去重键含**生命周期**，因此同一个点「预备」推一次、「确认」再推一次（预备预警 + 确认提醒），止盈命中再单独推一次。
+- 止盈事件只在 `take_profit_hit_at` 不晚于失效时刻时生成；同 bar 同时触及止盈与失效按云端保守口径不推止盈。
 - 想重置（重新从头推）直接删除状态文件；想避免历史信号刷屏则改用 `--seed-only` 重建基线。
 
 ---
@@ -167,4 +170,4 @@ schtasks /Create /TN "buysell-notify" /SC MINUTE /MO 5 ^
 python -m pytest tests/test_signal_notifier.py -q
 ```
 
-覆盖：信号提取（确认/预备/失效、标签映射、失效字段）、去重（跨运行、三种生命周期分别推）、`--seed-only` / `--dry-run`、卡片结构（含事件六字段与失效段渲染）、飞书签名、发送重试。
+覆盖：信号提取（确认/预备/失效/止盈、标签映射、失效字段、止盈目标与命中）、去重（跨运行、各生命周期分别推）、`--seed-only` / `--dry-run`、卡片结构（含事件六字段、失效段与止盈快照渲染）、飞书签名、发送重试。

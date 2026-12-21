@@ -242,6 +242,22 @@ def test_notify_only_invalidated_filters_other_lifecycles(tmp_path: Path) -> Non
     assert "预备" not in content
 
 
+def test_notify_only_invalidated_can_include_take_profit(tmp_path: Path) -> None:
+    events = extract_signal_events(_tech_payload_with_take_profit())
+    state = tmp_path / "state.json"
+    sent: list = []
+    new = notify_new_signals(
+        events,
+        state_path=state,
+        sender=lambda *a, **k: sent.append(a),
+        only_invalidated=True,
+        include_take_profit=True,
+        freshness_max_age_days=None,
+    )
+    assert {event.lifecycle for event in new} == {"take_profit"}
+    assert len(sent) == 1
+
+
 def test_notify_seed_only_marks_without_sending(tmp_path: Path) -> None:
     state = tmp_path / "state.json"
     sent: list = []
@@ -603,6 +619,144 @@ def test_extract_signal_events_clamps_inverted_confirmed_at() -> None:
     assert event.confirmed_price == 33.7
     content = build_signal_card([event])["card"]["elements"][0]["text"]["content"]
     assert "检出 33.7 @ 2026-09-02 13:30:00 → 确认 33.7 @ 2026-09-02 13:30:00" in content
+
+
+def _tech_payload_with_take_profit() -> dict:
+    return {
+        "symbol": "000591",
+        "name": "太阳能",
+        "timeframe": "30m",
+        "generated_at": "2026-12-21T06:00:00+00:00",
+        "summary": {
+            "signal_points": [
+                {
+                    "point": "buy1",
+                    "lifecycle_state": "confirmed",
+                    "time": "2026-12-21T10:00:00",
+                    "price": 4.2,
+                    "forming_at": "2026-12-21T09:45:00",
+                    "forming_price": 4.18,
+                    "confirmed_at": "2026-12-21T09:50:00",
+                    "confirmed_price": 4.25,
+                    "forming_atr": 0.013,
+                    "forming_atr_percent": 0.31,
+                    "forming_atr_period": 14,
+                    "take_profit_pct": 1.5,
+                    "take_profit_price": 4.2462,
+                    "take_profit_source": "atr",
+                    "take_profit_hit_at": "2026-12-21T11:00:00",
+                    "take_profit_hit_price": 4.2462,
+                },
+                {
+                    "point": "sell3",
+                    "lifecycle_state": "confirmed",
+                    "time": "2026-12-21T10:10:00",
+                    "price": 4.63,
+                    "forming_at": "2026-12-21T09:55:00",
+                    "forming_price": 4.6,
+                    "take_profit_pct": 2.0,
+                    "take_profit_price": 4.508,
+                    "take_profit_source": "floor",
+                    "take_profit_hit_at": None,
+                    "take_profit_hit_price": None,
+                },
+            ],
+            "forming_points": [],
+            "invalidated_points": [],
+            "ma_direction": "男上位",
+            "div_type": "bottom",
+        },
+    }
+
+
+def test_extract_signal_events_adds_take_profit_event_and_card() -> None:
+    events = extract_signal_events(_tech_payload_with_take_profit())
+    assert len(events) == 3
+    take_profit_events = [event for event in events if event.lifecycle == "take_profit"]
+    assert len(take_profit_events) == 1
+    take_profit = take_profit_events[0]
+    assert take_profit.point == "buy1"
+    assert take_profit.lifecycle_label == "止盈"
+    assert take_profit.take_profit_pct == 1.5
+    assert take_profit.take_profit_price == 4.2462
+    assert take_profit.take_profit_source == "atr"
+    assert take_profit.take_profit_hit_at == "2026-12-21T11:00:00"
+    assert take_profit.take_profit_hit_price == 4.2462
+
+    line = _format_event_line(take_profit)
+    assert "**止盈**·一买" in line
+    assert "价4.2462 @ 2026-12-21 11:00" in line
+    assert "目标 1.5% · 价4.2462（ATR）" in line
+    assert "命中 4.2462 @ 2026-12-21 11:00" in line
+    assert "30M男上位" in line
+
+    content = build_signal_card(events, title="买卖点")["card"]["elements"][0]["text"]["content"]
+    assert "**止盈**·一买" in content
+    assert "目标 1.5% · 价4.2462（ATR）" in content
+    assert "命中 4.2462 @ 2026-12-21 11:00" in content
+    # 没有命中时只保留原有确认事件，不生成止盈事件。
+    assert not any(
+        event.lifecycle == "take_profit" and event.point == "sell3" for event in events
+    )
+
+
+def test_take_profit_event_skips_same_bar_or_later_invalidation_and_uses_hit_freshness() -> None:
+    payload = _tech_payload_with_take_profit()
+    payload["summary"]["signal_points"] = [
+        {
+            "point": "buy1",
+            "lifecycle_state": "confirmed",
+            "time": "2026-12-21T10:00:00",
+            "price": 4.2,
+            "forming_at": "2026-12-21T09:45:00",
+            "forming_price": 4.18,
+            "take_profit_pct": 1.5,
+            "take_profit_price": 4.2462,
+            "take_profit_source": "atr",
+            "take_profit_hit_at": "2026-12-21T11:00:00",
+            "take_profit_hit_price": 4.2462,
+            "invalidated_at": "2026-12-21T11:00:00",
+        }
+    ]
+    assert not any(
+        event.lifecycle == "take_profit" for event in extract_signal_events(payload)
+    )
+    payload["summary"]["signal_points"][0]["invalidated_at"] = "2026-12-21T12:00:00"
+    take_profit = next(
+        event for event in extract_signal_events(payload) if event.lifecycle == "take_profit"
+    )
+    assert event_freshness_date(take_profit) == date(2026, 12, 21)
+
+
+def test_notify_dedupes_take_profit_event_separately_from_confirmed(tmp_path: Path) -> None:
+    events = extract_signal_events(_tech_payload_with_take_profit())
+    take_profit = next(event for event in events if event.lifecycle == "take_profit")
+    confirmed = next(
+        event for event in events if event.point == "buy1" and event.lifecycle == "confirmed"
+    )
+    assert event_key(take_profit) != event_key(confirmed)
+
+    state = tmp_path / "notify_state.json"
+    sent: list[tuple] = []
+    sender = lambda card, **kwargs: sent.append((card, kwargs))
+
+    first = notify_new_signals(
+        [take_profit],
+        state_path=state,
+        sender=sender,
+        freshness_max_age_days=None,
+    )
+    second = notify_new_signals(
+        [take_profit],
+        state_path=state,
+        sender=sender,
+        freshness_max_age_days=None,
+    )
+    assert len(first) == 1
+    assert second == []
+    assert len(sent) == 1
+    saved = json.loads(state.read_text(encoding="utf-8"))
+    assert any(key.endswith("|take_profit") for key in saved["sent_keys"])
 
 
 def _fresh_event(

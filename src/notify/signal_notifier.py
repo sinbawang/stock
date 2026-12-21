@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
@@ -22,6 +22,13 @@ DIRECTION_EMOJI = {"buy": "🟢", "sell": "🔴"}
 MA_DIRECTION_EMOJI = {"女上位": "👸", "男上位": "🤴"}
 DIV_TYPE_LABELS = {"top": "顶背驰", "bottom": "底背驰", "none": "无背驰"}
 DEFAULT_MAX_STATE_KEYS = 3000
+TAKE_PROFIT_LIFECYCLE = "take_profit"
+TAKE_PROFIT_LIFECYCLE_LABEL = "止盈"
+TAKE_PROFIT_SOURCE_LABELS = {
+    "atr": "ATR",
+    "floor": "最低止盈",
+    "atr_missing_fallback": "ATR缺失回退",
+}
 # 新鲜度口径默认时区：买卖点事件时间戳为交易所本地时间（A 股 / 港股均 +08）。
 DEFAULT_SIGNAL_TIMEZONE = "Asia/Shanghai"
 # 入口层（CLI / 调度器）默认的新鲜度窗口：0 = 仅当前交易日。库层默认 None（不过滤）。
@@ -60,6 +67,11 @@ class SignalEvent:
     ma_direction: str = ""
     div_type: str = ""
     observed_at: str = ""
+    take_profit_pct: Optional[float] = None
+    take_profit_price: Optional[float] = None
+    take_profit_source: str = ""
+    take_profit_hit_at: str = ""
+    take_profit_hit_price: Optional[float] = None
 
 
 def _coerce_float(value: Any) -> Optional[float]:
@@ -214,6 +226,7 @@ def _event_from_point(
     if not event_time and lifecycle == "invalidated":
         # 极旧载荷可能既无锚点时间也无确认/检出时间，最后才回退失效时刻。
         event_time = invalidated_at
+    take_profit_hit_at = str(raw.get("take_profit_hit_at") or "").strip()
     return SignalEvent(
         symbol=symbol,
         name=name,
@@ -236,6 +249,56 @@ def _event_from_point(
         ma_direction=ma_direction,
         div_type=div_type,
         observed_at=observed_at,
+        take_profit_pct=_coerce_float(raw.get("take_profit_pct")),
+        take_profit_price=_coerce_float(raw.get("take_profit_price")),
+        take_profit_source=str(raw.get("take_profit_source") or "").strip(),
+        take_profit_hit_at=take_profit_hit_at,
+        take_profit_hit_price=_coerce_float(raw.get("take_profit_hit_price")),
+    )
+
+
+def _take_profit_event_from_point(
+    symbol: str,
+    name: str,
+    timeframe: str,
+    raw: dict[str, Any],
+    *,
+    ma_direction: str = "",
+    div_type: str = "",
+    observed_at: str = "",
+) -> Optional[SignalEvent]:
+    """由带止盈命中快照的买卖点生成独立的「止盈」事件。"""
+
+    hit_at = str(raw.get("take_profit_hit_at") or "").strip()
+    if not hit_at:
+        return None
+    hit_price = _coerce_float(raw.get("take_profit_hit_price"))
+    if hit_price is None or hit_price <= 0:
+        hit_price = _coerce_float(raw.get("take_profit_price"))
+    if hit_price is None or hit_price <= 0:
+        return None
+    # 同 bar 失效优先于止盈（云端结算口径），且失效之后的命中不应再通知。
+    invalidated_at = str(raw.get("invalidated_at") or "").strip()
+    if invalidated_at and hit_at >= invalidated_at:
+        return None
+    base = _event_from_point(
+        symbol,
+        name,
+        timeframe,
+        raw,
+        None,
+        ma_direction=ma_direction,
+        div_type=div_type,
+        observed_at=observed_at,
+    )
+    if base is None:
+        return None
+    return replace(
+        base,
+        lifecycle=TAKE_PROFIT_LIFECYCLE,
+        lifecycle_label=TAKE_PROFIT_LIFECYCLE_LABEL,
+        take_profit_hit_at=hit_at,
+        take_profit_hit_price=hit_price,
     )
 
 
@@ -288,14 +351,37 @@ def extract_signal_events(
         seen.add(key)
         events.append(event)
 
+    def _add_take_profit(raw: dict[str, Any]) -> None:
+        if not include_forming and str(raw.get("lifecycle_state") or "").strip().lower() == "forming":
+            return
+        event = _take_profit_event_from_point(
+            symbol,
+            name,
+            timeframe,
+            raw,
+            ma_direction=direction,
+            div_type=div_type,
+            observed_at=observed_at,
+        )
+        if event is None:
+            return
+        key = event_key(event)
+        if key in seen:
+            return
+        seen.add(key)
+        events.append(event)
+
     for raw in summary.get("signal_points") or []:
         _add(raw, None)
+        _add_take_profit(raw)
     # 失效信号单独成行（RS0）：confirmed→invalidated 的终态也要通知。
     for raw in summary.get("invalidated_points") or []:
         _add(raw, "invalidated")
+        _add_take_profit(raw)
     if include_forming:
         for raw in summary.get("forming_points") or []:
             _add(raw, "forming")
+            _add_take_profit(raw)
     return events
 
 
@@ -396,7 +482,9 @@ def event_freshness_date(event: SignalEvent) -> Optional[date]:
     非失效态缺失时回退到锚点 ``time``。无法解析时返回 ``None``，调用方不拦截。
     """
 
-    if event.lifecycle == "forming":
+    if event.lifecycle == TAKE_PROFIT_LIFECYCLE:
+        raw = event.take_profit_hit_at or event.confirmed_at or event.time
+    elif event.lifecycle == "forming":
         raw = event.forming_at or event.time
     elif event.lifecycle == "invalidated":
         # 失效事件按失效时刻判定；缺失时不拦截（fail-open），由去重键防重复。
@@ -530,12 +618,33 @@ def _observed_hhmm(observed_at: str) -> str:
     return ""
 
 
+def _format_take_profit_snapshot(event: SignalEvent) -> str:
+    """渲染止盈事件的目标与首次命中快照。"""
+
+    parts: list[str] = []
+    target_bits: list[str] = []
+    if event.take_profit_pct is not None:
+        target_bits.append(f"{event.take_profit_pct:g}%")
+    if event.take_profit_price is not None:
+        target_bits.append(f"价{event.take_profit_price:g}")
+    if target_bits:
+        target = "目标 " + " · ".join(target_bits)
+        source_label = TAKE_PROFIT_SOURCE_LABELS.get(
+            event.take_profit_source, event.take_profit_source
+        )
+        if source_label:
+            target = f"{target}（{source_label}）"
+        parts.append(target)
+    if event.take_profit_hit_at or event.take_profit_hit_price is not None:
+        parts.append(
+            _format_stamped("命中", event.take_profit_hit_at, event.take_profit_hit_price)
+        )
+    return " → ".join(part for part in parts if part)
+
+
 def _format_event_line(event: SignalEvent) -> str:
     emoji = DIRECTION_EMOJI.get(event.direction, "🔵")
     name = event.name or event.symbol
-    price = f" 价{event.price:g}" if event.price is not None else ""
-    moment = (event.time or event.invalidated_at).replace("T", " ")
-    tail = f" @ {moment}" if moment else ""
     tail_parts: list[str] = []
     if event.ma_direction:
         direction_emoji = MA_DIRECTION_EMOJI.get(event.ma_direction, "")
@@ -544,11 +653,29 @@ def _format_event_line(event: SignalEvent) -> str:
     if event.div_type:
         tail_parts.append(DIV_TYPE_LABELS.get(event.div_type, event.div_type))
     tail_suffix = f"｜{' · '.join(tail_parts)}" if tail_parts else ""
-    main = (
-        f"{emoji} **{name} {event.symbol}** {event.timeframe.upper()}"
-        f"｜**{event.lifecycle_label}**·{event.point_label}{price}{tail}{tail_suffix}"
-    )
-    snapshot = _format_lifecycle_snapshot(event)
+    if event.lifecycle == TAKE_PROFIT_LIFECYCLE:
+        hit_price = (
+            event.take_profit_hit_price
+            if event.take_profit_hit_price is not None
+            else event.price
+        )
+        price = f" 价{hit_price:g}" if hit_price is not None else ""
+        moment = (event.take_profit_hit_at or event.time).replace("T", " ")
+        tail = f" @ {moment}" if moment else ""
+        main = (
+            f"{emoji} **{name} {event.symbol}** {event.timeframe.upper()}"
+            f"｜**{event.lifecycle_label}**·{event.point_label}{price}{tail}{tail_suffix}"
+        )
+        snapshot = _format_take_profit_snapshot(event)
+    else:
+        price = f" 价{event.price:g}" if event.price is not None else ""
+        moment = (event.time or event.invalidated_at).replace("T", " ")
+        tail = f" @ {moment}" if moment else ""
+        main = (
+            f"{emoji} **{name} {event.symbol}** {event.timeframe.upper()}"
+            f"｜**{event.lifecycle_label}**·{event.point_label}{price}{tail}{tail_suffix}"
+        )
+        snapshot = _format_lifecycle_snapshot(event)
     # 发射/数据时刻：类二 confirmed_at 是回填的结构 K 线时间，可能比真正检出早数十分钟
     # （实测 1m 段确认滞后 56/75 min）。并列展示「数据 HH:MM」= 本信号被检出那一轮的跑批时刻，
     # 让「结构确认 13:26 · 数据 14:03」一眼可辨，消除「时间戳穿越」的误解。
@@ -605,6 +732,7 @@ def notify_from_reports(
     reference_date: Optional[date] = None,
     timezone: str = DEFAULT_SIGNAL_TIMEZONE,
     only_invalidated: bool = False,
+    include_take_profit: bool = False,
     **send_kwargs: Any,
 ) -> list[SignalEvent]:
     """扫描报告目录收集买卖点并推送新信号的一站式封装。
@@ -634,6 +762,7 @@ def notify_from_reports(
         reference_date=reference_date,
         timezone=timezone,
         only_invalidated=only_invalidated,
+        include_take_profit=include_take_profit,
         **send_kwargs,
     )
 
@@ -652,6 +781,7 @@ def notify_new_signals(
     timezone: str = DEFAULT_SIGNAL_TIMEZONE,
     max_state_keys: int = DEFAULT_MAX_STATE_KEYS,
     only_invalidated: bool = False,
+    include_take_profit: bool = False,
     **send_kwargs: Any,
 ) -> list[SignalEvent]:
     """过滤出未通知过的事件并推送，返回本次新增事件。
@@ -664,7 +794,10 @@ def notify_new_signals(
     """
 
     if only_invalidated:
-        events = [event for event in events if event.lifecycle == "invalidated"]
+        allowed_lifecycles = {"invalidated"}
+        if include_take_profit:
+            allowed_lifecycles.add(TAKE_PROFIT_LIFECYCLE)
+        events = [event for event in events if event.lifecycle in allowed_lifecycles]
 
     events = filter_fresh_events(
         events,
