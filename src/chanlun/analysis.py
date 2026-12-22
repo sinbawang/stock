@@ -2455,19 +2455,36 @@ def _signal_point_side(point: str) -> str | None:
 
 
 def _frame_latest_low(frame: dict[str, object]) -> float | None:
+    value: float | None = None
     if "latest_down_low" in frame:
-        value = frame.get("latest_down_low")
-        return float(value) if value is not None else None
-    latest_down = frame.get("latest_down")
-    return float(latest_down.low) if latest_down is not None else None
+        raw = frame.get("latest_down_low")
+        value = float(raw) if raw is not None else None
+    else:
+        latest_down = frame.get("latest_down")
+        value = float(latest_down.low) if latest_down is not None else None
+    # 当帧最后一根 bar 可能已跌破前提，但未确认尾笔的 low 尚未延伸（如买三回试）。
+    # `_collect_self_broken_forming_keys` 用 bar 级判据过滤 forming，生命周期层必须同口径，
+    # 否则会出现「页面上已消失、却记为 forming_dropped 而非 invalidated」。
+    last_bar_low = frame.get("last_bar_low")
+    if last_bar_low is not None:
+        bar_low = float(last_bar_low)
+        value = bar_low if value is None else min(value, bar_low)
+    return value
 
 
 def _frame_latest_high(frame: dict[str, object]) -> float | None:
+    value: float | None = None
     if "latest_up_high" in frame:
-        value = frame.get("latest_up_high")
-        return float(value) if value is not None else None
-    latest_up = frame.get("latest_confirmed_up")
-    return float(latest_up.high) if latest_up is not None else None
+        raw = frame.get("latest_up_high")
+        value = float(raw) if raw is not None else None
+    else:
+        latest_up = frame.get("latest_confirmed_up")
+        value = float(latest_up.high) if latest_up is not None else None
+    last_bar_high = frame.get("last_bar_high")
+    if last_bar_high is not None:
+        bar_high = float(last_bar_high)
+        value = bar_high if value is None else max(value, bar_high)
+    return value
 
 
 def _frame_zs_high(frame: dict[str, object]) -> float | None:
@@ -2997,6 +3014,9 @@ def to_lifecycle_frame(
     `last_bar_ts` / `last_bar_close` 用于下一轮：
     - 作为失效逐根回扫的起点（`since_ts`）；
     - 作为 `invalidated_at` / `invalidated_price` 的兜底事件时刻（结构型失效无 bar 级证据）。
+
+    同时持久化 `last_bar_low` / `last_bar_high`：未确认尾笔极值可能滞后于最后一根 bar，
+    价格前提判定必须与 forming 的 bar 级自破过滤同口径。
     """
     latest_down = signals.get("latest_down")
     latest_confirmed_up = signals.get("latest_confirmed_up")
@@ -3031,6 +3051,8 @@ def to_lifecycle_frame(
     # 测试 / 旧调用方可能传入只有 `close` 的 SimpleNamespace，缺字段一律按 None 处理。
     last_bar_ts = getattr(last_bar, "ts", None) if last_bar is not None else None
     last_bar_close = getattr(last_bar, "close", None) if last_bar is not None else None
+    last_bar_low = getattr(last_bar, "low", None) if last_bar is not None else None
+    last_bar_high = getattr(last_bar, "high", None) if last_bar is not None else None
     return {
         "signal_points": tracked,
         "latest_down_low": getattr(latest_down, "low", None),
@@ -3041,6 +3063,8 @@ def to_lifecycle_frame(
         "signal_gate_anchors": dict(signals.get("signal_gate_anchors") or {}),
         "last_bar_ts": _isoformat_ts(last_bar_ts) if isinstance(last_bar_ts, (datetime, str)) else None,
         "last_bar_close": float(last_bar_close) if isinstance(last_bar_close, (int, float)) else None,
+        "last_bar_low": float(last_bar_low) if isinstance(last_bar_low, (int, float)) else None,
+        "last_bar_high": float(last_bar_high) if isinstance(last_bar_high, (int, float)) else None,
         "data_window": data_window,
     }
 
