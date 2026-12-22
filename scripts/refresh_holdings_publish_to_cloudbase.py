@@ -314,6 +314,12 @@ def parse_args() -> argparse.Namespace:
         help="Force uploader to skip manifest-diff optimization and upload all files.",
     )
     parser.add_argument(
+        "--verify-sample-ratio",
+        type=float,
+        default=1.0,
+        help="Fraction (0..1) of non-critical uploaded files to read back and verify; EOD defaults to 1.0.",
+    )
+    parser.add_argument(
         "--upload-chart-timeframes",
         nargs="+",
         choices=("day", "60m", "30m", "15m", "5m", "1m"),

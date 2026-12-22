@@ -271,7 +271,8 @@ class TechnicalRefreshRequest(BaseModel):
     delete_created_api_key: bool = False
     force_upload: bool = False
     upload_dry_run: bool = False
-    verify_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+    # 盘中技术刷新默认抽样回读：入口文件仍强制校验，EOD 发布校验仍由 PublishRefreshRequest 保持 1.0。
+    verify_sample_ratio: float = Field(default=0.03, ge=0.0, le=1.0)
 
 
 class JobCreatedResponse(BaseModel):

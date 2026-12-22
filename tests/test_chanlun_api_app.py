@@ -65,6 +65,8 @@ def test_publish_refresh_request_defaults_to_5m_2000_and_1m_3500() -> None:
     assert request.m15_bars == 1200
     assert request.m5_bars == 2000
     assert request.m1_bars == 3500
+    # EOD publish refresh keeps full readback verification by default.
+    assert request.verify_sample_ratio == 1.0
 
 
 def test_publish_refresh_request_ignores_local_store_read_only_true() -> None:
@@ -169,6 +171,7 @@ def test_technical_refresh_request_defaults_to_5m_2000_and_1m_3500() -> None:
     assert request.m1_bars == 3500
     assert request.publish_json_only is True
     assert request.export_structure_images is False
+    assert request.verify_sample_ratio == 0.03
 
 
 def test_run_technical_refresh_passes_parallelism_to_batch_prepare(monkeypatch, tmp_path) -> None:

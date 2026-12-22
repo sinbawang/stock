@@ -22,6 +22,7 @@ module_spec.loader.exec_module(module)
 def test_file_should_always_upload_matches_entry_points() -> None:
     assert module.file_should_always_upload("index.json") is True
     assert module.file_should_always_upload("groups/portfolio.json") is True
+    assert module.file_should_always_upload("quotes.json") is True
     assert module.file_should_always_upload("stocks/00700/base.json") is True
     assert module.file_should_always_upload("stocks/00700/detail.json") is True
     assert module.file_should_always_upload("stocks/00700/summary.json") is True
@@ -146,6 +147,7 @@ def test_filter_incremental_files_can_skip_stock_meta_and_index_groups(tmp_path:
     alerts_dir.mkdir(parents=True, exist_ok=True)
 
     (tmp_path / "index.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "quotes.json").write_text("{}", encoding="utf-8")
     (groups_dir / "portfolio.json").write_text("{}", encoding="utf-8")
     (alerts_dir / "missing_artifacts.json").write_text("[]", encoding="utf-8")
     (stock_dir / "summary.json").write_text("{}", encoding="utf-8")
@@ -164,6 +166,7 @@ def test_filter_incremental_files_can_skip_stock_meta_and_index_groups(tmp_path:
 
     assert [item.relative_path for item in filtered] == [
         "alerts/missing_artifacts.json",
+        "quotes.json",
         "stocks/03690/charts/1m.json",
         "stocks/03690/charts/5m.json",
     ]
@@ -302,6 +305,7 @@ def test_select_items_to_verify_keeps_critical_and_samples_optional(tmp_path: Pa
     items = [
         _make_uploaded_item(tmp_path, "index.json"),
         _make_uploaded_item(tmp_path, "groups/portfolio.json"),
+        _make_uploaded_item(tmp_path, "quotes.json"),
         _make_uploaded_item(tmp_path, "stocks/00700/base.json"),
         _make_uploaded_item(tmp_path, "stocks/00700/charts/1m.json"),
         _make_uploaded_item(tmp_path, "stocks/00981/charts/1m.json"),
@@ -313,9 +317,8 @@ def test_select_items_to_verify_keeps_critical_and_samples_optional(tmp_path: Pa
 
     critical_only = module._select_items_to_verify(items, 0.0)
     critical_paths = {item.file.relative_path for item in critical_only}
-    # index.json, groups/*, and always-upload chart JSON are always verified.
-    assert "index.json" in critical_paths
-    assert "groups/portfolio.json" in critical_paths
+    # 仅入口小文件强制校验；图表/meta 走抽样，避免每轮全量回读。
+    assert critical_paths == {"index.json", "groups/portfolio.json", "quotes.json"}
 
     sampled = module._select_items_to_verify(items, 0.5)
     assert len(critical_only) <= len(sampled) <= len(items)

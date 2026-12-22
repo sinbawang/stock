@@ -35,11 +35,19 @@ DEFAULT_MANIFEST_PATH = ROOT / "build" / "miniapp-publish" / "cloudbase-upload-m
 ALWAYS_UPLOAD_PATTERNS = (
     "index.json",
     "groups/*.json",
+    # 持仓总览最新价快照：文件很小但需要每轮刷新，避免总览页下载整份 1m 图表 JSON。
+    "quotes.json",
     "stocks/*/base.json",
     "stocks/*/detail.json",
     "stocks/*/summary.json",
     # 图表 JSON 必须随最新 K 线刷新，不能依赖 manifest 哈希（manifest 与云端易漂移导致图表长期不更新）。
     "stocks/*/charts/*.json",
+)
+# 只有入口类小文件强制回读校验；图表/股票 meta 走抽查，避免每轮上传后把所有大文件再下载一遍。
+CRITICAL_VERIFY_PATTERNS = (
+    "index.json",
+    "groups/*.json",
+    "quotes.json",
 )
 INCREMENTAL_INDEX_GROUP_PATTERNS = (
     "index.json",
@@ -126,8 +134,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=1.0,
         help=(
             "Fraction (0..1) of uploaded files to read back and verify. "
-            "Critical entry files (index.json, groups/*) are always verified. "
-            "Use <1.0 to sample for faster intraday runs; 0 skips readback entirely."
+            "Only critical entry files (index.json, groups/*, quotes.json) are always verified; "
+            "charts/meta files are sampled. Use <1.0 for faster intraday runs; 0 skips optional readback."
         ),
     )
     parser.add_argument(
@@ -314,6 +322,10 @@ def filter_incremental_files(
     for item in files:
         relative_path = item.relative_path.replace("\\", "/")
         if any(fnmatch.fnmatch(relative_path, pattern) for pattern in INCREMENTAL_ALERT_PATTERNS):
+            selected.append(item)
+            continue
+        # 持仓总览最新价小文件始终随增量上传，避免总览页回退下载 1m 图表。
+        if relative_path == "quotes.json":
             selected.append(item)
             continue
         if include_index_groups and any(fnmatch.fnmatch(relative_path, pattern) for pattern in INCREMENTAL_INDEX_GROUP_PATTERNS):
@@ -877,11 +889,7 @@ def _select_items_to_verify(
     optional: list[UploadedItem] = []
     for uploaded in uploaded_items:
         relative_path = uploaded.file.relative_path.replace("\\", "/")
-        if (
-            relative_path == "index.json"
-            or relative_path.startswith("groups/")
-            or file_should_always_upload(relative_path)
-        ):
+        if any(fnmatch.fnmatch(relative_path, pattern) for pattern in CRITICAL_VERIFY_PATTERNS):
             critical.append(uploaded)
         else:
             optional.append(uploaded)

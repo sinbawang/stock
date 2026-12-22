@@ -57,6 +57,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--publish-json-only", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--export-structure-images", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--upload-dry-run", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument(
+        "--verify-sample-ratio",
+        type=float,
+        default=0.03,
+        help="盘中上传后抽样回读校验比例（入口文件始终校验；默认 0.03）。",
+    )
     parser.add_argument("--notify", action=argparse.BooleanOptionalAction, default=False, help="刷新完扫描买卖点并推送飞书")
     parser.add_argument("--notify-state-file", default=None, help="买卖点通知去重状态文件；缺省 data/_meta/notify_state.json")
     parser.add_argument("--notify-timeframes", nargs="+", default=None, help="仅推送指定周期；缺省用本次刷新的 --tech-timeframes")
@@ -91,6 +97,7 @@ def build_request(args: argparse.Namespace) -> TechnicalRefreshRequest:
         "publish_json_only": args.publish_json_only,
         "export_structure_images": args.export_structure_images,
         "upload_dry_run": args.upload_dry_run,
+        "verify_sample_ratio": args.verify_sample_ratio,
     }
     if args.holdings_file:
         payload["holdings_file"] = args.holdings_file

@@ -68,6 +68,22 @@ def test_now_iso_includes_timezone_offset() -> None:
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$", now_iso())
 
 
+def test_build_quote_from_chart_payload_extracts_last_close() -> None:
+    payload = {
+        "bars": [
+            {"ts": "2026-12-22 09:30", "close": "10.11"},
+            {"ts": "2026-12-22 09:31", "close": 10.25},
+        ]
+    }
+    assert module.build_quote_from_chart_payload(payload) == {"close": 10.25, "ts": "2026-12-22 09:31"}
+    assert module.build_quote_from_chart_payload({"bars": []}) is None
+    assert module.build_quote_from_chart_payload({"bars": [{"ts": "x", "close": "bad"}]}) is None
+
+    quotes = module.build_quotes_payload({"000651": {"close": 39.75, "ts": "2026-12-22 10:00"}}, "2026-12-22T10:00:00+08:00")
+    assert quotes["quotes"]["000651"]["close"] == 39.75
+    assert quotes["generated_at"] == "2026-12-22T10:00:00+08:00"
+
+
 def test_load_holdings_preserves_hk_index_symbol(tmp_path: Path) -> None:
     holdings_path = tmp_path / "stock_holdings.json"
     holdings_path.write_text(
@@ -516,6 +532,10 @@ Generated at: 2026-05-30T20:05:52
     assert portfolio_group["sections"][0]["items"][0]["technical_transition_summary"] == "结构转场 新走势候选，切分 候选完成待确认，消费 待确认消费"
     assert portfolio_group["sections"][0]["items"][0]["technical_consumption_level"] == "pending"
     assert portfolio_group["sections"][0]["items"][0]["technical_consumption_label"] == "待确认消费"
+
+    quotes_payload = json.loads((latest_dir / "quotes.json").read_text(encoding="utf-8"))
+    assert quotes_payload["schema_version"] == "v1"
+    assert isinstance(quotes_payload["quotes"], dict)
 
     assert outputs["bundle_integrity"]["index_present"] is True
     assert outputs["bundle_integrity"]["portfolio_group_present"] is True

@@ -2570,7 +2570,46 @@ def copy_optional_json_asset(source_path: Path, target_path: Path) -> None:
     write_json(target_path, payload)
 
 
-def copy_chart_assets(chart_specs: list[dict[str, str]], stock_target_dir: Path) -> None:
+def build_quote_from_chart_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(payload, dict):
+        return None
+    bars = payload.get("bars")
+    if not isinstance(bars, list) or not bars:
+        return None
+    last_bar = bars[-1]
+    if not isinstance(last_bar, dict):
+        return None
+    try:
+        close = float(last_bar.get("close"))
+    except (TypeError, ValueError):
+        return None
+    if close != close:  # NaN
+        return None
+    return {
+        "close": close,
+        "ts": safe_text(last_bar.get("ts") or last_bar.get("time")),
+    }
+
+
+def build_quotes_payload(
+    quotes_by_symbol: dict[str, dict[str, Any]],
+    generated_at: str,
+) -> dict[str, Any]:
+    return {
+        "schema_version": "v1",
+        "generated_at": generated_at,
+        "source": "stocks/*/charts/1m.json",
+        "quotes": {symbol: quotes_by_symbol[symbol] for symbol in sorted(quotes_by_symbol)},
+    }
+
+
+def copy_chart_assets(
+    chart_specs: list[dict[str, str]],
+    stock_target_dir: Path,
+    *,
+    quote_out: dict[str, dict[str, Any]] | None = None,
+    symbol: str = "",
+) -> None:
     for chart in chart_specs:
         if chart.get("source_path") and chart.get("relative_path"):
             source_path = Path(chart["source_path"])
@@ -2580,6 +2619,10 @@ def copy_chart_assets(chart_specs: list[dict[str, str]], stock_target_dir: Path)
         chart_data_payload = build_chart_data_payload(chart)
         if chart_data_payload and chart.get("data_relative_path"):
             write_json(stock_target_dir / chart["data_relative_path"], chart_data_payload)
+            if quote_out is not None and symbol and safe_text(chart.get("timeframe")).lower() == "1m":
+                quote = build_quote_from_chart_payload(chart_data_payload)
+                if quote:
+                    quote_out[symbol] = quote
 
 
 def build_portfolio_group(summary_payloads: list[dict[str, Any]], group_item_map: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -2710,6 +2753,7 @@ def generate_bundle(
     staging_targets = [staging for staging, _ in target_pairs]
 
     summary_payloads: list[dict[str, Any]] = []
+    quotes_by_symbol: dict[str, dict[str, Any]] = {}
     missing_alerts: list[dict[str, Any]] = []
     failed_symbol_set = failed_symbols or set()
     try:
@@ -2750,11 +2794,17 @@ def generate_bundle(
                 copy_optional_json_asset(base_source_path, stock_target_dir / "base.json")
                 write_json(stock_target_dir / "summary.json", summary_payload)
                 write_json(stock_target_dir / "detail.json", detail_payload)
-                copy_chart_assets(chart_specs, stock_target_dir)
+                copy_chart_assets(
+                    chart_specs,
+                    stock_target_dir,
+                    quote_out=quotes_by_symbol,
+                    symbol=holding.symbol,
+                )
 
         portfolio_payload = build_portfolio_group(summary_payloads, group_item_map)
         generated_at = now_iso()
         index_payload = build_index_payload(summary_payloads, generated_at)
+        quotes_payload = build_quotes_payload(quotes_by_symbol, generated_at)
         missing_payload = build_missing_artifacts_payload(
             alerts=missing_alerts,
             expected_tech_timeframes=expected_tech_timeframes,
@@ -2764,6 +2814,7 @@ def generate_bundle(
         )
         for target in staging_targets:
             write_json(target / "index.json", index_payload)
+            write_json(target / "quotes.json", quotes_payload)
             if "a_share" in group_payloads:
                 write_json(target / "groups" / "a_share.json", group_payloads["a_share"])
             if "h_share" in group_payloads:
