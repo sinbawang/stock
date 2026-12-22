@@ -9,9 +9,11 @@ import pytest
 from notify.feishu import FeishuConfigError, send_feishu_message, sign_feishu_request
 from notify.signal_notifier import (
     SignalEvent,
-    _format_event_line,
+    _display_width,
+    _elide,
     _format_generated_at,
     build_signal_card,
+    build_signal_cards,
     collect_signal_events_from_reports,
     event_freshness_date,
     event_identity_keys,
@@ -23,6 +25,54 @@ from notify.signal_notifier import (
     notify_from_reports,
     notify_new_signals,
 )
+
+
+def _walk_elements(node):
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _walk_elements(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _walk_elements(item)
+
+
+def _row_column_sets(card: dict) -> list[dict]:
+    rows: list[dict] = []
+    for element in _walk_elements(card["card"]["elements"]):
+        if element.get("tag") != "column_set":
+            continue
+        columns = element.get("columns") or []
+        if len(columns) >= 2 and all(
+            (column.get("elements") or [{}])[0].get("text", {}).get("content")
+            for column in columns
+            if isinstance(column, dict)
+        ):
+            rows.append(element)
+    return rows
+
+
+def _card_texts(card: dict) -> list[str]:
+    texts: list[str] = []
+    for element in _walk_elements(card["card"]["elements"]):
+        text = element.get("text")
+        if isinstance(text, dict) and text.get("content"):
+            texts.append(text["content"])
+    return texts
+
+
+def _card_content(card: dict) -> str:
+    return "\n".join(_card_texts(card))
+
+
+def _column_rows(card: dict) -> list[list[str]]:
+    return [
+        [
+            column["elements"][0]["text"]["content"]
+            for column in element.get("columns") or []
+        ]
+        for element in _row_column_sets(card)
+    ]
 
 
 def _tech_payload() -> dict:
@@ -170,13 +220,13 @@ def test_notify_dedupes_confirmed_when_forming_at_drifts(tmp_path: Path) -> None
     assert len(sent) == 1
 
 
-def test_format_event_line_for_invalidated_uses_signal_time_on_main_line() -> None:
+def test_build_signal_card_invalidated_row_keeps_anchor_and_invalidation_times() -> None:
     event = next(e for e in extract_signal_events(_tech_payload()) if e.point == "sell2")
-    line = _format_event_line(event)
-    first_line = line.splitlines()[0]
-    assert "@ 2026-08-05 10:30:00" in first_line
-    assert "@ 2026-08-08 10:05:00" not in first_line
-    assert "失效 4.31 @ 2026-08-08 10:05:00" in line
+    card = build_signal_card([event])
+    rows = _column_rows(card)
+
+    assert any("锚点" in row[0] and "08-05 10:30" in row[1] and "4.42" in row[2] for row in rows)
+    assert any("失效" in row[0] and "08-08 10:05" in row[1] and "4.31" in row[2] for row in rows)
 
 
 def test_notify_dedupes_across_runs(tmp_path: Path) -> None:
@@ -190,12 +240,12 @@ def test_notify_dedupes_across_runs(tmp_path: Path) -> None:
     events = extract_signal_events(_tech_payload())
     first = notify_new_signals(events, state_path=state, sender=fake_sender)
     assert len(first) == 5
-    assert len(sent) == 1  # 一张卡片汇总多条
+    assert len(sent) == 5  # 一个买卖点一张卡片
 
     # 同样的事件再跑一次，应全部去重，不再发送
     second = notify_new_signals(events, state_path=state, sender=fake_sender)
     assert second == []
-    assert len(sent) == 1
+    assert len(sent) == 5
 
 
 def test_notify_dedupes_invalidated_rewrite_with_same_anchor_time(tmp_path: Path) -> None:
@@ -236,10 +286,13 @@ def test_notify_only_invalidated_filters_other_lifecycles(tmp_path: Path) -> Non
     )
     assert {event.lifecycle for event in new} == {"invalidated"}
     assert len(new) == 2  # buy2（signal_points 旧标记）+ sell2（invalidated_points）
-    assert len(sent) == 1
-    content = sent[0][0]["card"]["elements"][0]["text"]["content"]
-    assert "已失效" in content
-    assert "预备" not in content
+    assert len(sent) == 2  # 两个买卖点各一张卡片
+    contents = [_card_content(item[0]) for item in sent]
+    assert all("失效" in content for content in contents)
+    assert all(
+        any("**失效**" in cell for row in _column_rows(item[0]) for cell in row)
+        for item in sent
+    )
 
 
 def test_notify_only_invalidated_can_include_take_profit(tmp_path: Path) -> None:
@@ -283,27 +336,25 @@ def test_notify_dry_run_does_not_send_or_persist(tmp_path: Path) -> None:
 
 def test_build_signal_card_structure() -> None:
     events = extract_signal_events(_tech_payload())
-    card = build_signal_card(events, title="买卖点")
+    sell2 = next(event for event in events if event.point == "sell2")
+    card = build_signal_card([sell2], title="买卖点")
     assert card["msg_type"] == "interactive"
-    assert "买卖点（5）" == card["card"]["header"]["title"]["content"]
-    assert card["card"]["header"]["template"] == "blue"  # 买卖混合
-    content = card["card"]["elements"][0]["text"]["content"]
-    assert "三卖" in content and "一买" in content
-    assert "已失效" in content
-    assert "失效 4.31 @ 2026-08-08 10:05" in content
-    assert "回抽/反抽破前低/前高，首次确认性回抽失败" in content
+    assert card["card"]["header"]["title"]["content"] == "🔴 000591 太阳能 30M 二卖"
+    assert card["card"]["header"]["template"] == "red"
+    content = _card_content(card)
+    assert "周期：" not in content
+    rows = _column_rows(card)
+    assert rows[0] == ["**状态**", "**时间**", "**价格**", "**说明**"]
+    assert any("**失效**" in row[0] and "08-08 10:05" in row[1] and "4.31" in row[2] for row in rows)
+    assert "回抽失败" in content
 
 
 def test_build_signal_card_includes_hstech_1m_advice() -> None:
     events = extract_signal_events(_tech_payload())
     advice = "【恒生科技指数 1M 操作建议】\n结论：观察，等待确认。\n建议：先按观察态处理。"
-    card = build_signal_card(events, title="买卖点", market_advice=advice)
+    card = build_signal_card([events[0]], title="买卖点", market_advice=advice)
 
-    contents = [
-        element.get("text", {}).get("content", "")
-        for element in card["card"]["elements"]
-        if isinstance(element, dict)
-    ]
+    contents = _card_texts(card)
     assert any("恒生科技指数 1M 操作建议" in content for content in contents)
     assert any("观察，等待确认" in content for content in contents)
 
@@ -406,14 +457,9 @@ def test_build_signal_card_trims_long_market_advice() -> None:
         "结构说明：中枢由线段构成。\n"
         "监视器：中枢中线 31.49，当前中性，预警状态 无预警。"
     )
-    card = build_signal_card(events, title="买卖点", market_advice=advice)
+    card = build_signal_card([events[0]], title="买卖点", market_advice=advice)
 
-    contents = [
-        element.get("text", {}).get("content", "")
-        for element in card["card"]["elements"]
-        if isinstance(element, dict)
-    ]
-    advice_content = contents[-1]
+    advice_content = _card_texts(card)[-1]
     assert "结论：震荡，等待方向选择。" in advice_content
     assert "理由：" in advice_content
     assert "建议：" in advice_content
@@ -448,13 +494,9 @@ def test_notify_from_reports_attaches_hstech_1m_advice(tmp_path: Path) -> None:
         sender=lambda payload, **kwargs: sent.append(payload),
     )
 
-    assert len(sent) == 1
-    contents = [
-        element.get("text", {}).get("content", "")
-        for element in sent[0]["card"]["elements"]
-        if isinstance(element, dict)
-    ]
-    assert any("恒生科技指数 1M 操作建议" in content for content in contents)
+    assert len(sent) == 5
+    assert any("恒生科技指数 1M 操作建议" in content for content in _card_texts(sent[0]))
+    assert all("恒生科技指数 1M 操作建议" not in content for content in _card_texts(sent[1]))
 
 
 def test_collect_signal_events_from_reports(tmp_path: Path) -> None:
@@ -498,18 +540,28 @@ def test_collect_signal_events_uses_30m_direction_for_5m_signal(tmp_path: Path) 
     assert events[0].div_type == "bottom"
 
 
-def test_format_event_line_bolds_lifecycle_and_appends_tail() -> None:
-    payload = _tech_payload()
+def test_build_signal_card_renders_basic_info_and_marks_current_row() -> None:
+    payload = _tech_payload_with_event_fields()
     payload["summary"]["ma_direction"] = "男上位"
     payload["summary"]["div_type"] = "none"
-    event = next(e for e in extract_signal_events(payload) if e.point == "sell3")
+    event = next(e for e in extract_signal_events(payload) if e.point == "buy1")
+    card = build_signal_card([event])
 
-    first_line = _format_event_line(event).splitlines()[0]
+    assert card["card"]["header"]["title"]["content"] == "🟢 000591 太阳能 30M 一买"
+    lines = _card_content(card).splitlines()
+    assert "周期：" not in "\n".join(lines)
+    assert "30M：男上位 🤴 · 无背驰" in lines
 
-    assert "**确认**·三卖" in first_line
-    assert "30M男上位" in first_line
-    assert "🤴" in first_line
-    assert "无背驰" in first_line
+    rows = _column_rows(card)
+    current = [row for row in rows if "**确认**" in row[0]]
+    assert len(current) == 1
+    assert current[0] == ["**确认**", "**08-05 14:05**", "**4.26**", "**首次确认**"]
+    row_sets = _row_column_sets(card)
+    assert row_sets[0].get("background_style") == "grey-50"
+    assert any(element.get("background_style") == "green-50" for element in row_sets[1:])
+    for row_set in row_sets:
+        for column in row_set["columns"]:
+            assert 1 <= column["weight"] <= 5
 
 
 def _tech_payload_with_event_fields() -> dict:
@@ -559,34 +611,39 @@ def test_extract_signal_events_carries_forming_and_confirmed_event_fields() -> N
 
 
 def test_build_signal_card_renders_forming_and_confirmed_times_with_prices() -> None:
-    card = build_signal_card(extract_signal_events(_tech_payload_with_event_fields()), title="买卖点")
-    content = card["card"]["elements"][0]["text"]["content"]
+    cards = build_signal_cards(extract_signal_events(_tech_payload_with_event_fields()))
+    buy_card = next(card for card in cards if card["card"]["header"]["template"] == "green")
+    sell_card = next(card for card in cards if card["card"]["header"]["template"] == "red")
 
-    # 锚点信息仍在（买卖点自身时间 + 极值）
-    assert "价4.2 @ 2026-08-05 14:00" in content
-    # 六字段：forming / confirmed 各自「事件时间 + 该 K 线收盘价」，成对出现
-    assert "检出 4.18 @ 2026-08-05 13:45" in content
-    assert "确认 4.26 @ 2026-08-05 14:05" in content
-    # 预备态信号只有 forming 一组，不渲染确认段
-    assert "检出 4.59 @ 2026-08-06 10:15" in content
+    buy_rows = _column_rows(buy_card)
+    assert any("锚点" in row[0] and "08-05 14:00" in row[1] and "4.2" in row[2] for row in buy_rows)
+    assert any("预备" in row[0] and "08-05 13:45" in row[1] and "4.18" in row[2] for row in buy_rows)
+    assert any("确认" in row[0] and "08-05 14:05" in row[1] and "4.26" in row[2] for row in buy_rows)
+
+    sell_rows = _column_rows(sell_card)
+    assert any("**预备**" in row[0] and "**08-06 10:15**" in row[1] and "**4.59**" in row[2] for row in sell_rows)
+    assert all("首次确认" not in row[3] for row in sell_rows)
 
 
-def test_build_signal_card_shows_observed_data_time_from_generated_at() -> None:
-    """卡片并列展示「数据 HH:MM」= tech.json generated_at（北京），消除 confirmed_at 回填的穿越误解。"""
+def test_build_signal_card_omits_observed_data_time_line() -> None:
+    """卡片不再展示「数据：MM-dd HH:MM」行（tech.json generated_at 仍保留在数据层）。"""
     payload = _tech_payload_with_event_fields()
     payload["generated_at"] = "2026-12-07T06:03:00+00:00"  # 14:03 北京
-    content = build_signal_card(extract_signal_events(payload), title="买卖点")["card"]["elements"][0]["text"]["content"]
-    assert "数据 14:03" in content
+    event = extract_signal_events(payload)[0]
+    content = _card_content(build_signal_card([event], title="买卖点"))
+    assert "数据：" not in content
 
 
 def test_build_signal_card_omits_snapshot_line_for_legacy_payload() -> None:
     payload = _tech_payload()
     payload["summary"]["invalidated_points"] = []
-    card = build_signal_card(extract_signal_events(payload), title="买卖点")
-    content = card["card"]["elements"][0]["text"]["content"]
+    sell3 = next(event for event in extract_signal_events(payload) if event.point == "sell3")
+    card = build_signal_card([sell3], title="买卖点")
+    rows = _column_rows(card)
 
-    assert " @ 2026-08-05 13:45" not in content
-    assert "检出 " not in content
+    assert rows[1] == ["锚点", "08-04 10:00", "4.63", "—"]
+    assert rows[2] == ["**确认**", "**08-04 10:00**", "**4.63**", "**首次确认**"]
+    assert all("结构检出" not in row[3] for row in rows)
 
 
 def test_extract_signal_events_clamps_inverted_confirmed_at() -> None:
@@ -617,8 +674,9 @@ def test_extract_signal_events_clamps_inverted_confirmed_at() -> None:
     assert event.forming_at == "2026-09-02T13:30:00"
     assert event.confirmed_at == "2026-09-02T13:30:00"
     assert event.confirmed_price == 33.7
-    content = build_signal_card([event])["card"]["elements"][0]["text"]["content"]
-    assert "检出 33.7 @ 2026-09-02 13:30:00 → 确认 33.7 @ 2026-09-02 13:30:00" in content
+    rows = _column_rows(build_signal_card([event]))
+    assert any("预备" in row[0] and "09-02 13:30" in row[1] and "33.7" in row[2] for row in rows)
+    assert any("确认" in row[0] and "09-02 13:30" in row[1] and "33.7" in row[2] for row in rows)
 
 
 def _tech_payload_with_take_profit() -> dict:
@@ -683,17 +741,18 @@ def test_extract_signal_events_adds_take_profit_event_and_card() -> None:
     assert take_profit.take_profit_hit_at == "2026-12-21T11:00:00"
     assert take_profit.take_profit_hit_price == 4.2462
 
-    line = _format_event_line(take_profit)
-    assert "**止盈**·一买" in line
-    assert "价4.2462 @ 2026-12-21 11:00" in line
-    assert "目标 1.5% · 价4.2462（ATR）" in line
-    assert "命中 4.2462 @ 2026-12-21 11:00" in line
-    assert "30M男上位" in line
-
-    content = build_signal_card(events, title="买卖点")["card"]["elements"][0]["text"]["content"]
-    assert "**止盈**·一买" in content
-    assert "目标 1.5% · 价4.2462（ATR）" in content
-    assert "命中 4.2462 @ 2026-12-21 11:00" in content
+    card = build_signal_card([take_profit])
+    assert card["card"]["header"]["title"]["content"] == "🟢 000591 太阳能 30M 一买"
+    lines = _card_content(card).splitlines()
+    assert "30M：男上位 🤴 · 底背驰" in lines
+    rows = _column_rows(card)
+    assert any(
+        "**止盈**" in row[0]
+        and "**12-21 11:00**" in row[1]
+        and "**4.2462**" in row[2]
+        and "+1.50%" in row[3]
+        for row in rows
+    )
     # 没有命中时只保留原有确认事件，不生成止盈事件。
     assert not any(
         event.lifecycle == "take_profit" and event.point == "sell3" for event in events
@@ -909,3 +968,157 @@ def test_send_feishu_message_retries_then_succeeds() -> None:
     )
     assert data == {"code": 0}
     assert calls["n"] == 2
+
+
+def test_display_width_matches_feishu_mobile_line_capacity_and_elides() -> None:
+    # 截图实测：17 个汉字正好占满一行；半角宽度制下为 34。
+    assert _display_width("建议：先按观察态处理，等待反抽失败") == 34
+    elided = _elide("首次回试/反抽重新跌回/站回中枢失败", 10)
+    assert elided.endswith("…")
+    assert _display_width(elided) <= 10
+
+
+def test_build_signal_card_basic_lines_anchor_row_and_current_highlight() -> None:
+    event = SignalEvent(
+        "01024",
+        "快手",
+        "1m",
+        "buy3",
+        "三买",
+        "buy",
+        "forming",
+        "预备",
+        "2026-12-22T14:51:00",
+        22.78,
+        forming_at="2026-12-22T14:59:00",
+        forming_price=22.88,
+        ma_direction="男上位",
+        div_type="bottom",
+    )
+
+    card = build_signal_card([event])
+
+    assert card["card"]["header"]["title"]["content"] == "🟢 01024 快手 1M 三买"
+    assert card["card"]["header"]["template"] == "green"
+    lines = _card_content(card).splitlines()
+    assert "周期：" not in "\n".join(lines)
+    assert "30M：男上位 🤴 · 底背驰" in lines
+    wrappers = [
+        element
+        for element in card["card"]["elements"]
+        if element.get("tag") == "column_set"
+    ]
+    assert len(wrappers) == 2
+    table_wrapper, footer_wrapper = wrappers
+    footer_texts = [
+        child["text"]["content"]
+        for child in footer_wrapper["columns"][0]["elements"]
+    ]
+    assert footer_texts == ["30M：男上位 🤴 · 底背驰"]
+    assert footer_wrapper["columns"][0].get("vertical_spacing") == "2px"
+    # 补充信息统一收在表格之后的紧凑 column 内，避免顶层 div 默认行距过大。
+    assert not any(
+        element.get("tag") == "div" and "30M：" in element["text"]["content"]
+        for element in card["card"]["elements"]
+    )
+
+    rows = _column_rows(card)
+    assert rows[0] == ["**状态**", "**时间**", "**价格**", "**说明**"]
+    assert rows[1] == ["锚点", "12-22 14:51", "22.78", "—"]
+    assert rows[2] == ["**预备**", "**12-22 14:59**", "**22.88**", "**结构检出**"]
+
+    row_sets = _row_column_sets(card)
+    assert row_sets[0].get("background_style") == "grey-50"
+    assert row_sets[1].get("background_style") is None
+    assert row_sets[2].get("background_style") == "green-50"
+    assert all(1 <= column["weight"] <= 5 for row_set in row_sets for column in row_set["columns"])
+    table_wrapper = next(
+        e for e in card["card"]["elements"] if e.get("tag") == "column_set"
+    )
+    assert len(table_wrapper["columns"]) == 1
+    assert table_wrapper["columns"][0].get("vertical_spacing") == "2px"
+    assert len(table_wrapper["columns"][0]["elements"]) == 3  # 表头 + 锚点 + 预备
+
+
+def test_build_signal_cards_groups_same_point_and_orders_rows_chronologically() -> None:
+    common = {
+        "symbol": "06088",
+        "name": "鸿腾精密",
+        "timeframe": "1m",
+        "point": "buy3",
+        "point_label": "三买",
+        "direction": "buy",
+        "time": "2026-12-22T11:23:00",
+        "price": 2.35,
+        "ma_direction": "男上位",
+        "div_type": "bottom",
+    }
+    confirmed = SignalEvent(
+        lifecycle="confirmed",
+        lifecycle_label="确认",
+        forming_at="2026-12-22T11:51:00",
+        forming_price=2.355,
+        confirmed_at="2026-12-22T13:05:00",
+        confirmed_price=2.36,
+        **common,
+    )
+    take_profit = SignalEvent(
+        lifecycle="take_profit",
+        lifecycle_label="止盈",
+        forming_at="2026-12-22T11:51:00",
+        forming_price=2.355,
+        confirmed_at="2026-12-22T13:05:00",
+        confirmed_price=2.36,
+        take_profit_pct=2.78,
+        take_profit_price=2.4255,
+        take_profit_source="atr",
+        take_profit_hit_at="2026-12-22T13:20:00",
+        take_profit_hit_price=2.4255,
+        **common,
+    )
+    invalidated = SignalEvent(
+        lifecycle="invalidated",
+        lifecycle_label="已失效",
+        forming_at="2026-12-22T11:51:00",
+        forming_price=2.355,
+        confirmed_at="2026-12-22T13:05:00",
+        confirmed_price=2.36,
+        invalidated_at="2026-12-22T14:00:00",
+        invalidated_price=2.345,
+        invalidated_reason="third_class_reentered_zs",
+        **common,
+    )
+
+    cards = build_signal_cards([take_profit, invalidated, confirmed])
+
+    assert len(cards) == 1
+    rows = _column_rows(cards[0])
+    statuses = [row[0].replace("**", "") for row in rows[1:]]
+    assert statuses == ["锚点", "预备", "确认", "止盈", "失效"]
+    assert rows[-1][1].replace("**", "") == "12-22 14:00"
+    assert any("+2.78%" in row[3] for row in rows)
+    assert any("跌回中枢" in row[3] for row in rows)
+
+
+def test_build_signal_card_elides_long_unknown_invalidation_reason() -> None:
+    event = SignalEvent(
+        "06088",
+        "鸿腾精密",
+        "1m",
+        "buy3",
+        "三买",
+        "buy",
+        "invalidated",
+        "已失效",
+        "2026-12-22T11:23:00",
+        2.35,
+        invalidated_at="2026-12-22T13:01:00",
+        invalidated_price=2.345,
+        invalidated_reason="very_long_unknown_invalidation_reason",
+    )
+
+    rows = _column_rows(build_signal_card([event]))
+    invalidation_row = next(row for row in rows if "失效" in row[0])
+    desc = invalidation_row[3].replace("**", "")
+    assert desc.endswith("…")
+    assert _display_width(desc) <= 8

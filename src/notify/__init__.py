@@ -8,6 +8,7 @@ from .feishu import FeishuConfigError, send_feishu_message, sign_feishu_request
 from .signal_notifier import (
     SignalEvent,
     build_signal_card,
+    build_signal_cards,
     collect_signal_events_from_reports,
     compact_market_advice,
     event_key,
@@ -25,6 +26,7 @@ __all__ = [
     "sign_feishu_request",
     "SignalEvent",
     "build_signal_card",
+    "build_signal_cards",
     "collect_signal_events_from_reports",
     "compact_market_advice",
     "event_key",

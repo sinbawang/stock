@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -571,120 +573,337 @@ def _header_template(events: list[SignalEvent]) -> str:
     return "blue"
 
 
-def _format_moment(value: str) -> str:
-    return str(value or "").strip().replace("T", " ")
+# 手机端飞书卡片正文一行约 17 个汉字宽（截图实测：`建议：先按观察态处理，等待反抽失败` 17 字满行）。
+# 这里统一用「半角宽度」计量：1 个汉字 = 2，英文/数字 = 1，emoji = 2。
+CARD_LINE_MAX_WIDTH = 34
+# Feishu column_set 的 weight 只接受 1~5 整数；旧值含 6 会被忽略导致各行列宽不齐。
+_TABLE_COLUMN_WEIGHTS = (2, 5, 3, 4)
+_TABLE_COLUMN_MAX_WIDTHS = (4, 11, 6, 8)
+_TABLE_HEADERS = ("状态", "时间", "价格", "说明")
+_TABLE_HEADER_BACKGROUND = "grey-50"
+_CURRENT_ROW_BACKGROUND_BY_DIRECTION = {"buy": "green-50", "sell": "red-50"}
+_TABLE_STATUS_LABELS = {
+    "forming": "预备",
+    "confirmed": "确认",
+    "take_profit": "止盈",
+    "invalidated": "失效",
+}
+_SHORT_INVALIDATED_REASON_LABELS = {
+    "first_class_extreme_broken": "极值跌破",
+    "second_class_pullback_failed": "回抽失败",
+    "third_class_reentered_zs": "跌回中枢",
+    "consolidation_divergence_lost": "背驰失效",
+    "gap_divergence_lost": "隔段失效",
+}
+_TAKE_PROFIT_SOURCE_SHORT_LABELS = {
+    "atr": "ATR",
+    "floor": "最低",
+    "atr_missing_fallback": "回退",
+}
 
 
-def _format_stamped(label: str, moment: str, price: Optional[float]) -> str:
-    """「预备 4.18 @ 2026-08-05 13:45」——事件时间与事件 K 线收盘价成对出现。"""
-
-    parts = [label]
-    if price is not None:
-        parts.append(f"{price:g}")
-    text = _format_moment(moment)
-    if text:
-        parts.append(f"@ {text}")
-    return " ".join(parts)
-
-
-def _format_lifecycle_snapshot(event: SignalEvent) -> str:
-    """spec §2.8.4 六字段中 forming / confirmed 两组的卡片展示。
-
-    与锚点「时间 + 极值」不同，这里是**事件时刻 + 那一刻的收盘价**：
-    `forming_at/forming_price`（结构检出）与 `confirmed_at/confirmed_price`（首次确认）。
-    """
-
-    parts: list[str] = []
-    if event.forming_at or event.forming_price is not None:
-        # 标签与小程序买卖点表的「检出」行对齐：forming_at = 结构检出时刻（= detected_at）。
-        parts.append(_format_stamped("检出", event.forming_at, event.forming_price))
-    if event.confirmed_at or event.confirmed_price is not None:
-        parts.append(_format_stamped("确认", event.confirmed_at, event.confirmed_price))
-    if event.invalidated_at or event.invalidated_price is not None:
-        reason = SIGNAL_INVALIDATED_REASON_LABELS.get(
-            event.invalidated_reason, event.invalidated_reason
-        )
-        invalidated = _format_stamped("失效", event.invalidated_at, event.invalidated_price)
-        parts.append(f"{invalidated}（{reason}）" if reason else invalidated)
-    return " → ".join(parts)
+def _display_width(text: object) -> int:
+    width = 0
+    for char in str(text or ""):
+        if unicodedata.combining(char):
+            continue
+        if unicodedata.east_asian_width(char) in ("W", "F") or ord(char) >= 0x1F000:
+            width += 2
+        else:
+            width += 1
+    return width
 
 
-def _observed_hhmm(observed_at: str) -> str:
-    """从 ``_format_generated_at`` 结果（``YYYY-MM-DD HH:MM`` [+08:00]）取 ``HH:MM``。"""
+def _elide(text: object, max_width: int) -> str:
+    raw = str(text or "")
+    if max_width <= 0:
+        return ""
+    if _display_width(raw) <= max_width:
+        return raw
+    ellipsis = "…"
+    budget = max_width - _display_width(ellipsis)
+    if budget <= 0:
+        return ellipsis
+    kept: list[str] = []
+    used = 0
+    for char in raw:
+        char_width = _display_width(char)
+        if used + char_width > budget:
+            break
+        kept.append(char)
+        used += char_width
+    return "".join(kept).rstrip() + ellipsis
 
-    text = str(observed_at or "").strip()
-    if len(text) >= 16 and text[10] == " ":
-        return text[11:16]
+
+def _parse_card_datetime(value: object) -> Optional[datetime]:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        return datetime.fromisoformat(normalized).replace(tzinfo=None)
+    except ValueError:
+        pass
+    match = re.search(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?", text)
+    if not match:
+        return None
+    year, month, day, hour, minute, second = match.groups()
+    try:
+        return datetime(int(year), int(month), int(day), int(hour), int(minute), int(second or 0))
+    except ValueError:
+        return None
+
+
+def _format_short_time(value: object) -> str:
+    parsed = _parse_card_datetime(value)
+    if parsed is not None:
+        return parsed.strftime("%m-%d %H:%M")
+    text = str(value or "").strip().replace("T", " ")
+    return text[:11] if text else ""
+
+
+def _format_card_price(value: object) -> str:
+    number = _coerce_float(value)
+    return f"{number:g}" if number is not None else "—"
+
+
+def _first_text(events: list[SignalEvent], attr: str) -> str:
+    for event in events:
+        value = str(getattr(event, attr, "") or "").strip()
+        if value:
+            return value
     return ""
 
 
-def _format_take_profit_snapshot(event: SignalEvent) -> str:
-    """渲染止盈事件的目标与首次命中快照。"""
-
-    parts: list[str] = []
-    target_bits: list[str] = []
-    if event.take_profit_pct is not None:
-        target_bits.append(f"{event.take_profit_pct:g}%")
-    if event.take_profit_price is not None:
-        target_bits.append(f"价{event.take_profit_price:g}")
-    if target_bits:
-        target = "目标 " + " · ".join(target_bits)
-        source_label = TAKE_PROFIT_SOURCE_LABELS.get(
-            event.take_profit_source, event.take_profit_source
-        )
-        if source_label:
-            target = f"{target}（{source_label}）"
-        parts.append(target)
-    if event.take_profit_hit_at or event.take_profit_hit_price is not None:
-        parts.append(
-            _format_stamped("命中", event.take_profit_hit_at, event.take_profit_hit_price)
-        )
-    return " → ".join(part for part in parts if part)
+def _first_number(events: list[SignalEvent], attr: str) -> Optional[float]:
+    for event in events:
+        value = _coerce_float(getattr(event, attr, None))
+        if value is not None:
+            return value
+    return None
 
 
-def _format_event_line(event: SignalEvent) -> str:
-    emoji = DIRECTION_EMOJI.get(event.direction, "🔵")
-    name = event.name or event.symbol
-    tail_parts: list[str] = []
-    if event.ma_direction:
-        direction_emoji = MA_DIRECTION_EMOJI.get(event.ma_direction, "")
-        suffix = f" {direction_emoji}" if direction_emoji else ""
-        tail_parts.append(f"30M{event.ma_direction}{suffix}")
-    if event.div_type:
-        tail_parts.append(DIV_TYPE_LABELS.get(event.div_type, event.div_type))
-    tail_suffix = f"｜{' · '.join(tail_parts)}" if tail_parts else ""
-    if event.lifecycle == TAKE_PROFIT_LIFECYCLE:
-        hit_price = (
-            event.take_profit_hit_price
-            if event.take_profit_hit_price is not None
-            else event.price
-        )
-        price = f" 价{hit_price:g}" if hit_price is not None else ""
-        moment = (event.take_profit_hit_at or event.time).replace("T", " ")
-        tail = f" @ {moment}" if moment else ""
-        main = (
-            f"{emoji} **{name} {event.symbol}** {event.timeframe.upper()}"
-            f"｜**{event.lifecycle_label}**·{event.point_label}{price}{tail}{tail_suffix}"
-        )
-        snapshot = _format_take_profit_snapshot(event)
+def _direction_context_line(events: list[SignalEvent]) -> str:
+    """30M 方向/背驰说明行（放在表格下方）。"""
+    ma_direction = _first_text(events, "ma_direction")
+    div_type = _first_text(events, "div_type")
+    div_label = DIV_TYPE_LABELS.get(div_type, div_type) if div_type else ""
+    if ma_direction:
+        direction_emoji = MA_DIRECTION_EMOJI.get(ma_direction, "")
+        ma_text = f"{ma_direction} {direction_emoji}".strip()
+        line = f"30M：{ma_text}" + (f" · {div_label}" if div_label else "")
+    elif div_label:
+        line = f"30M：{div_label}"
     else:
-        price = f" 价{event.price:g}" if event.price is not None else ""
-        moment = (event.time or event.invalidated_at).replace("T", " ")
-        tail = f" @ {moment}" if moment else ""
-        main = (
-            f"{emoji} **{name} {event.symbol}** {event.timeframe.upper()}"
-            f"｜**{event.lifecycle_label}**·{event.point_label}{price}{tail}{tail_suffix}"
+        line = ""
+    return _elide(line, CARD_LINE_MAX_WIDTH) if line else ""
+
+
+def _take_profit_row_desc(
+    *,
+    pct: Optional[float],
+    source: str,
+) -> str:
+    pct_text = f"+{pct:.2f}%" if pct is not None else ""
+    source_text = _TAKE_PROFIT_SOURCE_SHORT_LABELS.get(source, "")
+    if pct_text and source_text:
+        candidate = f"{pct_text} {source_text}"
+        if _display_width(candidate) <= _TABLE_COLUMN_MAX_WIDTHS[3]:
+            return candidate
+    if pct_text:
+        return pct_text
+    return source_text or "命中"
+
+
+def _build_card_rows(events: list[SignalEvent]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+
+    def _add(row_key: str, status: str, ts: object, price: object, desc: str, order: int) -> None:
+        if not ts and price is None:
+            return
+        rows.append(
+            {
+                "key": row_key,
+                "status": status,
+                "ts": str(ts or "").strip(),
+                "price": _coerce_float(price),
+                "desc": desc,
+                "order": order,
+            }
         )
-        snapshot = _format_lifecycle_snapshot(event)
-    # 发射/数据时刻：类二 confirmed_at 是回填的结构 K 线时间，可能比真正检出早数十分钟
-    # （实测 1m 段确认滞后 56/75 min）。并列展示「数据 HH:MM」= 本信号被检出那一轮的跑批时刻，
-    # 让「结构确认 13:26 · 数据 14:03」一眼可辨，消除「时间戳穿越」的误解。
-    observed = _observed_hhmm(event.observed_at)
-    if observed:
-        data_tag = f"数据 {observed}"
-        snapshot = f"{snapshot} · {data_tag}" if snapshot else data_tag
-    # 六字段另起一行缩进展示，避免把主行拉得过长（飞书 lark_md 支持换行）。
-    return f"{main}\n　　{snapshot}" if snapshot else main
+
+    _add("anchor", "锚点", _first_text(events, "time"), _first_number(events, "price"), "—", 0)
+
+    forming_at = _first_text(events, "forming_at")
+    forming_price = _first_number(events, "forming_price")
+    _add("forming", _TABLE_STATUS_LABELS["forming"], forming_at, forming_price, "结构检出", 1)
+
+    confirmed_at = _first_text(events, "confirmed_at")
+    confirmed_price = _first_number(events, "confirmed_price")
+    _add("confirmed", _TABLE_STATUS_LABELS["confirmed"], confirmed_at, confirmed_price, "首次确认", 2)
+
+    take_profit_hit_at = _first_text(events, "take_profit_hit_at")
+    take_profit_hit_price = _first_number(events, "take_profit_hit_price")
+    if take_profit_hit_price is None:
+        take_profit_hit_price = _first_number(events, "take_profit_price")
+    take_profit_pct = _first_number(events, "take_profit_pct")
+    take_profit_source = _first_text(events, "take_profit_source")
+    take_profit_desc = _take_profit_row_desc(
+        pct=take_profit_pct,
+        source=take_profit_source,
+    )
+    if take_profit_hit_at or take_profit_hit_price is not None:
+        _add(
+            "take_profit",
+            _TABLE_STATUS_LABELS["take_profit"],
+            take_profit_hit_at,
+            take_profit_hit_price,
+            take_profit_desc,
+            3,
+        )
+
+    invalidated_at = _first_text(events, "invalidated_at")
+    invalidated_price = _first_number(events, "invalidated_price")
+    invalidated_reason = _first_text(events, "invalidated_reason")
+    invalidated_desc = (
+        _SHORT_INVALIDATED_REASON_LABELS.get(invalidated_reason)
+        or SIGNAL_INVALIDATED_REASON_LABELS.get(invalidated_reason)
+        or invalidated_reason
+        or "前提失效"
+    )
+    _add(
+        "invalidated",
+        _TABLE_STATUS_LABELS["invalidated"],
+        invalidated_at,
+        invalidated_price,
+        invalidated_desc,
+        4,
+    )
+
+    # 旧载荷可能只有锚点 time/price 和 lifecycle_state、没有六字段时间戳；
+    # 仍给「当前触发的生命周期」补一行，避免卡片只剩锚点、看不出本次是确认/失效。
+    present_keys = {str(row["key"]) for row in rows}
+    lifecycle_to_row_key = {
+        "forming": "forming",
+        "confirmed": "confirmed",
+        "take_profit": "take_profit",
+        "invalidated": "invalidated",
+    }
+    fallback_desc_by_key = {
+        "forming": "结构检出",
+        "confirmed": "首次确认",
+        "take_profit": take_profit_desc,
+        "invalidated": invalidated_desc,
+    }
+    fallback_order_by_key = {
+        "forming": 1,
+        "confirmed": 2,
+        "take_profit": 3,
+        "invalidated": 4,
+    }
+    for event in events:
+        lifecycle_key = str(event.lifecycle or "").strip().lower()
+        row_key = lifecycle_to_row_key.get(lifecycle_key)
+        if not row_key or row_key in present_keys:
+            continue
+        fallback_ts = {
+            "forming": event.forming_at,
+            "confirmed": event.confirmed_at,
+            "take_profit": event.take_profit_hit_at,
+            "invalidated": event.invalidated_at,
+        }.get(row_key) or event.time
+        fallback_price = {
+            "forming": event.forming_price,
+            "confirmed": event.confirmed_price,
+            "take_profit": event.take_profit_hit_price,
+            "invalidated": event.invalidated_price,
+        }.get(row_key)
+        if fallback_price is None:
+            fallback_price = event.price
+        _add(
+            row_key,
+            _TABLE_STATUS_LABELS[row_key],
+            fallback_ts,
+            fallback_price,
+            fallback_desc_by_key[row_key],
+            fallback_order_by_key[row_key],
+        )
+        present_keys.add(row_key)
+
+    def _sort_key(row: dict[str, Any]) -> tuple[int, datetime, int]:
+        parsed = _parse_card_datetime(row.get("ts"))
+        if parsed is None:
+            return (1, datetime.max, int(row.get("order") or 0))
+        return (0, parsed, int(row.get("order") or 0))
+
+    rows.sort(key=_sort_key)
+    for row in rows:
+        row["time_text"] = _format_short_time(row.get("ts")) or "—"
+        row["price_text"] = _format_card_price(row.get("price"))
+    return rows
+
+
+def _card_markdown(cell: str) -> str:
+    return cell if not cell.strip() else f"**{cell}**"
+
+
+def _render_table_row(
+    cells: tuple[str, str, str, str],
+    *,
+    bold: bool = False,
+    mark_current: bool = False,
+    background_style: Optional[str] = None,
+) -> dict[str, Any]:
+    prepared: list[str] = []
+    for index, (cell, max_width) in enumerate(zip(cells, _TABLE_COLUMN_MAX_WIDTHS)):
+        text = _elide(cell, max_width)
+        if mark_current and index == 3 and text:
+            candidate = f"{text} ◀"
+            if _display_width(candidate) <= max_width:
+                text = candidate
+        if not text:
+            text = " "
+        if bold:
+            text = _card_markdown(text)
+        prepared.append(text)
+    columns: list[dict[str, Any]] = []
+    for text, weight in zip(prepared, _TABLE_COLUMN_WEIGHTS):
+        columns.append(
+            {
+                "tag": "column",
+                "width": "weighted",
+                "weight": weight,
+                "vertical_align": "top",
+                "elements": [
+                    {"tag": "div", "text": {"tag": "lark_md", "content": text}}
+                ],
+            }
+        )
+    element: dict[str, Any] = {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "small",
+        "columns": columns,
+    }
+    if background_style:
+        element["background_style"] = background_style
+    return element
+
+
+def _signal_group_key(event: SignalEvent) -> tuple[str, str, str, str, str]:
+    anchor = (
+        str(event.time or "").strip()
+        or str(event.forming_at or "").strip()
+        or str(event.confirmed_at or "").strip()
+        or str(event.invalidated_at or "").strip()
+    )
+    return (
+        str(event.symbol or "").strip(),
+        str(event.timeframe or "").strip(),
+        str(event.direction or "").strip(),
+        str(event.point or "").strip(),
+        anchor,
+    )
 
 
 def build_signal_card(
@@ -693,28 +912,168 @@ def build_signal_card(
     title: str = "缠论买卖点提醒",
     market_advice: Optional[str] = None,
 ) -> dict[str, Any]:
-    """把买卖点事件渲染成飞书交互卡片。"""
+    """把**一个逻辑买卖点**的事件集合渲染成一张飞书交互卡片。
 
-    content = "\n".join(_format_event_line(event) for event in events)
-    elements: list[dict[str, Any]] = [
-        {"tag": "div", "text": {"tag": "lark_md", "content": content or "暂无新信号"}}
-    ]
+    卡片结构：
+    - Header：方向 emoji + 代码 + 名称 + 周期 + 类型
+    - 信号表格：`状态 | 时间 | 价格 | 说明`（列对齐，时间 `MM-dd HH:MM`）
+    - 表格下方：`30M 方向 · 背驰`
+    - 本次触发的信号行加粗 + 高亮底色，信号行按事件时间升序
+    - 可选恒生科技指数建议（不再展示 `数据：MM-dd HH:MM` 行）
+    """
+
+    group = [event for event in events if isinstance(event, SignalEvent)]
+    if not group:
+        return {
+            "msg_type": "interactive",
+            "card": {
+                "config": {"wide_screen_mode": True},
+                "header": {
+                    "title": {"tag": "plain_text", "content": title},
+                    "template": "blue",
+                },
+                "elements": [
+                    {"tag": "div", "text": {"tag": "lark_md", "content": "暂无新信号"}}
+                ],
+            },
+        }
+
+    base = group[0]
+    direction_emoji = DIRECTION_EMOJI.get(base.direction, "🔵")
+    timeframe_text = str(base.timeframe or "").strip().upper()
+    point_label = str(base.point_label or "").strip() or _format_point_label(base.point)
+    header_title = " ".join(
+        part
+        for part in (
+            direction_emoji,
+            str(base.symbol or "").strip(),
+            str(base.name or "").strip(),
+            timeframe_text,
+            point_label,
+        )
+        if part
+    )
+    header_title = _elide(header_title, 28) or title
+
+    elements: list[dict[str, Any]] = []
+
+    rows = _build_card_rows(group)
+    if rows:
+        current_keys = {str(event.lifecycle or "").strip().lower() for event in group}
+        current_background = _CURRENT_ROW_BACKGROUND_BY_DIRECTION.get(
+            str(base.direction or "").strip().lower(), "grey-50"
+        )
+        row_elements: list[dict[str, Any]] = [
+            _render_table_row(
+                _TABLE_HEADERS, bold=True, background_style=_TABLE_HEADER_BACKGROUND
+            )
+        ]
+        for row in rows:
+            is_current = str(row["key"]) in current_keys
+            row_elements.append(
+                _render_table_row(
+                    (row["status"], row["time_text"], row["price_text"], row["desc"]),
+                    bold=is_current,
+                    mark_current=is_current,
+                    background_style=current_background if is_current else None,
+                )
+            )
+        # 所有行放进同一个外层 column 内，由 vertical_spacing 控制紧凑行距，
+        # 避免每个 column_set 作为独立顶层组件被飞书排出大段间距。
+        elements.append(
+            {
+                "tag": "column_set",
+                "flex_mode": "none",
+                "columns": [
+                    {
+                        "tag": "column",
+                        "width": "weighted",
+                        "weight": 1,
+                        "vertical_spacing": "2px",
+                        "elements": row_elements,
+                    }
+                ],
+            }
+        )
+
+    footer_lines: list[str] = []
+    context_line = _direction_context_line(group)
+    if context_line:
+        footer_lines.append(context_line)
+    if footer_lines:
+        # 与表格同样收进单一 column，用 vertical_spacing 压紧补充信息行距。
+        elements.append(
+            {
+                "tag": "column_set",
+                "flex_mode": "none",
+                "columns": [
+                    {
+                        "tag": "column",
+                        "width": "weighted",
+                        "weight": 1,
+                        "vertical_spacing": "2px",
+                        "elements": [
+                            {
+                                "tag": "div",
+                                "text": {"tag": "lark_md", "content": line},
+                            }
+                            for line in footer_lines
+                        ],
+                    }
+                ],
+            }
+        )
+
     if market_advice:
         compact_advice = compact_market_advice(market_advice)
         if compact_advice:
             elements.append({"tag": "hr"})
-            elements.append({"tag": "div", "text": {"tag": "lark_md", "content": compact_advice}})
+            elements.append(
+                {"tag": "div", "text": {"tag": "lark_md", "content": compact_advice}}
+            )
     return {
         "msg_type": "interactive",
         "card": {
             "config": {"wide_screen_mode": True},
             "header": {
-                "title": {"tag": "plain_text", "content": f"{title}（{len(events)}）"},
-                "template": _header_template(events),
+                "title": {"tag": "plain_text", "content": header_title},
+                "template": _header_template(group),
             },
             "elements": elements,
         },
     }
+
+
+def build_signal_cards(
+    events: list[SignalEvent],
+    *,
+    title: str = "缠论买卖点提醒",
+    market_advice: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """按逻辑买卖点分组，一个买卖点一张卡片（市场建议只附在首张卡片）。"""
+
+    ordered_groups: list[list[SignalEvent]] = []
+    index_by_key: dict[tuple[str, str, str, str, str], int] = {}
+    for event in events or []:
+        if not isinstance(event, SignalEvent):
+            continue
+        key = _signal_group_key(event)
+        group_index = index_by_key.get(key)
+        if group_index is None:
+            group_index = len(ordered_groups)
+            index_by_key[key] = group_index
+            ordered_groups.append([])
+        ordered_groups[group_index].append(event)
+    cards: list[dict[str, Any]] = []
+    for index, group in enumerate(ordered_groups):
+        cards.append(
+            build_signal_card(
+                group,
+                title=title,
+                market_advice=market_advice if index == 0 else None,
+            )
+        )
+    return cards
 
 
 def notify_from_reports(
@@ -823,10 +1182,10 @@ def notify_new_signals(
         return new_events
 
     if new_events and not seed_only:
-        sender(
-            build_signal_card(new_events, title=title, market_advice=market_advice),
-            **send_kwargs,
-        )
+        for card in build_signal_cards(
+            new_events, title=title, market_advice=market_advice
+        ):
+            sender(card, **send_kwargs)
 
     if new_events:
         new_keys = [
