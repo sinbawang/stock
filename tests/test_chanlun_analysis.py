@@ -4403,6 +4403,66 @@ def test_analyze_chanlun_signals_sell3_segment_hold_confirmed_emits_confirmed() 
     assert payload["signal_bi_id"] == 112
 
 
+def test_analyze_chanlun_signals_buy3_forming_anchor_stays_on_first_pullback() -> None:
+    """002555 1m 2026-12-23 复核：尾部对落在更晚的二次回试时，不得再发 buy3 forming。
+
+    canonical「离开-回试」结构（首次回试低点 11.0）已存在，尾部对（12.2→11.9 的二次回试）不得
+    顶替为新的三买预备；信号锚点必须是首次回试低点。
+    """
+    current_zs = _segment_zhongshu(1, entering_segment_id=8, exit_segment_id=9, zs_low=10.0, zs_high=10.8)
+    segments = [
+        _segment(10, BiDirection.UP, high=11.8, low=10.9, start_day=20),
+        _segment(11, BiDirection.DOWN, high=11.5, low=11.0, start_day=22, is_confirmed=False),
+        _segment(12, BiDirection.UP, high=12.2, low=11.0, start_day=24),
+        _segment(13, BiDirection.DOWN, high=12.2, low=11.9, start_day=26, is_confirmed=False),
+    ]
+    bis = [
+        _bi(110, BiDirection.UP, high=11.8, low=10.9, day=20),
+        _bi(112, BiDirection.DOWN, high=11.5, low=11.0, day=22),
+        _bi(130, BiDirection.UP, high=12.2, low=11.0, day=24),
+        _bi(132, BiDirection.DOWN, high=12.2, low=11.9, day=26),
+    ]
+
+    signals = analyze_chanlun_signals([], bis, [current_zs], [], segments=segments)
+
+    assert "buy_3" not in signals["buy_points"]
+    assert signals["signal_gate_anchors"]["buy3_hold"] == 112
+    forming_buy3 = [
+        p
+        for p in signals["signal_points"]
+        if p["point"] == "buy3" and p["lifecycle_state"] == "forming"
+    ]
+    assert forming_buy3 == []
+
+
+def test_analyze_chanlun_signals_sell3_forming_anchor_stays_on_first_rebound() -> None:
+    """与买侧对称：尾部对落在更晚的二次反抽时，不得再发 sell3 forming。"""
+    current_zs = _segment_zhongshu(1, entering_segment_id=8, exit_segment_id=9, zs_low=10.0, zs_high=10.8)
+    segments = [
+        _segment(10, BiDirection.DOWN, high=9.9, low=9.2, start_day=1),
+        _segment(11, BiDirection.UP, high=9.8, low=9.4, start_day=3, is_confirmed=False),
+        _segment(12, BiDirection.DOWN, high=9.4, low=8.8, start_day=5),
+        _segment(13, BiDirection.UP, high=9.0, low=8.8, start_day=7, is_confirmed=False),
+    ]
+    bis = [
+        _bi(110, BiDirection.DOWN, high=9.9, low=9.2, day=1),
+        _bi(112, BiDirection.UP, high=9.8, low=9.4, day=3),
+        _bi(130, BiDirection.DOWN, high=9.4, low=8.8, day=5),
+        _bi(132, BiDirection.UP, high=9.0, low=8.8, day=7),
+    ]
+
+    signals = analyze_chanlun_signals([], bis, [current_zs], [], segments=segments)
+
+    assert "sell_3" not in signals["sell_points"]
+    assert signals["signal_gate_anchors"]["sell3_hold"] == 112
+    forming_sell3 = [
+        p
+        for p in signals["signal_points"]
+        if p["point"] == "sell3" and p["lifecycle_state"] == "forming"
+    ]
+    assert forming_sell3 == []
+
+
 def test_analyze_chanlun_signals_flags_third_buy_after_leave_zs_and_pullback_holds_upper_edge() -> None:
     """BS4 三买正例：向上离开中枢 + 首次回抽不重回中枢上沿之下 -> buy_3。"""
     current_zs = _zhongshu(3, zs_low=10.0, zs_high=10.8, day=20)

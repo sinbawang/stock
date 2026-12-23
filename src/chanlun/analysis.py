@@ -1744,6 +1744,15 @@ def analyze_chanlun_signals(
                 )
             else:
                 _tail_up, buy3_tail_hold = _find_buy3_tail_pair(bis, current_zs.zs_high, zs_start_bi_id)
+            # 信号锚点必须是「首次回试低点」：若 canonical 离开-回试结构（`buy3_hold_bi`）已存在，
+            # 尾部对却落在更晚的一段回试上（如 002555 1m 2026-12-23：先有 14.97 @ 12-22 11:17 的
+            # 首次回试，尾部对又取到 15.12 @ 12-23 10:36 的二次回试），则不得当作新三买预备。
+            if (
+                buy3_tail_hold is not None
+                and buy3_hold_bi is not None
+                and buy3_tail_hold.bi_id != buy3_hold_bi.bi_id
+            ):
+                buy3_tail_hold = None
             if buy3_tail_hold is not None:
                 forming_candidates.append(("buy_3", buy3_tail_hold))
         if "sell_3" not in sell_points:
@@ -1758,6 +1767,13 @@ def analyze_chanlun_signals(
                 )
             else:
                 _tail_down, sell3_tail_hold = _find_sell3_tail_pair(bis, current_zs.zs_low, zs_start_bi_id)
+            # 与买侧对称：锚点必须是「首次反抽高点」，更晚的尾部反抽不得当新三卖预备。
+            if (
+                sell3_tail_hold is not None
+                and sell3_hold_bi is not None
+                and sell3_tail_hold.bi_id != sell3_hold_bi.bi_id
+            ):
+                sell3_tail_hold = None
             if sell3_tail_hold is not None:
                 forming_candidates.append(("sell_3", sell3_tail_hold))
 
