@@ -21,6 +21,7 @@ from fundamental.scoring.common_rules import (
     score_debt_to_asset,
     score_dividend_yield,
     score_asset_turnover,
+    score_capex_to_operating_cashflow,
     score_combined_ratio,
     score_investment_return,
     score_overseas_revenue_share,
@@ -31,6 +32,8 @@ from fundamental.scoring.common_rules import (
     score_npl_ratio,
     score_operating_cashflow_to_profit,
     score_pb_financial,
+    score_pe_percentile,
+    score_peg,
     score_price_war_pressure,
     score_provision_coverage_ratio,
     score_relative_pressure,
@@ -481,6 +484,124 @@ def _build_interim_overlay_components(snapshot: FundamentalSnapshot, submodel: S
                     ("dividend_yield", score_dividend_yield(snapshot.dividend_yield)),
                 ),
                 note="券商继续用 PB 与股息率刻画股东回报与估值安全边际。",
+            ),
+        )
+    elif submodel.submodel_id == "energy_resource_v1":
+        smoothed_ocf_profit = _smoothed_ocf_profit_proxy(snapshot)
+        annualized_roe = _annualized_roe_proxy(snapshot)
+        components = (
+            _component_from_scores(
+                "cashflow_refresh",
+                0.35,
+                (("operating_cashflow_to_profit", score_operating_cashflow_to_profit(smoothed_ocf_profit)),),
+                note="为降低中间报告期季节性噪音，优先用经营现金流/利润历史均值确认周期利润的现金流含金量。",
+            ),
+            _component_from_scores(
+                "resilience_refresh",
+                0.25,
+                (
+                    ("debt_to_asset", score_debt_to_asset(snapshot.debt_to_asset)),
+                    ("capex_to_operating_cashflow", score_capex_to_operating_cashflow(snapshot.capex_to_operating_cashflow)),
+                ),
+                note="中间报告期先用资产负债率与资本开支/经营现金流近似刻画周期承压能力，成本曲线与储量字段仍以年报锚定分为主。",
+            ),
+            _component_from_scores(
+                "profit_quality_refresh",
+                0.2,
+                (("roe", score_roe(annualized_roe)),),
+                note="为降低中间报告期失真，周期资源盈利质量先用年化 ROE 近似刷新。",
+            ),
+            _component_from_scores(
+                "yield_and_valuation_refresh",
+                0.2,
+                (
+                    ("dividend_yield", score_dividend_yield(snapshot.dividend_yield)),
+                    ("pe_percentile_5y", score_pe_percentile(snapshot.pe_percentile_5y)),
+                ),
+                note="能源资源继续用股息率与 PE 分位刻画周期股回报保护与估值分位。",
+            ),
+        )
+    elif submodel.submodel_id == "pharma_healthcare_v1":
+        annualized_roe = _annualized_roe_proxy(snapshot)
+        components = (
+            _component_from_scores(
+                "profit_quality_refresh",
+                0.3,
+                (("roe", score_roe(annualized_roe)),),
+                note="医药季报盈利质量先用年化 ROE 近似刷新，毛利率趋势与杜邦结构仍以年报锚定分为主。",
+            ),
+            _component_from_scores(
+                "growth_refresh",
+                0.25,
+                (
+                    ("revenue_growth", score_revenue_growth(snapshot.revenue_growth)),
+                    ("net_profit_growth", score_net_profit_growth(snapshot.net_profit_growth)),
+                ),
+                note="医药季报刷新先看收入与归母利润兑现，集采与研发投入影响暂由年报字段解释。",
+            ),
+            _component_from_scores(
+                "cashflow_refresh",
+                0.2,
+                (("operating_cashflow_to_profit", score_operating_cashflow_to_profit(snapshot.operating_cashflow_to_profit)),),
+                note="直接用最新中间报告期累计经营现金流/利润确认利润含金量，避免早期累计口径的季节性稀释。",
+            ),
+            _component_from_scores(
+                "valuation_refresh",
+                0.25,
+                (
+                    ("pe_percentile_5y", score_pe_percentile(snapshot.pe_percentile_5y)),
+                    ("peg", score_peg(snapshot.peg)),
+                ),
+                note="医药估值继续用五年 PE 分位为主、PEG 为补充交叉验证。",
+            ),
+        )
+    elif submodel.submodel_id == "agriculture_food_v1":
+        smoothed_ocf_profit = _smoothed_ocf_profit_proxy(snapshot)
+        annualized_roe = _annualized_roe_proxy(snapshot)
+        components = (
+            _component_from_scores(
+                "profit_quality_refresh",
+                0.25,
+                (
+                    ("roe", score_roe(annualized_roe)),
+                    ("operating_cashflow_to_profit", score_operating_cashflow_to_profit(smoothed_ocf_profit)),
+                ),
+                note="农业食品薄毛利业务先用年化 ROE 与现金流转换近似刷新盈利质量，毛利率趋势仍以年报锚定分为主。",
+            ),
+            _component_from_scores(
+                "growth_refresh",
+                0.25,
+                (
+                    ("revenue_growth", score_revenue_growth(snapshot.revenue_growth)),
+                    ("net_profit_growth", score_net_profit_growth(snapshot.net_profit_growth)),
+                ),
+                note="农业食品季报刷新先看收入与利润兑现，原料成本周期影响仍需结合年报口径阅读。",
+            ),
+            _component_from_scores(
+                "inventory_channel_refresh",
+                0.25,
+                (
+                    (
+                        "accounts_receivable_growth",
+                        score_relative_pressure(snapshot.accounts_receivable_growth, snapshot.revenue_growth),
+                    ),
+                    (
+                        "inventory_growth",
+                        score_relative_pressure(snapshot.inventory_growth, snapshot.revenue_growth),
+                    ),
+                    ("asset_turnover", score_asset_turnover(snapshot.asset_turnover)),
+                    ("price_war_pressure", score_price_war_pressure(snapshot.price_war_pressure)),
+                ),
+                note="渠道库存、应收相对收入压力与总资产周转共同作为农业食品渠道健康与营运质量的刷新代理。",
+            ),
+            _component_from_scores(
+                "valuation_refresh",
+                0.25,
+                (
+                    ("pe_percentile_5y", score_pe_percentile(snapshot.pe_percentile_5y)),
+                    ("peg", score_peg(snapshot.peg)),
+                ),
+                note="农业食品估值以五年 PE 分位为主、PEG 为补充；周期利润失真时 PEG 缺失仍可仅按 PE 分位刷新。",
             ),
         )
     else:

@@ -1371,6 +1371,146 @@ def test_auto_manufacturing_interim_overlay_uses_single_ocf_history_point():
     assert "cashflow_refresh" in component_names
 
 
+def test_energy_resource_interim_overlay_components_cover_all_four_dimensions():
+    from fundamental.services.fetch_and_analyze_cn_blended import (
+        _build_interim_overlay,
+        _build_interim_overlay_components,
+    )
+
+    snapshot = fetcher.FundamentalSnapshot(
+        symbol="601899",
+        name="紫金矿业",
+        market="CN",
+        report_period=date(2026, 9, 30),
+        currency="CNY",
+        source="unit-test",
+        updated_at=pd.Timestamp("2026-10-25T00:00:00").to_pydatetime(),
+        roe=28.3,
+        operating_cashflow_to_profit=1.465,
+        operating_cashflow_to_profit_history=[1.465, 1.4568, 1.3],
+        debt_to_asset=49.9,
+        capex_to_operating_cashflow=0.32,
+        dividend_yield=3.1888,
+        pe_percentile_5y=2.0811,
+        revenue_growth=11.51,
+        net_profit_growth=51.93,
+        period_type="report",
+    )
+
+    submodel = get_submodel_for_symbol("601899")
+    assert submodel is not None
+
+    components = _build_interim_overlay_components(snapshot, submodel)
+    component_names = {component.component for component in components}
+    overlay = _build_interim_overlay(snapshot, submodel)
+
+    assert component_names == {
+        "cashflow_refresh",
+        "resilience_refresh",
+        "profit_quality_refresh",
+        "yield_and_valuation_refresh",
+    }
+    assert overlay is not None
+    assert overlay.overlay_score > 0
+    assert abs(sum(component.weight for component in components) - 1.0) < 1e-9
+
+
+def test_pharma_healthcare_interim_overlay_components_cover_all_four_dimensions():
+    from fundamental.services.fetch_and_analyze_cn_blended import (
+        _build_interim_overlay,
+        _build_interim_overlay_components,
+    )
+
+    snapshot = fetcher.FundamentalSnapshot(
+        symbol="600276",
+        name="恒瑞医药",
+        market="CN",
+        report_period=date(2026, 9, 30),
+        currency="CNY",
+        source="unit-test",
+        updated_at=pd.Timestamp("2026-10-25T00:00:00").to_pydatetime(),
+        roe=12.17,
+        operating_cashflow_to_profit=1.1329,
+        operating_cashflow_to_profit_history=[1.1329, 1.457, 1.1714],
+        revenue_growth=5.26,
+        net_profit_growth=20.38,
+        pe_percentile_5y=0.1095,
+        peg=1.6089,
+        gross_margin=86.78,
+        gross_margin_trend="improving",
+        period_type="report",
+    )
+
+    submodel = get_submodel_for_symbol("600276")
+    assert submodel is not None
+
+    components = _build_interim_overlay_components(snapshot, submodel)
+    component_names = {component.component for component in components}
+    overlay = _build_interim_overlay(snapshot, submodel)
+
+    assert component_names == {
+        "profit_quality_refresh",
+        "growth_refresh",
+        "cashflow_refresh",
+        "valuation_refresh",
+    }
+    cashflow_component = next(component for component in components if component.component == "cashflow_refresh")
+    # 医药中间期按累计口径直接看当期经营现金流/利润，不被历史低值稀释。
+    assert cashflow_component.score > 80
+    assert cashflow_component.missing_metrics == ()
+    assert overlay is not None
+    assert overlay.overlay_score > 0
+    assert abs(sum(component.weight for component in components) - 1.0) < 1e-9
+
+
+def test_agriculture_food_interim_overlay_components_cover_all_four_dimensions_and_missing_peg():
+    from fundamental.services.fetch_and_analyze_cn_blended import (
+        _build_interim_overlay,
+        _build_interim_overlay_components,
+    )
+
+    snapshot = fetcher.FundamentalSnapshot(
+        symbol="002311",
+        name="海大集团",
+        market="CN",
+        report_period=date(2026, 9, 30),
+        currency="CNY",
+        source="unit-test",
+        updated_at=pd.Timestamp("2026-10-25T00:00:00").to_pydatetime(),
+        roe=11.52,
+        operating_cashflow_to_profit=2.0836,
+        operating_cashflow_to_profit_history=[2.0836, 1.4626, 1.3],
+        revenue_growth=7.55,
+        net_profit_growth=-29.83,
+        accounts_receivable_growth=0.40119572,
+        inventory_growth=0.00720905,
+        asset_turnover=1.9999,
+        pe_percentile_5y=66.2651,
+        peg=None,
+        period_type="report",
+    )
+
+    submodel = get_submodel_for_symbol("002311")
+    assert submodel is not None
+
+    components = _build_interim_overlay_components(snapshot, submodel)
+    component_names = {component.component for component in components}
+    overlay = _build_interim_overlay(snapshot, submodel)
+
+    assert component_names == {
+        "profit_quality_refresh",
+        "growth_refresh",
+        "inventory_channel_refresh",
+        "valuation_refresh",
+    }
+    valuation_component = next(component for component in components if component.component == "valuation_refresh")
+    assert valuation_component.covered_metrics == ("pe_percentile_5y",)
+    assert valuation_component.missing_metrics == ("peg",)
+    assert overlay is not None
+    assert overlay.overlay_score > 0
+    assert abs(sum(component.weight for component in components) - 1.0) < 1e-9
+
+
 def test_fetch_and_analyze_hk_blended_fundamentals_supports_insurance_with_sparse_interim_fields(monkeypatch):
     annual_fetched = fetcher.FundamentalSnapshotFetchResult(
         snapshot=fetcher.FundamentalSnapshot(
