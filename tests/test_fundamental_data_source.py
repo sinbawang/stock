@@ -1387,7 +1387,7 @@ def test_energy_resource_interim_overlay_components_cover_all_four_dimensions():
         updated_at=pd.Timestamp("2026-10-25T00:00:00").to_pydatetime(),
         roe=28.3,
         operating_cashflow_to_profit=1.465,
-        operating_cashflow_to_profit_history=[1.465, 1.4568, 1.3],
+        operating_cashflow_to_profit_history=[1.465, 1.4162, 1.3861],
         debt_to_asset=49.9,
         capex_to_operating_cashflow=0.32,
         dividend_yield=3.1888,
@@ -1431,7 +1431,7 @@ def test_pharma_healthcare_interim_overlay_components_cover_all_four_dimensions(
         updated_at=pd.Timestamp("2026-10-25T00:00:00").to_pydatetime(),
         roe=12.17,
         operating_cashflow_to_profit=1.1329,
-        operating_cashflow_to_profit_history=[1.1329, 1.457, 1.1714],
+        operating_cashflow_to_profit_history=[1.1329, 0.445, 0.3446],
         revenue_growth=5.26,
         net_profit_growth=20.38,
         pe_percentile_5y=0.1095,
@@ -1479,7 +1479,7 @@ def test_agriculture_food_interim_overlay_components_cover_all_four_dimensions_a
         updated_at=pd.Timestamp("2026-10-25T00:00:00").to_pydatetime(),
         roe=11.52,
         operating_cashflow_to_profit=2.0836,
-        operating_cashflow_to_profit_history=[2.0836, 1.4626, 1.3],
+        operating_cashflow_to_profit_history=[2.0836, 2.4358, 0.0274],
         revenue_growth=7.55,
         net_profit_growth=-29.83,
         accounts_receivable_growth=0.40119572,
@@ -1509,6 +1509,91 @@ def test_agriculture_food_interim_overlay_components_cover_all_four_dimensions_a
     assert overlay is not None
     assert overlay.overlay_score > 0
     assert abs(sum(component.weight for component in components) - 1.0) < 1e-9
+
+
+def test_fetch_and_analyze_cn_blended_fundamentals_applies_q3_refresh_to_pharma(monkeypatch):
+    annual_fetch = cn_fetcher.FundamentalSnapshotFetchResult(
+        snapshot=cn_fetcher.FundamentalSnapshot(
+            symbol="600276",
+            name="恒瑞医药",
+            market="CN",
+            report_period=date(2025, 12, 31),
+            currency="CNY",
+            source="unit-test",
+            updated_at=pd.Timestamp("2026-03-25T00:00:00").to_pydatetime(),
+            period_type="annual",
+            roe=14.0,
+            operating_cashflow_to_profit=1.05,
+            revenue_growth=8.0,
+            net_profit_growth=12.0,
+            pe_percentile_5y=25.0,
+            peg=1.8,
+        ),
+        assumptions=("annual",),
+    )
+    annual_scorecard = FundamentalScoreCard(
+        symbol="600276",
+        name="恒瑞医药",
+        market="CN",
+        report_period=date(2025, 12, 31),
+        industry_bucket="healthcare",
+        submodel_id="pharma_healthcare_v1",
+        submodel_version="v1",
+        total_score=82.42,
+        rating="A",
+        red_flag=False,
+        dimension_scores=[],
+        strengths=[],
+        risks=[],
+        warnings=[],
+        focus_questions=[],
+        missing_metrics=[],
+        triggered_rules=[],
+    )
+    interim_fetch = cn_fetcher.FundamentalSnapshotFetchResult(
+        snapshot=cn_fetcher.FundamentalSnapshot(
+            symbol="600276",
+            name="恒瑞医药",
+            market="CN",
+            report_period=date(2026, 9, 30),
+            currency="CNY",
+            source="unit-test",
+            updated_at=pd.Timestamp("2026-10-25T00:00:00").to_pydatetime(),
+            period_type="report",
+            roe=12.17,
+            operating_cashflow_to_profit=1.1329,
+            operating_cashflow_to_profit_history=[1.1329, 0.445, 0.3446],
+            revenue_growth=5.26,
+            net_profit_growth=20.38,
+            pe_percentile_5y=0.1095,
+            peg=1.6089,
+        ),
+        assumptions=("interim",),
+    )
+
+    blended_module = importlib.import_module("fundamental.services.fetch_and_analyze_cn_blended")
+    monkeypatch.setattr(
+        blended_module,
+        "fetch_cn_period_snapshots",
+        lambda symbol, name=None: cn_fetcher.CnPeriodSnapshotsFetchResult(annual=annual_fetch, interim=interim_fetch),
+    )
+    monkeypatch.setattr(
+        blended_module,
+        "_analyze_cn_fetched_snapshot",
+        lambda fetched, submodel=None, manual_supplement=None, manual_supplement_path=None: SimpleNamespace(
+            fetched=annual_fetch,
+            scorecard=annual_scorecard,
+            assumptions=("annual",),
+        ),
+    )
+
+    result = fetch_and_analyze_cn_blended_fundamentals("600276", name="恒瑞医药")
+
+    assert result.interim_overlay is not None
+    assert result.blended.freshness_label == "q3_refresh"
+    assert result.blended.interim_weight == 0.5
+    assert result.blended.annual_weight == 0.5
+    assert "2026-09-30" in result.blended.combined_comment
 
 
 def test_fetch_and_analyze_hk_blended_fundamentals_supports_insurance_with_sparse_interim_fields(monkeypatch):
