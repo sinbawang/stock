@@ -353,6 +353,62 @@ def make_energy_resource_snapshot(**overrides) -> FundamentalSnapshot:
     return FundamentalSnapshot(**payload)
 
 
+def make_pharma_healthcare_snapshot(**overrides) -> FundamentalSnapshot:
+    payload = {
+        "symbol": "600276",
+        "name": "恒瑞医药",
+        "market": "CN",
+        "report_period": "2025-12-31",
+        "currency": "CNY",
+        "source": "manual",
+        "updated_at": "2026-09-20T20:30:00",
+        "roe": 14.26,
+        "roe_3y_cv": 0.06,
+        "operating_cashflow_to_profit": 1.457,
+        "operating_cashflow_to_profit_history": [1.457, 1.2],
+        "debt_to_asset": 11.55,
+        "gross_margin": 86.21,
+        "gross_margin_trend": "stable",
+        "revenue_growth": 13.02,
+        "net_profit_growth": 21.69,
+        "pe_percentile_5y": 11.0,
+        "peg": 1.51,
+        "accounts_receivable_growth": 4.7,
+        "dividend_yield": 0.46,
+        "dupont_driver": "margin_turnover",
+    }
+    payload.update(overrides)
+    return FundamentalSnapshot(**payload)
+
+
+def make_agriculture_food_snapshot(**overrides) -> FundamentalSnapshot:
+    payload = {
+        "symbol": "002311",
+        "name": "海大集团",
+        "market": "CN",
+        "report_period": "2025-12-31",
+        "currency": "CNY",
+        "source": "manual",
+        "updated_at": "2026-09-20T20:30:00",
+        "roe": 17.42,
+        "roe_3y_cv": 0.08,
+        "operating_cashflow_to_profit": 1.4626,
+        "operating_cashflow_to_profit_history": [1.4626, 1.1],
+        "debt_to_asset": 46.42,
+        "revenue_growth": 12.1,
+        "net_profit_growth": 10.0,
+        "accounts_receivable_growth": 8.0,
+        "inventory_growth": 6.0,
+        "asset_turnover": 2.8,
+        "pe_percentile_5y": 42.0,
+        "pb": 3.11,
+        "dividend_yield": 2.76,
+        "dupont_driver": "margin_turnover",
+    }
+    payload.update(overrides)
+    return FundamentalSnapshot(**payload)
+
+
 def test_validate_snapshot_against_policy_rejects_missing_required_fields():
     snapshot = make_platform_snapshot(peg=None)
     submodel = get_submodel("platform_internet_v1")
@@ -469,6 +525,77 @@ def test_registry_can_resolve_energy_resource_submodel_by_symbol():
 
     assert submodel is not None
     assert submodel.submodel_id == "energy_resource_v1"
+
+
+def test_registry_can_resolve_energy_resource_submodel_for_zijin_mining_by_symbol():
+    submodel = get_submodel_for_symbol("601899")
+
+    assert submodel is not None
+    assert submodel.submodel_id == "energy_resource_v1"
+
+
+def test_registry_can_resolve_pharma_healthcare_submodel_by_symbol():
+    submodel = get_submodel_for_symbol("600276")
+
+    assert submodel is not None
+    assert submodel.submodel_id == "pharma_healthcare_v1"
+
+
+def test_registry_can_resolve_agriculture_food_submodel_by_symbol():
+    submodel = get_submodel_for_symbol("002311")
+
+    assert submodel is not None
+    assert submodel.submodel_id == "agriculture_food_v1"
+
+
+def test_analyze_snapshot_scores_pharma_healthcare_end_to_end():
+    snapshot = make_pharma_healthcare_snapshot()
+
+    result = analyze_snapshot(snapshot, "pharma_healthcare_v1")
+
+    assert result.submodel_id == "pharma_healthcare_v1"
+    assert result.industry_bucket == "healthcare"
+    assert result.rating in ("A", "B")
+    assert {score.dimension for score in result.dimension_scores} == {
+        "profit_quality",
+        "growth_delivery",
+        "cashflow_and_operating_efficiency",
+        "valuation_fit",
+    }
+    assert any("医药盈利质量较好" in strength for strength in result.strengths)
+    assert result.combined_comment is not None
+    assert "医药医疗基本面仍应围绕盈利质量、研发兑现与估值匹配持续跟踪" in result.combined_comment
+    assert result.combined_comment.index("当前最需要跟踪的是") < result.combined_comment.index("主要亮点是")
+
+
+def test_analyze_snapshot_scores_agriculture_food_end_to_end():
+    snapshot = make_agriculture_food_snapshot()
+
+    result = analyze_snapshot(snapshot, "agriculture_food_v1")
+
+    assert result.submodel_id == "agriculture_food_v1"
+    assert result.industry_bucket == "consumer"
+    assert result.rating in ("A", "B")
+    assert {score.dimension for score in result.dimension_scores} == {
+        "profit_quality",
+        "growth_delivery",
+        "inventory_channel_and_turnover",
+        "valuation_fit",
+    }
+    assert any("库存、应收与周转效率匹配尚可" in strength for strength in result.strengths)
+    assert result.combined_comment is not None
+    assert "农业食品基本面仍应围绕盈利稳定性、渠道周转、现金流与估值匹配持续跟踪" in result.combined_comment
+    assert result.combined_comment.index("当前最需要跟踪的是") < result.combined_comment.index("主要亮点是")
+
+
+def test_agriculture_food_policy_accepts_missing_peg():
+    snapshot = make_agriculture_food_snapshot(peg=None)
+    submodel = get_submodel("agriculture_food_v1")
+
+    validation = validate_snapshot_against_policy(snapshot, submodel.field_policy)
+
+    assert validation.is_valid is True
+    assert validation.required_missing == []
 
 
 def test_analyze_snapshot_scores_platform_internet_end_to_end():

@@ -180,7 +180,7 @@ class SubmodelConfig:
 当前这套分工已经不只服务于科技子模型，也已经承载：
 
 - 金融子模型：`bank_v1`、`insurance_v1`、`broker_v1`
-- 非金融扩展行业桶：`utility_operator_v1`、`digital_infra_v1`、`home_appliance_v1`、`auto_manufacturing_v1`、`energy_resource_v1`
+- 非金融扩展行业桶：`utility_operator_v1`、`digital_infra_v1`、`home_appliance_v1`、`auto_manufacturing_v1`、`energy_resource_v1`、`pharma_healthcare_v1`、`agriculture_food_v1`
 
 也就是说，后续新增模型时，优先新增配置，而不是复制引擎代码，这条原则已经被跨行业实现验证过。
 

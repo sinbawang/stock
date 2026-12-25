@@ -1073,6 +1073,9 @@ def sync_kline_cache_restore(args: argparse.Namespace) -> None:
         str(Path(args.kline_cache_manifest_path)),
         "--pointer-path",
         str(Path(args.kline_cache_pointer_path)),
+        # EOD 恢复必须重新拉取云端最新快照：manifest_path 旁边若残留上次恢复的
+        # snapshot.tar.gz，restore 会默认复用旧归档，导致新标的/新 K 线永远拿不到。
+        "--fetch-manifest",
     ]
     if args.env_id:
         command.extend(["--env-id", args.env_id])

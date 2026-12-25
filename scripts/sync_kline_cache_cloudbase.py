@@ -787,7 +787,13 @@ def merge_with_cloud_snapshot(
     *,
     work_dir: Path,
 ) -> tuple[Path, dict[str, int]]:
-    """下载云端快照到临时目录，并与 `source_dir` 合并；返回合并后的目录与统计。"""
+    """下载云端快照到临时目录，并与 `source_dir` 合并；返回合并后的目录与统计。
+
+    必须强制从云端重新拉取（`fetch_manifest=True`）：`command_restore` 在
+    `fetch_manifest=False` 且 `manifest_path.parent/snapshot.tar.gz` 已存在时会复用
+    本地旧归档。容器里该归档来自启动期恢复；若复用它做合并，定时备份就会拿启动时的
+    旧快照覆盖掉云端后续补进来的新标的（2026-12-25：600276/601899/002311 历史被抹掉）。
+    """
 
     if work_dir.exists():
         shutil.rmtree(work_dir)
@@ -797,7 +803,7 @@ def merge_with_cloud_snapshot(
     restore_args.target_dir = str(cloud_dir)
     restore_args.clean_target = True
     restore_args.use_cli_download = False
-    restore_args.fetch_manifest = False
+    restore_args.fetch_manifest = True
     restore_args.manifest_file_id = None
     restore_args.dry_run = False
     command_restore(restore_args)

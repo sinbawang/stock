@@ -457,7 +457,7 @@ ENERGY_RESOURCE_V1 = SubmodelConfig(
     submodel_id="energy_resource_v1",
     display_name="能源资源",
     version="v1",
-    applicable_symbols=("601088",),
+    applicable_symbols=("601088", "601899"),
     output_style="risk_first",
     field_policy=FieldPolicy(
         required_core=V1_BASE_REQUIRED_FIELDS
@@ -600,5 +600,246 @@ ENERGY_RESOURCE_V1 = SubmodelConfig(
         summary_when_red_flag="当前综合评级为 {rating}，能源资源现金流红线需要优先处理。",
         fallback_highlight="现金流、分红与负债表韧性暂时维持在可跟踪区间。",
         fallback_risk="后续商品价格波动下的现金流转换和分红持续性能否继续匹配当前评分。",
+    ),
+)
+
+
+PHARMA_HEALTHCARE_V1 = SubmodelConfig(
+    industry_bucket="healthcare",
+    submodel_id="pharma_healthcare_v1",
+    display_name="医药医疗",
+    version="v1",
+    applicable_symbols=("600276",),
+    output_style="risk_first",
+    field_policy=FieldPolicy(
+        required_core=V1_BASE_REQUIRED_FIELDS
+        + (
+            "roe",
+            "roe_3y_cv",
+            "operating_cashflow_to_profit",
+            "revenue_growth",
+            "net_profit_growth",
+            "gross_margin",
+            "gross_margin_trend",
+            "debt_to_asset",
+            "pe_percentile_5y",
+        ),
+        optional_manual=(
+            "dupont_driver",
+            "accounts_receivable_growth",
+            "inventory_growth",
+            "asset_turnover",
+            "pb",
+            "dividend_yield",
+            "peg",
+            "current_ratio",
+            "notes",
+        ),
+        disabled_or_deweighted=(
+            "price_war_pressure",
+            "overseas_revenue_share",
+        ),
+    ),
+    dimensions=(
+        DimensionConfig(
+            name="profit_quality",
+            weight=30,
+            primary_metrics=("roe", "roe_3y_cv", "operating_cashflow_to_profit"),
+            optional_metrics=("dupont_driver", "gross_margin_trend"),
+            notes="Pharma profitability should first be checked for margin stability and cashflow conversion given R&D and pricing pressure.",
+        ),
+        DimensionConfig(
+            name="growth_delivery",
+            weight=25,
+            primary_metrics=("revenue_growth", "net_profit_growth"),
+            optional_metrics=("overseas_revenue_share",),
+            notes="Innovative drug launches and generic price pressure both surface first in revenue and profit delivery.",
+        ),
+        DimensionConfig(
+            name="cashflow_and_operating_efficiency",
+            weight=20,
+            primary_metrics=("operating_cashflow_to_profit",),
+            inherited_from_common=False,
+            notes="Operating cashflow conversion is the main automated red-flag anchor for pharma in v1.",
+        ),
+        DimensionConfig(
+            name="valuation_fit",
+            weight=25,
+            primary_metrics=("pe_percentile_5y",),
+            optional_metrics=("peg",),
+            inherited_from_common=False,
+            notes="Pharma valuation should first anchor on five-year PE percentile and then cross-check with PEG.",
+        ),
+    ),
+    risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
+        RiskRuleConfig(
+            rule_id="ocf_profit_history_low",
+            severity="red_flag",
+            enabled=True,
+            automated=True,
+            required_metrics=("operating_cashflow_to_profit_history",),
+            description="Operating cashflow / profit is below 0.8 for two periods.",
+        ),
+        RiskRuleConfig(
+            rule_id="receivable_pressure_single_period",
+            severity="risk",
+            enabled=True,
+            automated=True,
+            required_metrics=("accounts_receivable_growth", "revenue_growth"),
+            description="Receivable growth materially exceeds revenue growth.",
+        ),
+    ),
+    score_overrides={
+        "inventory_growth.enabled": "false",
+        "current_ratio.enabled": "false",
+        "peg.required": "false",
+    },
+    explanation=ExplanationConfig(
+        focus_questions=(
+            "高毛利水平能否继续兑现成稳定的利润与经营现金流",
+            "集采、医保谈判与研发投入是否正在侵蚀增长质量",
+            "当前 PE 分位与 PEG 是否已经充分反映研发管线与产品周期",
+        ),
+        strength_messages={
+            "profit_quality": "医药盈利质量较好，毛利率与现金流兑现仍处于较稳区间。",
+            "growth_delivery": "医药增长兑现尚可，收入与利润仍保持同步扩张。",
+            "cashflow_and_operating_efficiency": "医药现金流兑现较好，利润含金量具备一定支撑。",
+            "valuation_fit": "当前 PE 分位不高，估值与增长匹配度尚可。",
+        },
+        risk_messages={
+            "profit_quality": "医药盈利质量偏弱，毛利率或现金流兑现仍需继续确认。",
+            "growth_delivery": "医药增长兑现偏弱，收入与利润扩张的可持续性需要跟踪。",
+            "cashflow_and_operating_efficiency": "医药现金流兑现偏弱，利润含金量需要继续验证。",
+            "valuation_fit": "PE 分位与 PEG 保护偏弱，当前估值安全边际并不充分。",
+        },
+        summary_when_stable="当前综合评级为 {rating}，医药医疗基本面仍应围绕盈利质量、研发兑现与估值匹配持续跟踪。",
+        summary_when_red_flag="当前综合评级为 {rating}，医药现金转换或利润质量红线需要优先处理。",
+        fallback_highlight="盈利质量与现金流暂时维持在可跟踪区间。",
+        fallback_risk="后续集采与研发投入下的利润、现金流与估值匹配能否延续当前评分。",
+    ),
+)
+
+
+AGRICULTURE_FOOD_V1 = SubmodelConfig(
+    industry_bucket="consumer",
+    submodel_id="agriculture_food_v1",
+    display_name="农业食品",
+    version="v1",
+    applicable_symbols=("002311",),
+    output_style="risk_first",
+    field_policy=FieldPolicy(
+        required_core=V1_BASE_REQUIRED_FIELDS
+        + (
+            "roe",
+            "roe_3y_cv",
+            "operating_cashflow_to_profit",
+            "revenue_growth",
+            "net_profit_growth",
+            "accounts_receivable_growth",
+            "inventory_growth",
+            "asset_turnover",
+            "debt_to_asset",
+            "pe_percentile_5y",
+        ),
+        optional_manual=(
+            "gross_margin",
+            "gross_margin_trend",
+            "pb",
+            "dividend_yield",
+            "peg",
+            "current_ratio",
+            "dupont_driver",
+            "notes",
+        ),
+        disabled_or_deweighted=(
+            "price_war_pressure",
+            "overseas_revenue_share",
+        ),
+    ),
+    dimensions=(
+        DimensionConfig(
+            name="profit_quality",
+            weight=25,
+            primary_metrics=("roe", "roe_3y_cv", "operating_cashflow_to_profit"),
+            optional_metrics=("gross_margin_trend", "dupont_driver"),
+            notes="Feed and aquaculture profitability should be read through ROE stability and cashflow conversion given thin gross margins.",
+        ),
+        DimensionConfig(
+            name="growth_delivery",
+            weight=25,
+            primary_metrics=("revenue_growth", "net_profit_growth"),
+            notes="Volume growth and raw-material cost cycles both surface first in revenue and profit delivery.",
+        ),
+        DimensionConfig(
+            name="inventory_channel_and_turnover",
+            weight=25,
+            primary_metrics=("inventory_growth", "accounts_receivable_growth", "revenue_growth", "asset_turnover"),
+            optional_metrics=("price_war_pressure",),
+            inherited_from_common=False,
+            notes="Feed inventory, distributor receivables and turnover should be read together to spot channel stuffing.",
+        ),
+        DimensionConfig(
+            name="valuation_fit",
+            weight=25,
+            primary_metrics=("pe_percentile_5y",),
+            optional_metrics=("peg",),
+            inherited_from_common=False,
+            notes="Agri-food valuation should first anchor on five-year PE percentile and treat PEG as a secondary cross-check because margin cycles distort single-period growth.",
+        ),
+    ),
+    risk_rules=(
+        *EARNINGS_QUALITY_RISK_RULES,
+        RiskRuleConfig(
+            rule_id="inventory_pressure_single_period",
+            severity="risk",
+            enabled=True,
+            automated=True,
+            required_metrics=("inventory_growth", "revenue_growth"),
+            description="Inventory growth materially exceeds revenue growth.",
+        ),
+        RiskRuleConfig(
+            rule_id="receivable_pressure_single_period",
+            severity="risk",
+            enabled=True,
+            automated=True,
+            required_metrics=("accounts_receivable_growth", "revenue_growth"),
+            description="Receivable growth materially exceeds revenue growth.",
+        ),
+    ),
+    score_overrides={
+        "inventory_growth.enabled": "true",
+        "accounts_receivable_growth.enabled": "true",
+        "peg.required": "false",
+    },
+    explanation=ExplanationConfig(
+        focus_questions=(
+            "饲料与养殖链的利润能否在原料价格波动中保持稳定",
+            "库存、应收与总资产周转是否仍与收入扩张节奏匹配",
+            "经营现金流能否继续覆盖资本开支与分红",
+            "当前 PE 分位与 PEG 是否已经充分反映养殖周期波动",
+        ),
+        strength_messages={
+            "profit_quality": "农业食品盈利质量较好，ROE 与现金流兑现仍处于较稳区间。",
+            "growth_delivery": "农业食品增长兑现尚可，量价扩张仍有利润支撑。",
+            "inventory_channel_and_turnover": "库存、应收与周转效率匹配尚可，渠道健康暂未明显失真。",
+            "valuation_fit": "当前 PE 分位处于较低区间，估值匹配度尚可。",
+        },
+        risk_messages={
+            "profit_quality": "农业食品盈利质量偏弱，薄毛利下的利润稳定性仍需确认。",
+            "growth_delivery": "农业食品增长兑现偏弱，收入扩张对利润的拉动仍不充分。",
+            "inventory_channel_and_turnover": "库存、应收或周转效率偏弱，渠道与营运质量需要警惕。",
+            "valuation_fit": "PE 分位与 PEG 保护偏弱，当前估值安全边际并不充分。",
+        },
+        bundled_risk_messages={
+            (
+                "inventory_pressure_single_period",
+                "receivable_pressure_single_period",
+            ): "库存与应收同步承压，农业食品渠道与营运质量存在失真风险。",
+        },
+        summary_when_stable="当前综合评级为 {rating}，农业食品基本面仍应围绕盈利稳定性、渠道周转、现金流与估值匹配持续跟踪。",
+        summary_when_red_flag="当前综合评级为 {rating}，农业食品渠道与营运红线需要优先处理。",
+        fallback_highlight="盈利、库存周转与现金流暂时维持在可跟踪区间。",
+        fallback_risk="后续原料价格波动下的利润、库存、应收与现金流能否延续当前评分。",
     ),
 )

@@ -106,7 +106,7 @@
 - 行业桶已经覆盖：金融、科技、公用事业与新能源运营、数字基础设施、家电消费制造、能源资源
 - 科技子模型已经覆盖：平台互联网、半导体与电子硬科技、工业自动化与智能装备、游戏与数字内容
 - 金融子模型已经覆盖：银行、保险、券商
-- 当前代表标的映射里：长江电力与太阳能归入 `utility_operator_v1`，中国电信 H 股归入 `digital_infra_v1`，格力电器归入 `home_appliance_v1`，中航科工暂复用 `industrial_automation_v1`，中国神华挂接到 `energy_resource_v1`
+- 当前代表标的映射里：长江电力与太阳能归入 `utility_operator_v1`，中国电信 H 股归入 `digital_infra_v1`，格力电器归入 `home_appliance_v1`，中航科工暂复用 `industrial_automation_v1`，中国神华与紫金矿业挂接到 `energy_resource_v1`，恒瑞医药归入 `pharma_healthcare_v1`，海大集团归入 `agriculture_food_v1`
 - 港股与 A 股都已有公共快照抓取入口，并能进入统一评分与报告链路
 - 港股金融 live 已有第一版 fallback 闭环，但仍保留部分 `manual supplement`
 - 当前评分口径仍是“优先年报，缺年报才回退最新报告期”；在此基础上，CN / HK 都已经新增 blended 年报锚定 + 中间报告刷新服务与报告输出

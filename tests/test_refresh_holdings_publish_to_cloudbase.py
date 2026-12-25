@@ -173,6 +173,17 @@ def test_sync_kline_cache_restore_can_opt_into_cli_download(monkeypatch):
     assert "--no-use-cli-download" not in captured[0]
 
 
+def test_sync_kline_cache_restore_forces_fresh_manifest_fetch(monkeypatch):
+    captured: list[list[str]] = []
+    monkeypatch.setattr(module, "_run_command", lambda argv: captured.append(list(argv)))
+
+    module.sync_kline_cache_restore(_restore_args())
+
+    assert captured, "restore command was not built"
+    # EOD 恢复必须强制拉最新快照，避免复用 manifest 旁边残留的旧 snapshot.tar.gz。
+    assert "--fetch-manifest" in captured[0]
+
+
 def test_resolve_kline_cache_source_dir_falls_back_to_container_path(tmp_path, monkeypatch):
     fallback_dir = tmp_path / "data" / "stock-kline-cache"
     fallback_dir.mkdir(parents=True, exist_ok=True)

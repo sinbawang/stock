@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import importlib.util
 import sys
@@ -90,3 +91,54 @@ def test_merge_kline_tree_adds_files_only_present_on_either_side(tmp_path: Path)
     assert stats["from_cloud_only"] == 1
     # 本地独有：A/600584/day.csv + .scheduler/last.json
     assert stats["from_local_only"] == 2
+
+
+def test_merge_with_cloud_snapshot_forces_fresh_download_over_stale_archive(tmp_path: Path, monkeypatch) -> None:
+    """备份合并时必须重新下载云端快照，不能复用本地旧 snapshot.tar.gz。
+
+    背景（2026-12-25）：容器定时备份沿用启动期的 /tmp/.../snapshot.tar.gz 做合并，
+    把云端刚补进来的 600276/601899/002311 历史又覆盖回旧快照。
+    """
+
+    captured: dict[str, object] = {}
+
+    def fake_command_restore(restore_args):
+        captured["fetch_manifest"] = restore_args.fetch_manifest
+        cloud_dir = Path(restore_args.target_dir)
+        _write_csv(cloud_dir / "A/600276/1m.csv", [("2026-12-25 09:31", 50.0)])
+        return 0
+
+    monkeypatch.setattr(sync_module, "command_restore", fake_command_restore)
+
+    manifest_path = tmp_path / "build" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    # 本地残留的旧归档：旧逻辑在 fetch_manifest=False 时会直接复用它。
+    (manifest_path.parent / "snapshot.tar.gz").write_bytes(b"stale-local-archive")
+
+    args = argparse.Namespace(
+        manifest_path=str(manifest_path),
+        pointer_path=str(tmp_path / "build" / "pointer.json"),
+        cloud_prefix="stock-kline-cache/latest",
+        region="ap-shanghai",
+        env_id="env",
+        api_key="key",
+        manifest_file_id=None,
+        fetch_manifest=False,
+        target_dir=str(tmp_path / "ignored"),
+        clean_target=False,
+        use_cli_download=True,
+        dry_run=False,
+    )
+    local_dir = tmp_path / "local"
+    _write_csv(local_dir / "A/600276/1m.csv", [("2026-12-25 09:32", 51.0)])
+
+    merged_dir, stats = sync_module.merge_with_cloud_snapshot(
+        args,
+        local_dir,
+        work_dir=tmp_path / "work",
+    )
+
+    assert captured["fetch_manifest"] is True
+    rows = _read_rows(merged_dir / "A/600276/1m.csv")
+    assert [row["ts"] for row in rows] == ["2026-12-25 09:31", "2026-12-25 09:32"]
+    assert stats["merged_csv"] == 1
