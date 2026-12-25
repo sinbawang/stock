@@ -61,6 +61,10 @@ def _make_opener():
 def _normalize_symbol(symbol: str) -> str:
     s = symbol.strip().lower()
 
+    # 通达信把上证指数记作 999999，但腾讯/东财等远程行情接口使用 sh000001。
+    if s in {"999999", "sh999999", "999999.sh", "sh000001"}:
+        return "sh000001"
+
     if s.startswith(("sh", "sz", "bj", "hk", "us")):
         if s.startswith("hk"):
             code = s[2:]

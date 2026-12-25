@@ -39,6 +39,13 @@ HK_INDEX_SYMBOL_ALIASES = {
     "HKHSTECH": "HSTECH",
     "HSTECH.HK": "HSTECH",
 }
+CN_INDEX_SYMBOL_ALIASES = {
+    "999999": "999999",
+    "SH999999": "999999",
+    "999999.SH": "999999",
+    "SH000001": "999999",
+    "000001.SH": "999999",
+}
 
 
 def holdings_file() -> Path:
@@ -100,11 +107,27 @@ def is_hk_index_symbol(symbol: str) -> bool:
     return normalize_hk_symbol(symbol) in set(HK_INDEX_SYMBOL_ALIASES.values())
 
 
+def is_cn_index_symbol(symbol: str) -> bool:
+    return str(symbol or "").strip().upper() in CN_INDEX_SYMBOL_ALIASES
+
+
+def is_index_symbol(symbol: str, market: str) -> bool:
+    normalized_market = str(market or "").strip().upper()
+    if normalized_market in {"HK", "H"}:
+        return is_hk_index_symbol(symbol)
+    if normalized_market in {"CN", "A"}:
+        return is_cn_index_symbol(symbol)
+    return False
+
+
 def canonical_symbol(symbol: str, market: str) -> str:
     normalized_market = market.strip().upper()
     if normalized_market == "HK":
         return normalize_hk_symbol(symbol)
-    return symbol.strip().zfill(6) if normalized_market == "CN" else symbol.strip()
+    if normalized_market == "CN":
+        index_symbol = CN_INDEX_SYMBOL_ALIASES.get(str(symbol or "").strip().upper())
+        return index_symbol or symbol.strip().zfill(6)
+    return symbol.strip()
 
 
 def stock_report_dir(symbol: str) -> Path:

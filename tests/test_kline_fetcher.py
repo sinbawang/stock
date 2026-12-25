@@ -24,6 +24,12 @@ def _bar(ts: str) -> dict:
     }
 
 
+def test_normalize_symbol_maps_tdx_shanghai_index_to_sh000001() -> None:
+    assert kline_fetcher._normalize_symbol("999999") == "sh000001"
+    assert kline_fetcher._normalize_symbol("SH999999") == "sh000001"
+    assert kline_fetcher._normalize_symbol("sh000001") == "sh000001"
+
+
 def test_datetime_to_epoch_ms_interprets_naive_dt_as_market_local_time() -> None:
     dt = datetime(2026, 8, 3, 14, 3, 0)
     expected = int(

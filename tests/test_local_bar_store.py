@@ -73,6 +73,26 @@ def test_apply_retention_limit_trims_supported_timeframes() -> None:
     assert trimmed[0]["ts"] == "2026-07-01 17:50"
 
 
+def test_upsert_local_rows_preserves_full_history_for_index(tmp_path) -> None:
+    base = datetime(2026, 7, 1, 9, 30)
+    rows = [
+        {
+            "ts": (base + timedelta(minutes=idx)).strftime("%Y-%m-%d %H:%M"),
+            "open": 3500.0,
+            "high": 3500.0,
+            "low": 3500.0,
+            "close": 3500.0,
+            "volume": idx,
+        }
+        for idx in range(5000)
+    ]
+
+    merged_rows, stats, _store_path = upsert_local_rows("999999", "A", "1m", rows, root=tmp_path)
+
+    assert len(merged_rows) == 5000
+    assert stats.total == 5000
+
+
 def test_upsert_local_rows_applies_retention_limit(tmp_path) -> None:
     first_base = datetime(2026, 7, 1, 9, 30)
     second_base = datetime(2026, 7, 3, 9, 30)

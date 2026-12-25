@@ -16,7 +16,7 @@ from capital_flow.reporting import save_capital_flow_text
 from capital_flow.services import fetch_and_analyze_cn_flow
 from report_json import write_json
 from report_retention import prune_older_outputs
-from storage_layout import CAPITAL_FLOW_CACHE_DIR, REPORTS_META_DIR, holdings_file, now_iso, stock_fund_report_path
+from storage_layout import CAPITAL_FLOW_CACHE_DIR, REPORTS_META_DIR, holdings_file, is_cn_index_symbol, now_iso, stock_fund_report_path
 
 
 DEFAULT_HOLDINGS_FILE = holdings_file()
@@ -102,6 +102,8 @@ def discover_targets_from_holdings_file(holdings_file: Path) -> list[CapitalFlow
         if not symbol or not name or market != "CN":
             continue
         normalized_symbol = _normalize_cn_symbol(symbol)
+        if is_cn_index_symbol(symbol) or is_cn_index_symbol(normalized_symbol):
+            continue
         dedup[f"{normalized_symbol}:{name}"] = CapitalFlowTarget(
             symbol=normalized_symbol,
             name=name,

@@ -25,7 +25,7 @@ if str(SRC) not in sys.path:
 from notify.signal_notifier import (  # noqa: E402
     DEFAULT_FRESHNESS_MAX_AGE_DAYS,
     collect_signal_events_from_reports,
-    load_market_index_advice,
+    load_market_index_advice_by_market,
     notify_new_signals,
 )
 from storage_layout import REPORTS_DIR, resolve_notify_state_file  # noqa: E402
@@ -63,7 +63,7 @@ def run(args: argparse.Namespace) -> list:
         events,
         state_path=args.state_file,
         title=args.title,
-        market_advice=load_market_index_advice(args.reports_dir),
+        market_advice_by_market=load_market_index_advice_by_market(args.reports_dir, events),
         dry_run=args.dry_run,
         seed_only=args.seed_only,
         freshness_max_age_days=None if args.no_freshness else args.max_age_days,

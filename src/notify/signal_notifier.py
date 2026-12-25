@@ -37,6 +37,14 @@ DEFAULT_SIGNAL_TIMEZONE = "Asia/Shanghai"
 DEFAULT_FRESHNESS_MAX_AGE_DAYS = 0
 # 飞书卡片只保留标题与结论/理由/建议，结构说明等长尾内容留在 tech.json/advice.txt 里。
 MARKET_ADVICE_KEEP_PREFIXES = ("结论：", "理由：", "建议：", "数据时间：")
+MARKET_INDEX_ADVICE_SPECS = {
+    "HK": ("HSTECH", "恒生科技指数"),
+    "CN": ("999999", "上证指数"),
+}
+INDEX_ADVICE_DEFAULT_NAMES = {
+    "HSTECH": "恒生科技指数",
+    "999999": "上证指数",
+}
 
 
 @dataclass(frozen=True)
@@ -132,13 +140,25 @@ def compact_market_advice(advice: str) -> str:
     return "\n".join(kept)
 
 
+def symbol_market(symbol: str) -> str:
+    """按代码形态区分 A 股（6 位数字）与港股（5 位数字 / 港股指数别名）。"""
+
+    text = str(symbol or "").strip().upper()
+    if text in {"HSTECH", "HKHSTECH", "HSTECH.HK"}:
+        return "HK"
+    if text.isdigit() and len(text) == 6:
+        return "CN"
+    return "HK"
+
+
 def load_market_index_advice(
     reports_dir: Path | str,
     *,
     symbol: str = "HSTECH",
     timeframe: str = "1m",
+    name: Optional[str] = None,
 ) -> Optional[str]:
-    """读取恒生科技指数 1M 技术面最新建议（tech.json 的 advice_text）。
+    """读取指数 1M 技术面最新建议（tech.json 的 advice_text）。
 
     读取失败或缺少建议时返回 ``None``，不影响买卖点通知本身。
     返回内容已裁剪为标题 + 结论/理由/建议，避免飞书卡片过长。
@@ -157,9 +177,10 @@ def load_market_index_advice(
         summary = payload.get("summary") or {}
         conclusion = str(summary.get("conclusion") or "").strip()
         suggestion = str(summary.get("suggestion") or "").strip()
-        name = str(payload.get("name") or "恒生科技指数").strip()
+        fallback_name = name or INDEX_ADVICE_DEFAULT_NAMES.get(symbol, symbol)
+        display_name = str(payload.get("name") or fallback_name).strip()
         level = str(payload.get("timeframe") or timeframe).upper()
-        lines = [f"【{name} {level} 操作建议】"]
+        lines = [f"【{display_name} {level} 操作建议】"]
         if conclusion:
             lines.append(f"结论：{conclusion}")
         if suggestion:
@@ -178,6 +199,39 @@ def load_market_index_advice(
     if generated_at:
         advice = f"{advice}\n数据时间：{generated_at}"
     return advice
+
+
+def load_market_index_advice_by_market(
+    reports_dir: Path | str,
+    events: Optional[Iterable["SignalEvent"]] = None,
+    *,
+    timeframe: str = "1m",
+) -> dict[str, Optional[str]]:
+    """按本次待推送事件所属市场加载对应指数建议。
+
+    H 股使用恒生科技指数（HSTECH），A 股使用上证指数（999999）。
+    """
+
+    markets: set[str] = set()
+    if events is None:
+        markets.update(MARKET_INDEX_ADVICE_SPECS)
+    else:
+        for event in events:
+            if isinstance(event, SignalEvent):
+                markets.add(symbol_market(event.symbol))
+    advice_by_market: dict[str, Optional[str]] = {}
+    for market in sorted(markets):
+        spec = MARKET_INDEX_ADVICE_SPECS.get(market)
+        if not spec:
+            continue
+        index_symbol, index_name = spec
+        advice_by_market[market] = load_market_index_advice(
+            reports_dir,
+            symbol=index_symbol,
+            timeframe=timeframe,
+            name=index_name,
+        )
+    return advice_by_market
 
 
 def _event_from_point(
@@ -1049,8 +1103,13 @@ def build_signal_cards(
     *,
     title: str = "缠论买卖点提醒",
     market_advice: Optional[str] = None,
+    market_advice_by_market: Optional[dict[str, Optional[str]]] = None,
 ) -> list[dict[str, Any]]:
-    """按逻辑买卖点分组，一个买卖点一张卡片（市场建议只附在首张卡片）。"""
+    """按逻辑买卖点分组，一个买卖点一张卡片。
+
+    未提供 ``market_advice_by_market`` 时保持旧行为：只把 ``market_advice`` 附在首张卡片；
+    提供时按卡片所属市场分别附一次（A 股首张附上证指数，H 股首张附恒生科技指数）。
+    """
 
     ordered_groups: list[list[SignalEvent]] = []
     index_by_key: dict[tuple[str, str, str, str, str], int] = {}
@@ -1065,14 +1124,18 @@ def build_signal_cards(
             ordered_groups.append([])
         ordered_groups[group_index].append(event)
     cards: list[dict[str, Any]] = []
+    attached_markets: set[str] = set()
     for index, group in enumerate(ordered_groups):
-        cards.append(
-            build_signal_card(
-                group,
-                title=title,
-                market_advice=market_advice if index == 0 else None,
-            )
-        )
+        advice: Optional[str] = None
+        if market_advice_by_market is not None:
+            market = symbol_market(group[0].symbol)
+            if market not in attached_markets:
+                advice = market_advice_by_market.get(market)
+                if advice:
+                    attached_markets.add(market)
+        elif index == 0:
+            advice = market_advice
+        cards.append(build_signal_card(group, title=title, market_advice=advice))
     return cards
 
 
@@ -1085,6 +1148,7 @@ def notify_from_reports(
     sender: Callable[..., Any] = send_feishu_message,
     title: str = "缠论买卖点提醒",
     market_advice: Optional[str] = None,
+    market_advice_by_market: Optional[dict[str, Optional[str]]] = None,
     dry_run: bool = False,
     seed_only: bool = False,
     freshness_max_age_days: Optional[int] = None,
@@ -1096,8 +1160,9 @@ def notify_from_reports(
 ) -> list[SignalEvent]:
     """扫描报告目录收集买卖点并推送新信号的一站式封装。
 
-    默认附带 ``reports_dir/HSTECH/1m/tech.json`` 的恒生科技指数 1M 技术面建议；
-    显式传入 ``market_advice`` 时以传入值为准。
+    默认按事件所属市场附带指数 1M 技术面建议：H 股附恒生科技指数（HSTECH），
+    A 股附上证指数（999999）。显式传入 ``market_advice`` / ``market_advice_by_market``
+    时以传入值为准。
 
     ``freshness_max_age_days`` 控制新鲜度窗口（``0`` = 仅当前交易日，``None`` = 不过滤）。
     """
@@ -1107,14 +1172,15 @@ def notify_from_reports(
         timeframes=timeframes,
         include_forming=include_forming,
     )
-    if market_advice is None:
-        market_advice = load_market_index_advice(reports_dir)
+    if market_advice is None and market_advice_by_market is None:
+        market_advice_by_market = load_market_index_advice_by_market(reports_dir, events)
     return notify_new_signals(
         events,
         state_path=state_path,
         sender=sender,
         title=title,
         market_advice=market_advice,
+        market_advice_by_market=market_advice_by_market,
         dry_run=dry_run,
         seed_only=seed_only,
         freshness_max_age_days=freshness_max_age_days,
@@ -1133,6 +1199,7 @@ def notify_new_signals(
     sender: Callable[..., Any] = send_feishu_message,
     title: str = "缠论买卖点提醒",
     market_advice: Optional[str] = None,
+    market_advice_by_market: Optional[dict[str, Optional[str]]] = None,
     dry_run: bool = False,
     seed_only: bool = False,
     freshness_max_age_days: Optional[int] = None,
@@ -1183,7 +1250,10 @@ def notify_new_signals(
 
     if new_events and not seed_only:
         for card in build_signal_cards(
-            new_events, title=title, market_advice=market_advice
+            new_events,
+            title=title,
+            market_advice=market_advice,
+            market_advice_by_market=market_advice_by_market,
         ):
             sender(card, **send_kwargs)
 

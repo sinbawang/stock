@@ -74,3 +74,43 @@ def test_main_keeps_technical_report_when_fundamental_and_capital_flow_fail(monk
     # 失败时不写 base.json / fund.json（避免污染后续「复用旧报告」判定）
     assert not (tmp_path / "base.json").exists()
     assert not (tmp_path / "fund.json").exists()
+
+
+def test_main_skips_fundamental_and_capital_flow_for_cn_index(monkeypatch, tmp_path: Path) -> None:
+    import json
+
+    args = _args(tmp_path)
+    args.symbol = "999999"
+    args.name = "上证指数"
+    args.technical_only = False
+    monkeypatch.setattr(module, "parse_args", lambda: args)
+    monkeypatch.setattr(
+        module,
+        "fetch_and_analyze_cn_blended_fundamentals",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("fundamental should be skipped")),
+    )
+    monkeypatch.setattr(
+        module,
+        "fetch_and_analyze_cn_flow",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("capital flow should be skipped")),
+    )
+    monkeypatch.setattr(
+        module,
+        "_save_technical_report",
+        lambda **kwargs: (
+            module.TechnicalRef(conclusion="偏强", suggestion="观察", path=tmp_path / "30m" / "tech.json"),
+            tmp_path / "30m" / "tech.json",
+        ),
+    )
+    monkeypatch.setattr(module, "_save_combined_report", lambda **kwargs: tmp_path / "overview.txt")
+
+    module.main()
+
+    base_payload = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
+    fund_payload = json.loads((tmp_path / "fund.json").read_text(encoding="utf-8"))
+
+    assert base_payload["analysis_mode"] == "technical_only"
+    assert fund_payload["analysis_mode"] == "technical_only"
+    assert base_payload["symbol"] == "999999"
+    assert fund_payload["symbol"] == "999999"
+    assert base_payload["name"] == "上证指数"

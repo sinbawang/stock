@@ -1332,6 +1332,28 @@ def test_batch_capital_flow_discover_targets_filters_cn_holdings(tmp_path) -> No
     ]
 
 
+def test_batch_capital_flow_discover_targets_skips_cn_index(tmp_path) -> None:
+    holdings_file = tmp_path / "current_holdings.json"
+    holdings_file.write_text(
+        """
+{
+    "markets": {
+        "CN": [
+            {"symbol": "999999", "name": "上证指数"},
+            {"symbol": "600900", "name": "长江电力"}
+        ],
+        "HK": []
+    }
+}
+""",
+        encoding="utf-8",
+    )
+
+    targets = discover_capital_flow_targets(holdings_file)
+
+    assert targets == [CapitalFlowTarget(symbol="600900", name="长江电力", market="CN")]
+
+
 def test_batch_hk_capital_flow_discover_targets_filters_hk_holdings(tmp_path) -> None:
     holdings_file = tmp_path / "current_holdings.json"
     holdings_file.write_text(

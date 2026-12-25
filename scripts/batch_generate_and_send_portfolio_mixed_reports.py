@@ -20,7 +20,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from fundamental.data import fetch_cn_available_report_periods, fetch_hk_available_report_periods
-from storage_layout import canonical_symbol, holdings_file, is_hk_index_symbol
+from storage_layout import canonical_symbol, holdings_file, is_cn_index_symbol, is_hk_index_symbol
 
 
 DEFAULT_HOLDINGS_FILE = holdings_file()
@@ -283,10 +283,18 @@ def _load_existing_base_periods(base_path: Path) -> ExistingBasePeriods | None:
     return ExistingBasePeriods(annual=annual, interim=interim)
 
 
+def _is_technical_only_holding(holding: Holding) -> bool:
+    if holding.market == "HK" and is_hk_index_symbol(holding.symbol):
+        return True
+    if holding.market == "CN" and is_cn_index_symbol(holding.symbol):
+        return True
+    return False
+
+
 def _should_reuse_existing_base(holding: Holding, skip_gen_base: bool) -> bool:
     if not skip_gen_base:
         return False
-    if holding.market == "HK" and is_hk_index_symbol(holding.symbol):
+    if _is_technical_only_holding(holding):
         return False
 
     base_path = _existing_base_path(holding)
@@ -325,7 +333,7 @@ def generate_bundle(
     run_lower_precision = run_primary_technical and (LOWER_PRECISION_TIMEFRAME in requested_timeframes)
 
     reuse_existing_base = bool(skip_gen_base and trust_existing_base) or _should_reuse_existing_base(holding, skip_gen_base)
-    technical_only = holding.market == "HK" and is_hk_index_symbol(holding.symbol)
+    technical_only = _is_technical_only_holding(holding)
     started_mixed = time.perf_counter()
     if holding.market == "CN":
         mixed_command = [
@@ -340,6 +348,8 @@ def generate_bundle(
             f"--{'skip-gen-tech' if not run_primary_technical else 'no-skip-gen-tech'}",
             f"--{'generate-lower-precision' if run_lower_precision else 'no-generate-lower-precision'}",
         ]
+        if technical_only:
+            mixed_command.append("--technical-only")
         if not export_structure_images:
             mixed_command.append("--no-export-structure-images")
         mixed_stdout = _run_command(

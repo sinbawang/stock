@@ -56,6 +56,18 @@ def test_holdings_file_falls_back_to_config_when_data_file_missing(tmp_path, mon
     assert storage_layout.holdings_file() == fallback
 
 
+def test_cn_index_symbol_aliases_and_canonical_symbol() -> None:
+    assert storage_layout.is_cn_index_symbol("999999") is True
+    assert storage_layout.is_cn_index_symbol("SH000001") is True
+    assert storage_layout.is_cn_index_symbol("000001") is False
+    assert storage_layout.is_index_symbol("999999", "A") is True
+    assert storage_layout.is_index_symbol("999999", "CN") is True
+    assert storage_layout.is_index_symbol("601899", "CN") is False
+    assert storage_layout.is_index_symbol("HSTECH", "HK") is True
+    assert storage_layout.canonical_symbol("SH000001", "CN") == "999999"
+    assert storage_layout.canonical_symbol("999999", "CN") == "999999"
+
+
 def test_kline_cache_dir_honors_local_store_root_env(monkeypatch) -> None:
     override_dir = ROOT / "build" / "persistent-cache"
     monkeypatch.setenv("STOCK_LOCAL_STORE_ROOT", str(override_dir))

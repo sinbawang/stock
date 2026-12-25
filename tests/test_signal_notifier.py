@@ -467,24 +467,53 @@ def test_build_signal_card_trims_long_market_advice() -> None:
     assert "监视器" not in advice_content
 
 
-def test_notify_from_reports_attaches_hstech_1m_advice(tmp_path: Path) -> None:
-    reports = tmp_path / "reports"
-    signal_dir = reports / "000591" / "30m"
-    signal_dir.mkdir(parents=True)
-    (signal_dir / "tech.json").write_text(json.dumps(_tech_payload(), ensure_ascii=False), encoding="utf-8")
-    hstech_dir = reports / "HSTECH" / "1m"
-    hstech_dir.mkdir(parents=True)
-    (hstech_dir / "tech.json").write_text(
+def _write_market_advice_fixture(reports: Path, *, symbol: str, name: str, title: str, conclusion: str) -> None:
+    tech_dir = reports / symbol / "1m"
+    tech_dir.mkdir(parents=True)
+    (tech_dir / "tech.json").write_text(
         json.dumps(
             {
-                "symbol": "HSTECH",
-                "name": "恒生科技指数",
+                "symbol": symbol,
+                "name": name,
                 "timeframe": "1m",
-                "advice_text": "【恒生科技指数 1M 操作建议】\n结论：观察，等待确认。",
+                "advice_text": f"【{title}】\n结论：{conclusion}",
             },
             ensure_ascii=False,
         ),
         encoding="utf-8",
+    )
+
+
+def _write_signal_fixture(reports: Path, *, symbol: str, name: str, timeframe: str = "30m") -> None:
+    signal_dir = reports / symbol / timeframe
+    signal_dir.mkdir(parents=True)
+    payload = json.loads(json.dumps(_tech_payload(), ensure_ascii=False))
+    payload["symbol"] = symbol
+    payload["name"] = name
+    payload["timeframe"] = timeframe
+    (signal_dir / "tech.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def _card_header(card: dict) -> str:
+    return str(card.get("card", {}).get("header", {}).get("title", {}).get("content") or "")
+
+
+def test_notify_from_reports_attaches_shanghai_index_advice_for_a_share_signals(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    _write_signal_fixture(reports, symbol="000591", name="太阳能")
+    _write_market_advice_fixture(
+        reports,
+        symbol="999999",
+        name="上证指数",
+        title="上证指数 1M 操作建议",
+        conclusion="观察，等待确认。",
+    )
+    _write_market_advice_fixture(
+        reports,
+        symbol="HSTECH",
+        name="恒生科技指数",
+        title="恒生科技指数 1M 操作建议",
+        conclusion="H股建议不应附在A股卡片。",
     )
     sent: list = []
 
@@ -495,8 +524,87 @@ def test_notify_from_reports_attaches_hstech_1m_advice(tmp_path: Path) -> None:
     )
 
     assert len(sent) == 5
+    assert _card_header(sent[0]).startswith("🔴 000591")
+    assert any("上证指数 1M 操作建议" in content for content in _card_texts(sent[0]))
+    assert all("上证指数 1M 操作建议" not in content for content in _card_texts(sent[1]))
+    assert all("恒生科技指数 1M 操作建议" not in content for card in sent for content in _card_texts(card))
+
+
+def test_notify_from_reports_attaches_hstech_advice_for_hk_share_signals(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    _write_signal_fixture(reports, symbol="00700", name="腾讯")
+    _write_market_advice_fixture(
+        reports,
+        symbol="HSTECH",
+        name="恒生科技指数",
+        title="恒生科技指数 1M 操作建议",
+        conclusion="观察，等待确认。",
+    )
+    _write_market_advice_fixture(
+        reports,
+        symbol="999999",
+        name="上证指数",
+        title="上证指数 1M 操作建议",
+        conclusion="A股建议不应附在H股卡片。",
+    )
+    sent: list = []
+
+    notify_from_reports(
+        reports,
+        state_path=tmp_path / "state.json",
+        sender=lambda payload, **kwargs: sent.append(payload),
+    )
+
+    assert len(sent) == 5
+    assert _card_header(sent[0]).startswith("🔴 00700")
     assert any("恒生科技指数 1M 操作建议" in content for content in _card_texts(sent[0]))
     assert all("恒生科技指数 1M 操作建议" not in content for content in _card_texts(sent[1]))
+    assert all("上证指数 1M 操作建议" not in content for card in sent for content in _card_texts(card))
+
+
+def test_notify_from_reports_attaches_market_advice_to_first_card_per_market(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    _write_signal_fixture(reports, symbol="000591", name="太阳能")
+    _write_signal_fixture(reports, symbol="00700", name="腾讯")
+    _write_market_advice_fixture(
+        reports,
+        symbol="999999",
+        name="上证指数",
+        title="上证指数 1M 操作建议",
+        conclusion="A股结论。",
+    )
+    _write_market_advice_fixture(
+        reports,
+        symbol="HSTECH",
+        name="恒生科技指数",
+        title="恒生科技指数 1M 操作建议",
+        conclusion="H股结论。",
+    )
+    sent: list = []
+
+    notify_from_reports(
+        reports,
+        state_path=tmp_path / "state.json",
+        sender=lambda payload, **kwargs: sent.append(payload),
+    )
+
+    cards_by_symbol = {"000591": [], "00700": []}
+    for card in sent:
+        header = _card_header(card)
+        for symbol in cards_by_symbol:
+            if symbol in header:
+                cards_by_symbol[symbol].append(card)
+
+    a_cards = cards_by_symbol["000591"]
+    h_cards = cards_by_symbol["00700"]
+    assert len(a_cards) == 5
+    assert len(h_cards) == 5
+    assert any("上证指数 1M 操作建议" in content for content in _card_texts(a_cards[0]))
+    assert all("上证指数 1M 操作建议" not in content for card in a_cards[1:] for content in _card_texts(card))
+    assert any("恒生科技指数 1M 操作建议" in content for content in _card_texts(h_cards[0]))
+    assert all("恒生科技指数 1M 操作建议" not in content for card in h_cards[1:] for content in _card_texts(card))
+    assert all("恒生科技指数 1M 操作建议" not in content for card in a_cards for content in _card_texts(card))
+    assert all("上证指数 1M 操作建议" not in content for card in h_cards for content in _card_texts(card))
 
 
 def test_collect_signal_events_from_reports(tmp_path: Path) -> None:

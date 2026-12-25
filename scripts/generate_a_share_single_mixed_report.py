@@ -50,7 +50,7 @@ from generate_a_share_combined_overview import (
 )
 from run_cn_60m_chanlun_report import analyze_current_state, build_paths, write_normalized_csv
 from report_json import write_json
-from storage_layout import CAPITAL_FLOW_CACHE_DIR, now_iso, stock_base_report_path, stock_fund_report_path, stock_overview_report_path, stock_report_dir, timeframe_report_paths
+from storage_layout import CAPITAL_FLOW_CACHE_DIR, is_cn_index_symbol, now_iso, stock_base_report_path, stock_fund_report_path, stock_overview_report_path, stock_report_dir, timeframe_report_paths
 
 
 DEFAULT_OUTPUT_DIR = ROOT / "data" / "_meta"
@@ -125,6 +125,12 @@ def parse_args() -> argparse.Namespace:
         default=True,
         help="Whether to generate 5M lower-precision entry under mixed 30M technical analysis.",
     )
+    parser.add_argument(
+        "--technical-only",
+        dest="technical_only",
+        action="store_true",
+        help="Only generate the technical report; skip fundamental and capital-flow reports (used for index symbols).",
+    )
     return parser.parse_args()
 
 
@@ -141,6 +147,19 @@ def _normalize_symbol(symbol: str) -> str:
     if normalized.startswith(("sz", "sh", "bj")):
         normalized = normalized[2:]
     return normalized.zfill(6)
+
+
+def _build_technical_only_placeholder_path(path: Path, symbol: str, name: str, report_type: str) -> Path:
+    payload = {
+        "report_type": report_type,
+        "symbol": symbol,
+        "name": name,
+        "generated_at": now_iso(),
+        "summary": {},
+        "analysis_mode": "technical_only",
+        "note": "A股指数当前仅支持技术分析；基本面与资金面未生成。",
+    }
+    return write_json(path, payload)
 
 
 def _compact_capital_flow(capital_flow: CapitalFlowRef) -> str:
@@ -487,15 +506,19 @@ def _save_combined_report(
 
 def main() -> None:
     args = parse_args()
-    output_dir = stock_report_dir(_normalize_symbol(args.symbol)) if Path(args.output_dir) == DEFAULT_OUTPUT_DIR else Path(args.output_dir)
+    normalized_symbol = _normalize_symbol(args.symbol)
+    technical_only = bool(getattr(args, "technical_only", False) or is_cn_index_symbol(normalized_symbol))
+    output_dir = stock_report_dir(normalized_symbol) if Path(args.output_dir) == DEFAULT_OUTPUT_DIR else Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    normalized_symbol = _normalize_symbol(args.symbol)
     base_path = stock_base_report_path(normalized_symbol) if output_dir == stock_report_dir(normalized_symbol) else output_dir / "base.json"
     started_fundamental = time.perf_counter()
-    fundamental_ref = _load_existing_fundamental_ref(base_path) if args.skip_gen_base else None
+    fundamental_ref = None if technical_only else (_load_existing_fundamental_ref(base_path) if args.skip_gen_base else None)
     fundamental_path = base_path
-    if fundamental_ref is None:
+    if technical_only:
+        fundamental_path = _build_technical_only_placeholder_path(base_path, normalized_symbol, args.name, "fundamental")
+        fundamental_ref = FundamentalBriefRef(path=fundamental_path)
+    elif fundamental_ref is None:
         # 基本面是**外部数据源**步骤（akshare/tushare）：它失败不得拖垮技术面报告。
         # 历史事故：容器内 akshare 缺少 THS 接口 → 整个 A 股子进程 exit 1 → base/fund/tech 全部
         # “requested_but_not_generated”，小程序上 A 股分析报告整页消失（港股不受影响）。
@@ -576,8 +599,11 @@ def main() -> None:
 
     started_capital_flow = time.perf_counter()
     capital_flow_path = stock_fund_report_path(normalized_symbol) if output_dir == stock_report_dir(normalized_symbol) else output_dir / "fund.json"
-    capital_flow_ref = _load_existing_capital_flow_ref(capital_flow_path) if getattr(args, "skip_gen_fund", False) else None
-    if capital_flow_ref is None:
+    capital_flow_ref = None if technical_only else (_load_existing_capital_flow_ref(capital_flow_path) if getattr(args, "skip_gen_fund", False) else None)
+    if technical_only:
+        capital_flow_path = _build_technical_only_placeholder_path(capital_flow_path, normalized_symbol, args.name, "capital_flow")
+        capital_flow_ref = CapitalFlowRef(source="technical_only", bucket="missing", path=capital_flow_path)
+    elif capital_flow_ref is None:
         # 资金面同样是外部数据源步骤：失败时降级为缺失，不拖垮已生成的技术面报告。
         try:
             capital_flow_result = fetch_and_analyze_cn_flow(

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from storage_layout import KLINE_CACHE_DIR
+from storage_layout import KLINE_CACHE_DIR, is_index_symbol
 
 
 _INTRADAY_MINUTES = {
@@ -148,7 +148,9 @@ def upsert_local_rows(
 ) -> tuple[list[dict], MergeStats, Path]:
     existing_rows = load_local_rows(symbol, market, timeframe, root=root)
     merged_rows, stats = merge_rows(existing_rows, new_rows)
-    merged_rows = apply_retention_limit(merged_rows, timeframe)
+    # 指数（如 HSTECH / 999999）保留完整导出历史，避免被个股尾部保留上限截断。
+    if not is_index_symbol(symbol, market):
+        merged_rows = apply_retention_limit(merged_rows, timeframe)
     stats = MergeStats(added=stats.added, updated=stats.updated, total=len(merged_rows))
     store_path = local_kline_store_path(symbol, market, timeframe, root=root)
     _write_rows(store_path, merged_rows)
