@@ -854,10 +854,11 @@ def _history_reports_root(args: argparse.Namespace) -> str:
 
 
 def notify_invalidated_signals(args: argparse.Namespace) -> None:
-    """EOD 只推送新失效信号与新止盈命中信号，避免把收盘确认/预备一起刷屏。
+    """EOD 只推送新失效信号与新止盈/止损命中信号，避免把收盘确认/预备一起刷屏。
 
     ``invalidated_points`` 只包含「上一帧 → 当前帧」的跃迁，本身不会重复；
-    止盈命中按 ``take_profit_hit_at`` 独立去重（同 bar 失效优先于止盈）。
+    止盈/止损命中按 ``take_profit_hit_at`` / ``stop_loss_hit_at`` 独立去重
+    （同 bar 失效优先于止损、止损优先于止盈）。
     再用统一 ``notify_state`` 去重，EOD 补跑或人工重跑都不会二次推送。
     新鲜度不设窗口：补跑时失效/命中日期可能已过零点，若按「仅当天」会漏推。
     """
@@ -877,6 +878,7 @@ def notify_invalidated_signals(args: argparse.Namespace) -> None:
             include_forming=False,
             only_invalidated=True,
             include_take_profit=True,
+            include_stop_loss=True,
             freshness_max_age_days=None,
         )
     except FeishuConfigError as error:

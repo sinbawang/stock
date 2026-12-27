@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from .models import Bar, Bi, Segment, Zhongshu
+from .stop_loss import attach_excursion_fields, attach_stop_loss_targets
 from .take_profit import attach_take_profit_targets
 from .zhongshu import is_zhongshu_expansion
 from .zhongshu_contract import (
@@ -2377,6 +2378,10 @@ def build_signal_summary_fields(
     if timeframe:
         attach_take_profit_targets(source_signal_points, raw_bars, timeframe)
         attach_take_profit_targets(source_catalog, raw_bars, timeframe)
+        attach_stop_loss_targets(source_signal_points, raw_bars, timeframe)
+        attach_stop_loss_targets(source_catalog, raw_bars, timeframe)
+        attach_excursion_fields(source_signal_points, raw_bars, timeframe=timeframe)
+        attach_excursion_fields(source_catalog, raw_bars, timeframe=timeframe)
     working_signals = dict(signals)
     working_signals["signal_points"] = source_signal_points
     working_signals["signal_catalog"] = source_catalog
@@ -2680,6 +2685,39 @@ def _forming_identity_continues(
     return True
 
 
+_SIGNAL_RISK_EXIT_FIELDS = (
+    "forming_atr",
+    "forming_atr_percent",
+    "forming_atr_period",
+    "take_profit_pct",
+    "take_profit_price",
+    "take_profit_source",
+    "take_profit_hit_at",
+    "take_profit_hit_price",
+    "stop_loss_pct",
+    "stop_loss_price",
+    "stop_loss_source",
+    "stop_loss_reference_price",
+    "stop_loss_hit_at",
+    "stop_loss_hit_price",
+    "stop_loss_gap_through",
+    "max_favorable_pct",
+    "max_adverse_pct",
+    "max_favorable_at",
+    "max_adverse_at",
+)
+
+
+def _signal_risk_snapshot(source: dict[str, object] | None) -> dict[str, object]:
+    if not isinstance(source, dict):
+        return {}
+    return {
+        field: source[field]
+        for field in _SIGNAL_RISK_EXIT_FIELDS
+        if field in source
+    }
+
+
 def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[str, object]:
     """按时间序回放多帧 `analyze_chanlun_signals` 输出，产出 confirmed 信号的生命周期时间线。
 
@@ -2793,6 +2831,7 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                         "price": record.get("price"),
                         "related_zs_low": record.get("anchor_zs_low"),
                         "related_zs_high": record.get("anchor_zs_high"),
+                        **_signal_risk_snapshot(record),
                     }
                 )
                 timeline.append(
@@ -2819,6 +2858,7 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                 "forming_price": record.get("forming_price"),
                 "confirmed_at": None,
                 "confirmed_price": None,
+                **_signal_risk_snapshot(record),
             }
             invalidated.append(entry)
             forming_invalidated.append(entry)
@@ -2844,7 +2884,10 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                     )
 
         for key, payload in current_forming.items():
-            if key in forming_history or key in forming_terminal:
+            if key in forming_terminal:
+                continue
+            if key in forming_history:
+                forming_history[key].update(_signal_risk_snapshot(payload))
                 continue
             forming_history[key] = {
                 "point": key[0],
@@ -2855,13 +2898,14 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                 "anchor_zs_high": payload.get("related_zs_high"),
                 "forming_at": payload.get("forming_at"),
                 "forming_price": payload.get("forming_price"),
+                **_signal_risk_snapshot(payload),
             }
             timeline.append({"frame": idx, "point": key[0], "signal_bi_id": key[1], "transition": "forming"})
 
         for key, payload in current.items():
             record = history.get(key)
             if record is None:
-                history[key] = {
+                record = {
                     "point": key[0],
                     "signal_bi_id": key[1],
                     "price": payload.get("price"),
@@ -2874,9 +2918,13 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                     "confirmed_at": payload.get("confirmed_at"),
                     "confirmed_price": payload.get("confirmed_price"),
                     "status": "confirmed",
+                    **_signal_risk_snapshot(payload),
                 }
+                history[key] = record
                 timeline.append({"frame": idx, "point": key[0], "signal_bi_id": key[1], "transition": "confirmed"})
-            elif record["status"] in ("invalidated", "superseded"):
+            else:
+                record.update(_signal_risk_snapshot(payload))
+            if record["status"] in ("invalidated", "superseded"):
                 # 失效 / 更替均为终态：同锚点不应回到 confirmed；回归即视为 repaint 违规。
                 # 只在**首次**回归那一帧报一次：否则同一事件会按「点仍出现的帧数」重复计数
                 # （实测 09988 1m 上同一事件被报 2 次），使监控口径随帧数膨胀。
@@ -2944,6 +2992,7 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                         "forming_price": record.get("forming_price"),
                         "confirmed_at": record.get("confirmed_at"),
                         "confirmed_price": record.get("confirmed_price"),
+                        **_signal_risk_snapshot(record),
                     }
                 )
                 timeline.append(
@@ -2981,6 +3030,7 @@ def replay_confirmed_signal_lifecycle(frames: list[dict[str, object]]) -> dict[s
                             "related_zs_high": record.get("anchor_zs_high"),
                             "confirmed_at": record.get("confirmed_at"),
                             "confirmed_price": record.get("confirmed_price"),
+                            **_signal_risk_snapshot(record),
                         }
                     )
                     timeline.append(
@@ -3061,6 +3111,7 @@ def to_lifecycle_frame(
                 "forming_price": payload.get("forming_price"),
                 "confirmed_at": payload.get("confirmed_at"),
                 "confirmed_price": payload.get("confirmed_price"),
+                **_signal_risk_snapshot(payload),
             }
         )
     last_bar = raw_bars[-1] if raw_bars else None
@@ -3239,6 +3290,7 @@ def derive_signal_lifecycle_transitions(
                 "forming_price": entry.get("forming_price"),
                 "confirmed_at": entry.get("confirmed_at"),
                 "confirmed_price": entry.get("confirmed_price"),
+                **_signal_risk_snapshot(entry),
             }
         )
     rebased_points = [
@@ -3263,6 +3315,7 @@ def derive_signal_lifecycle_transitions(
             "related_zs_high": entry.get("related_zs_high"),
             "confirmed_at": entry.get("confirmed_at"),
             "confirmed_price": entry.get("confirmed_price"),
+            **_signal_risk_snapshot(entry),
         }
         for entry in lifecycle.get("superseded", [])
     ]

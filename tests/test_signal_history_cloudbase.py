@@ -50,6 +50,17 @@ def _payload() -> dict:
                     "take_profit_source": "floor",
                     "take_profit_hit_at": "2026-11-14T10:12:00",
                     "take_profit_hit_price": 27.35,
+                    "stop_loss_pct": 0.5,
+                    "stop_loss_price": 26.94,
+                    "stop_loss_source": "structural",
+                    "stop_loss_reference_price": 27.01,
+                    "stop_loss_hit_at": None,
+                    "stop_loss_hit_price": None,
+                    "stop_loss_gap_through": False,
+                    "max_favorable_pct": 0.33,
+                    "max_adverse_pct": -0.1,
+                    "max_favorable_at": "2026-11-14T10:12:00",
+                    "max_adverse_at": "2026-11-14T10:06:00",
                 },
                 {
                     "point": "buy_3",
@@ -103,6 +114,14 @@ def test_build_event_records_emits_forming_confirmed_and_invalidated() -> None:
     assert forming["take_profit_source"] == "floor"
     assert forming["take_profit_hit_at"] == "2026-11-14T10:12:00"
     assert forming["take_profit_hit_price"] == 27.35
+    assert forming["stop_loss_pct"] == 0.5
+    assert forming["stop_loss_price"] == 26.94
+    assert forming["stop_loss_source"] == "structural"
+    assert forming["stop_loss_reference_price"] == 27.01
+    assert forming["stop_loss_hit_at"] is None
+    assert forming["stop_loss_gap_through"] is False
+    assert forming["max_favorable_pct"] == 0.33
+    assert forming["max_adverse_pct"] == -0.1
 
     invalidated = records[-1]
     assert invalidated["invalidated_at"] == "2026-11-14T11:02:00"

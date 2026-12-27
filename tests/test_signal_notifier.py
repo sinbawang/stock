@@ -926,6 +926,71 @@ def test_notify_dedupes_take_profit_event_separately_from_confirmed(tmp_path: Pa
     assert any(key.endswith("|take_profit") for key in saved["sent_keys"])
 
 
+def _tech_payload_with_stop_loss() -> dict:
+    return {
+        "symbol": "000591",
+        "name": "太阳能",
+        "timeframe": "30m",
+        "generated_at": "2026-12-21T06:00:00+00:00",
+        "summary": {
+            "signal_points": [
+                {
+                    "point": "buy1",
+                    "lifecycle_state": "confirmed",
+                    "time": "2026-12-21T10:00:00",
+                    "price": 4.2,
+                    "forming_at": "2026-12-21T09:45:00",
+                    "forming_price": 4.18,
+                    "confirmed_at": "2026-12-21T09:50:00",
+                    "confirmed_price": 4.25,
+                    "stop_loss_pct": 0.8,
+                    "stop_loss_price": 4.1466,
+                    "stop_loss_source": "atr",
+                    "stop_loss_hit_at": "2026-12-21T10:30:00",
+                    "stop_loss_hit_price": 4.1466,
+                    "stop_loss_gap_through": False,
+                    "take_profit_pct": 1.5,
+                    "take_profit_price": 4.2462,
+                    "take_profit_source": "atr",
+                    "take_profit_hit_at": "2026-12-21T11:00:00",
+                    "take_profit_hit_price": 4.2462,
+                }
+            ],
+            "forming_points": [],
+            "invalidated_points": [],
+            "ma_direction": "男上位",
+            "div_type": "bottom",
+        },
+    }
+
+
+def test_extract_signal_events_adds_stop_loss_event_and_card() -> None:
+    events = extract_signal_events(_tech_payload_with_stop_loss())
+    stop_events = [event for event in events if event.lifecycle == "stop_loss"]
+    assert len(stop_events) == 1
+    stop = stop_events[0]
+    assert stop.lifecycle_label == "止损"
+    assert stop.stop_loss_pct == 0.8
+    assert stop.stop_loss_price == 4.1466
+    assert stop.stop_loss_source == "atr"
+    assert stop.stop_loss_hit_at == "2026-12-21T10:30:00"
+    assert stop.stop_loss_hit_price == 4.1466
+    assert event_freshness_date(stop) == date(2026, 12, 21)
+    # 止盈晚于止损，不再生成止盈事件。
+    assert not any(event.lifecycle == "take_profit" for event in events)
+
+    card = build_signal_card([stop])
+    rows = _column_rows(card)
+    assert any(
+        "**止损**" in row[0]
+        and "**12-21 10:30**" in row[1]
+        and "**4.1466**" in row[2]
+        and "-0.80%" in row[3]
+        for row in rows
+    )
+
+
+
 def _fresh_event(
     *,
     point: str = "buy1",

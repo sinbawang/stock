@@ -320,6 +320,21 @@ f12 的 ZS2 未必是 f10 的 ZS2。（同理 §3.5 的 `zs_superseded` 证据�
 `after_superseded` —— 因为那次「结构推进」是**瞬时中枢 ZS3** 造成的，点下一帧又回来。
 即参考不稳定本身未解决（§4.2.10 的段 / 中枢层课题），本条继续**保留不豁免**。
 
+### 3.8 风险退出层与结构生命周期分层（2026-12-27 已实现）
+
+`forming / confirmed / invalidated` 只表达**结构生命周期**；`take_profit`（止盈）与
+`stop_loss`（价格止损）是派生在信号上的**风险退出事件 / 理论结算候选**，不是状态机的新状态：
+
+| 层次 | 事件 | 语义 | 是否改 `lifecycle_state` | 是否进确认率分母 | 是否新买卖点 |
+| --- | --- | --- | --- | --- | --- |
+| 结构生命周期 | `forming` / `confirmed` / `invalidated` | 结构成立 / 确认 / 结构止损 | 是 | 是 | 是 |
+| 风险退出层 | `take_profit` / `stop_loss` | 理论止盈 / 价格止损 | 否 | 否 | 否 |
+
+- `invalidated` 仍是**结构止损**（§3.2 的逐点失效前提），按失效事件 K 线收盘价结算；`stop_loss` 是在此之前的**价格止损**，用于限制单笔亏损、改善盈亏比。
+- 采集端（持有原始 K 线的一方）在 `forming` / `confirmed` 载荷上追加 `stop_loss_*` / MFE-MAE 快照；云端 `signal_state` 只做最早命中快照的单调合并，不得从 `last_bar_close` 反推盘中触及。
+- 风险退出事件与生命周期事件可以并存：信号可能先按 `stop_loss` 结算（理论胜率口径取最早出场），后续结构上仍转为 `invalidated`；台账保留结构事实，不改写。
+- 详细公式、字段、优先级与扩展统计指标见 [signal-theoretical-win-rate-design.md](signal-theoretical-win-rate-design.md) §3.1.2 / §4.1。
+
 #### 4.2.11 复核「垃圾三类点」：3 daily 合法、1 条真缺陷（已完成，2026-09-12）
 
 对 §4.2.10 里我曾标注的「4 条垃圾三类点」逐一复核（`build/probe_daily_three_class_review.py`），

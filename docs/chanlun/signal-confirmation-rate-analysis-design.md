@@ -60,7 +60,7 @@
 
 ### 1.3 非目标
 
-- 不做交易盈亏 / 策略回测 / 可执行胜率（需要入场价、出场价、滑点、仓位，另立项目）。**理论胜率**（仅用事件 K 线收盘价，不含费用/滑点/仓位）已另立口径，见 [signal-theoretical-win-rate-design.md](signal-theoretical-win-rate-design.md)；页面与其共用「信号质量」Tab。
+- 不做交易盈亏 / 策略回测 / 可执行胜率（需要入场价、出场价、滑点、仓位，另立项目）。**理论胜率**（仅用事件 K 线收盘价，不含费用/滑点/仓位）已另立口径，见 [signal-theoretical-win-rate-design.md](signal-theoretical-win-rate-design.md)；页面与其共用「信号质量」Tab。`take_profit` / `stop_loss` 是风险退出层事件，不改写 `state`，不进入确认率分母与信号总数（见该文档 §3.1.2 / §2.8.6）。
 - 不修改信号识别规则、`forming/confirmed/invalidated` 判定规则。
 - 不读取持仓、交易、资金数据；只使用公开行情派生的信号。
 - 不新增 60m / 15m 分析（项目已弃用，见用户约定）。

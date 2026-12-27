@@ -31,6 +31,15 @@ TAKE_PROFIT_SOURCE_LABELS = {
     "floor": "最低止盈",
     "atr_missing_fallback": "ATR缺失回退",
 }
+STOP_LOSS_LIFECYCLE = "stop_loss"
+STOP_LOSS_LIFECYCLE_LABEL = "止损"
+STOP_LOSS_SOURCE_LABELS = {
+    "atr": "ATR",
+    "floor": "最低止损",
+    "cap": "最高止损",
+    "structural": "结构失效位",
+    "atr_missing_fallback": "ATR缺失回退",
+}
 # 新鲜度口径默认时区：买卖点事件时间戳为交易所本地时间（A 股 / 港股均 +08）。
 DEFAULT_SIGNAL_TIMEZONE = "Asia/Shanghai"
 # 入口层（CLI / 调度器）默认的新鲜度窗口：0 = 仅当前交易日。库层默认 None（不过滤）。
@@ -82,6 +91,13 @@ class SignalEvent:
     take_profit_source: str = ""
     take_profit_hit_at: str = ""
     take_profit_hit_price: Optional[float] = None
+    stop_loss_pct: Optional[float] = None
+    stop_loss_price: Optional[float] = None
+    stop_loss_source: str = ""
+    stop_loss_reference_price: Optional[float] = None
+    stop_loss_hit_at: str = ""
+    stop_loss_hit_price: Optional[float] = None
+    stop_loss_gap_through: Optional[bool] = None
 
 
 def _coerce_float(value: Any) -> Optional[float]:
@@ -283,6 +299,10 @@ def _event_from_point(
         # 极旧载荷可能既无锚点时间也无确认/检出时间，最后才回退失效时刻。
         event_time = invalidated_at
     take_profit_hit_at = str(raw.get("take_profit_hit_at") or "").strip()
+    stop_loss_gap_through = raw.get("stop_loss_gap_through")
+    stop_loss_gap_through_value = (
+        bool(stop_loss_gap_through) if stop_loss_gap_through is not None else None
+    )
     return SignalEvent(
         symbol=symbol,
         name=name,
@@ -310,6 +330,13 @@ def _event_from_point(
         take_profit_source=str(raw.get("take_profit_source") or "").strip(),
         take_profit_hit_at=take_profit_hit_at,
         take_profit_hit_price=_coerce_float(raw.get("take_profit_hit_price")),
+        stop_loss_pct=_coerce_float(raw.get("stop_loss_pct")),
+        stop_loss_price=_coerce_float(raw.get("stop_loss_price")),
+        stop_loss_source=str(raw.get("stop_loss_source") or "").strip(),
+        stop_loss_reference_price=_coerce_float(raw.get("stop_loss_reference_price")),
+        stop_loss_hit_at=str(raw.get("stop_loss_hit_at") or "").strip(),
+        stop_loss_hit_price=_coerce_float(raw.get("stop_loss_hit_price")),
+        stop_loss_gap_through=stop_loss_gap_through_value,
     )
 
 
@@ -337,6 +364,10 @@ def _take_profit_event_from_point(
     invalidated_at = str(raw.get("invalidated_at") or "").strip()
     if invalidated_at and hit_at >= invalidated_at:
         return None
+    # 止损优先于止盈（同 bar 保守口径），止损更早/同刻时不再推止盈。
+    stop_loss_hit_at = str(raw.get("stop_loss_hit_at") or "").strip()
+    if stop_loss_hit_at and hit_at >= stop_loss_hit_at:
+        return None
     base = _event_from_point(
         symbol,
         name,
@@ -355,6 +386,55 @@ def _take_profit_event_from_point(
         lifecycle_label=TAKE_PROFIT_LIFECYCLE_LABEL,
         take_profit_hit_at=hit_at,
         take_profit_hit_price=hit_price,
+    )
+
+
+def _stop_loss_event_from_point(
+    symbol: str,
+    name: str,
+    timeframe: str,
+    raw: dict[str, Any],
+    *,
+    ma_direction: str = "",
+    div_type: str = "",
+    observed_at: str = "",
+) -> Optional[SignalEvent]:
+    """由带止损命中快照的买卖点生成独立的「止损」事件。"""
+
+    hit_at = str(raw.get("stop_loss_hit_at") or "").strip()
+    if not hit_at:
+        return None
+    hit_price = _coerce_float(raw.get("stop_loss_hit_price"))
+    if hit_price is None or hit_price <= 0:
+        hit_price = _coerce_float(raw.get("stop_loss_price"))
+    if hit_price is None or hit_price <= 0:
+        return None
+    # 同 bar 失效优先于止损（云端结算口径）。
+    invalidated_at = str(raw.get("invalidated_at") or "").strip()
+    if invalidated_at and hit_at >= invalidated_at:
+        return None
+    # 止盈先于止损命中时，止盈已了结，不再推更晚的止损。
+    take_profit_hit_at = str(raw.get("take_profit_hit_at") or "").strip()
+    if take_profit_hit_at and hit_at > take_profit_hit_at:
+        return None
+    base = _event_from_point(
+        symbol,
+        name,
+        timeframe,
+        raw,
+        None,
+        ma_direction=ma_direction,
+        div_type=div_type,
+        observed_at=observed_at,
+    )
+    if base is None:
+        return None
+    return replace(
+        base,
+        lifecycle=STOP_LOSS_LIFECYCLE,
+        lifecycle_label=STOP_LOSS_LIFECYCLE_LABEL,
+        stop_loss_hit_at=hit_at,
+        stop_loss_hit_price=hit_price,
     )
 
 
@@ -407,6 +487,15 @@ def extract_signal_events(
         seen.add(key)
         events.append(event)
 
+    def _add_risk_event(raw: dict[str, Any], event: Optional[SignalEvent]) -> None:
+        if event is None:
+            return
+        key = event_key(event)
+        if key in seen:
+            return
+        seen.add(key)
+        events.append(event)
+
     def _add_take_profit(raw: dict[str, Any]) -> None:
         if not include_forming and str(raw.get("lifecycle_state") or "").strip().lower() == "forming":
             return
@@ -419,24 +508,35 @@ def extract_signal_events(
             div_type=div_type,
             observed_at=observed_at,
         )
-        if event is None:
+        _add_risk_event(raw, event)
+
+    def _add_stop_loss(raw: dict[str, Any]) -> None:
+        if not include_forming and str(raw.get("lifecycle_state") or "").strip().lower() == "forming":
             return
-        key = event_key(event)
-        if key in seen:
-            return
-        seen.add(key)
-        events.append(event)
+        event = _stop_loss_event_from_point(
+            symbol,
+            name,
+            timeframe,
+            raw,
+            ma_direction=direction,
+            div_type=div_type,
+            observed_at=observed_at,
+        )
+        _add_risk_event(raw, event)
 
     for raw in summary.get("signal_points") or []:
         _add(raw, None)
+        _add_stop_loss(raw)
         _add_take_profit(raw)
     # 失效信号单独成行（RS0）：confirmed→invalidated 的终态也要通知。
     for raw in summary.get("invalidated_points") or []:
         _add(raw, "invalidated")
+        _add_stop_loss(raw)
         _add_take_profit(raw)
     if include_forming:
         for raw in summary.get("forming_points") or []:
             _add(raw, "forming")
+            _add_stop_loss(raw)
             _add_take_profit(raw)
     return events
 
@@ -540,6 +640,8 @@ def event_freshness_date(event: SignalEvent) -> Optional[date]:
 
     if event.lifecycle == TAKE_PROFIT_LIFECYCLE:
         raw = event.take_profit_hit_at or event.confirmed_at or event.time
+    elif event.lifecycle == STOP_LOSS_LIFECYCLE:
+        raw = event.stop_loss_hit_at or event.confirmed_at or event.time
     elif event.lifecycle == "forming":
         raw = event.forming_at or event.time
     elif event.lifecycle == "invalidated":
@@ -639,6 +741,7 @@ _CURRENT_ROW_BACKGROUND_BY_DIRECTION = {"buy": "green-50", "sell": "red-50"}
 _TABLE_STATUS_LABELS = {
     "forming": "预备",
     "confirmed": "确认",
+    "stop_loss": "止损",
     "take_profit": "止盈",
     "invalidated": "失效",
 }
@@ -652,6 +755,13 @@ _SHORT_INVALIDATED_REASON_LABELS = {
 _TAKE_PROFIT_SOURCE_SHORT_LABELS = {
     "atr": "ATR",
     "floor": "最低",
+    "atr_missing_fallback": "回退",
+}
+_STOP_LOSS_SOURCE_SHORT_LABELS = {
+    "atr": "ATR",
+    "floor": "最低",
+    "cap": "最高",
+    "structural": "结构",
     "atr_missing_fallback": "回退",
 }
 
@@ -769,6 +879,25 @@ def _take_profit_row_desc(
     return source_text or "命中"
 
 
+def _stop_loss_row_desc(
+    *,
+    pct: Optional[float],
+    source: str,
+    gap_through: bool = False,
+) -> str:
+    pct_text = f"-{pct:.2f}%" if pct is not None else ""
+    source_text = _STOP_LOSS_SOURCE_SHORT_LABELS.get(source, "")
+    if gap_through:
+        source_text = f"{source_text}跳空" if source_text else "跳空"
+    if pct_text and source_text:
+        candidate = f"{pct_text} {source_text}"
+        if _display_width(candidate) <= _TABLE_COLUMN_MAX_WIDTHS[3]:
+            return candidate
+    if pct_text:
+        return pct_text
+    return source_text or "命中"
+
+
 def _build_card_rows(events: list[SignalEvent]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
 
@@ -796,6 +925,28 @@ def _build_card_rows(events: list[SignalEvent]) -> list[dict[str, Any]]:
     confirmed_price = _first_number(events, "confirmed_price")
     _add("confirmed", _TABLE_STATUS_LABELS["confirmed"], confirmed_at, confirmed_price, "首次确认", 2)
 
+    stop_loss_hit_at = _first_text(events, "stop_loss_hit_at")
+    stop_loss_hit_price = _first_number(events, "stop_loss_hit_price")
+    if stop_loss_hit_price is None:
+        stop_loss_hit_price = _first_number(events, "stop_loss_price")
+    stop_loss_pct = _first_number(events, "stop_loss_pct")
+    stop_loss_source = _first_text(events, "stop_loss_source")
+    stop_loss_gap = any(bool(getattr(event, "stop_loss_gap_through", False)) for event in events)
+    stop_loss_desc = _stop_loss_row_desc(
+        pct=stop_loss_pct,
+        source=stop_loss_source,
+        gap_through=stop_loss_gap,
+    )
+    if stop_loss_hit_at or stop_loss_hit_price is not None:
+        _add(
+            "stop_loss",
+            _TABLE_STATUS_LABELS["stop_loss"],
+            stop_loss_hit_at,
+            stop_loss_hit_price,
+            stop_loss_desc,
+            3,
+        )
+
     take_profit_hit_at = _first_text(events, "take_profit_hit_at")
     take_profit_hit_price = _first_number(events, "take_profit_hit_price")
     if take_profit_hit_price is None:
@@ -813,7 +964,7 @@ def _build_card_rows(events: list[SignalEvent]) -> list[dict[str, Any]]:
             take_profit_hit_at,
             take_profit_hit_price,
             take_profit_desc,
-            3,
+            4,
         )
 
     invalidated_at = _first_text(events, "invalidated_at")
@@ -831,7 +982,7 @@ def _build_card_rows(events: list[SignalEvent]) -> list[dict[str, Any]]:
         invalidated_at,
         invalidated_price,
         invalidated_desc,
-        4,
+        5,
     )
 
     # 旧载荷可能只有锚点 time/price 和 lifecycle_state、没有六字段时间戳；
@@ -840,20 +991,23 @@ def _build_card_rows(events: list[SignalEvent]) -> list[dict[str, Any]]:
     lifecycle_to_row_key = {
         "forming": "forming",
         "confirmed": "confirmed",
+        "stop_loss": "stop_loss",
         "take_profit": "take_profit",
         "invalidated": "invalidated",
     }
     fallback_desc_by_key = {
         "forming": "结构检出",
         "confirmed": "首次确认",
+        "stop_loss": stop_loss_desc,
         "take_profit": take_profit_desc,
         "invalidated": invalidated_desc,
     }
     fallback_order_by_key = {
         "forming": 1,
         "confirmed": 2,
-        "take_profit": 3,
-        "invalidated": 4,
+        "stop_loss": 3,
+        "take_profit": 4,
+        "invalidated": 5,
     }
     for event in events:
         lifecycle_key = str(event.lifecycle or "").strip().lower()
@@ -863,12 +1017,14 @@ def _build_card_rows(events: list[SignalEvent]) -> list[dict[str, Any]]:
         fallback_ts = {
             "forming": event.forming_at,
             "confirmed": event.confirmed_at,
+            "stop_loss": event.stop_loss_hit_at,
             "take_profit": event.take_profit_hit_at,
             "invalidated": event.invalidated_at,
         }.get(row_key) or event.time
         fallback_price = {
             "forming": event.forming_price,
             "confirmed": event.confirmed_price,
+            "stop_loss": event.stop_loss_hit_price,
             "take_profit": event.take_profit_hit_price,
             "invalidated": event.invalidated_price,
         }.get(row_key)
@@ -1156,6 +1312,7 @@ def notify_from_reports(
     timezone: str = DEFAULT_SIGNAL_TIMEZONE,
     only_invalidated: bool = False,
     include_take_profit: bool = False,
+    include_stop_loss: bool = False,
     **send_kwargs: Any,
 ) -> list[SignalEvent]:
     """扫描报告目录收集买卖点并推送新信号的一站式封装。
@@ -1188,6 +1345,7 @@ def notify_from_reports(
         timezone=timezone,
         only_invalidated=only_invalidated,
         include_take_profit=include_take_profit,
+        include_stop_loss=include_stop_loss,
         **send_kwargs,
     )
 
@@ -1208,6 +1366,7 @@ def notify_new_signals(
     max_state_keys: int = DEFAULT_MAX_STATE_KEYS,
     only_invalidated: bool = False,
     include_take_profit: bool = False,
+    include_stop_loss: bool = False,
     **send_kwargs: Any,
 ) -> list[SignalEvent]:
     """过滤出未通知过的事件并推送，返回本次新增事件。
@@ -1223,6 +1382,8 @@ def notify_new_signals(
         allowed_lifecycles = {"invalidated"}
         if include_take_profit:
             allowed_lifecycles.add(TAKE_PROFIT_LIFECYCLE)
+        if include_stop_loss:
+            allowed_lifecycles.add(STOP_LOSS_LIFECYCLE)
         events = [event for event in events if event.lifecycle in allowed_lifecycles]
 
     events = filter_fresh_events(
