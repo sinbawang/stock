@@ -4,10 +4,13 @@
 - `stop_loss` 是**价格止损**（风险退出层事件），不是生命周期状态；
 - `sl_pct = min(max(atr_pct * k_sl, floor_sl), cap_sl)`；
 - 有效止损价取 ATR 止损价与该点结构失效参考位中更靠近入场价者。
+- 2026-12-27 起默认关闭全部周期价格止损（结构失效 `invalidated` 不受影响）；
+  可通过 `SIGNAL_STOP_LOSS_ENABLED` / `SIGNAL_STOP_LOSS_ENABLED_<TF>` 重新启用。
 """
 
 from __future__ import annotations
 
+import os
 from typing import Any, Iterable
 
 from .indicators import calculate_atr
@@ -23,20 +26,76 @@ from .take_profit import (
     _side_of_point,
 )
 
-# v1 建议默认值（design §3.1.2），可按周期环境变量覆盖。
+# v1.1 回测校准默认值（design §3.1.2，2026-12-27），可按周期环境变量覆盖。
+# 回测口径：同批 651 条已结算信号，按 expectancyPct / profitFactor 选参；
+# 相比 v1 默认放宽 1m/5m/30m/day 的止损距离，降低噪声扫损。
 DEFAULT_STOP_LOSS_CONFIG: dict[str, dict[str, float]] = {
-    "1m": {"atr_multiple": 2.0, "min_pct": 0.5, "max_pct": 1.5},
-    "5m": {"atr_multiple": 2.0, "min_pct": 0.8, "max_pct": 2.5},
-    "30m": {"atr_multiple": 1.5, "min_pct": 1.2, "max_pct": 4.0},
-    "day": {"atr_multiple": 1.5, "min_pct": 2.0, "max_pct": 6.0},
+    "1m": {"atr_multiple": 3.0, "min_pct": 1.2, "max_pct": 2.0},
+    "5m": {"atr_multiple": 3.0, "min_pct": 0.8, "max_pct": 2.5},
+    "30m": {"atr_multiple": 1.8, "min_pct": 1.2, "max_pct": 4.0},
+    "day": {"atr_multiple": 2.0, "min_pct": 2.5, "max_pct": 8.0},
 }
-FALLBACK_STOP_LOSS_CONFIG = {"atr_multiple": 2.0, "min_pct": 0.5, "max_pct": 1.5}
+FALLBACK_STOP_LOSS_CONFIG = {"atr_multiple": 3.0, "min_pct": 1.2, "max_pct": 2.0}
 _TIMEFRAME_ENV_SUFFIX = {
     "1m": "1M",
     "5m": "5M",
     "30m": "30M",
     "day": "DAY",
 }
+# 2026-12-27 起默认关闭价格止损；回测显示 1m/5m 短窗口不加价格止损更优。
+DEFAULT_STOP_LOSS_ENABLED: dict[str, bool] = {
+    "1m": False,
+    "5m": False,
+    "30m": False,
+    "day": False,
+}
+DEFAULT_STOP_LOSS_ENABLED_FALLBACK = False
+_STOP_LOSS_FIELD_KEYS = (
+    "stop_loss_pct",
+    "stop_loss_price",
+    "stop_loss_source",
+    "stop_loss_reference_price",
+    "stop_loss_hit_at",
+    "stop_loss_hit_price",
+    "stop_loss_gap_through",
+)
+
+
+def _parse_bool_env(raw: object) -> bool | None:
+    if raw is None:
+        return None
+    text = str(raw).strip().lower()
+    if text in ("1", "true", "yes", "on", "enable", "enabled"):
+        return True
+    if text in ("0", "false", "no", "off", "disable", "disabled"):
+        return False
+    return None
+
+
+def stop_loss_enabled(
+    timeframe: str | None,
+    *,
+    env: dict[str, str] | None = None,
+) -> bool:
+    """Return whether price stop-loss is enabled for this timeframe."""
+
+    source_env = os.environ if env is None else env
+    normalized = str(timeframe or "").strip().lower()
+    enabled = DEFAULT_STOP_LOSS_ENABLED.get(
+        normalized, DEFAULT_STOP_LOSS_ENABLED_FALLBACK
+    )
+    global_value = _parse_bool_env(source_env.get("SIGNAL_STOP_LOSS_ENABLED"))
+    if global_value is not None:
+        enabled = global_value
+    suffix = _TIMEFRAME_ENV_SUFFIX.get(normalized)
+    if suffix:
+        frame_value = _parse_bool_env(
+            source_env.get(f"SIGNAL_STOP_LOSS_ENABLED_{suffix}")
+        )
+        if frame_value is not None:
+            enabled = frame_value
+    return enabled
+
 
 def stop_loss_config(
     timeframe: str | None,
@@ -44,8 +103,6 @@ def stop_loss_config(
     env: dict[str, str] | None = None,
 ) -> dict[str, float]:
     """Return ATR multiple and min/max stop-loss percentages for a timeframe."""
-    import os
-
     source_env = os.environ if env is None else env
     normalized = str(timeframe or "").strip().lower()
     config = dict(DEFAULT_STOP_LOSS_CONFIG.get(normalized, FALLBACK_STOP_LOSS_CONFIG))
@@ -248,7 +305,15 @@ def attach_stop_loss_targets(
     env: dict[str, str] | None = None,
 ) -> None:
     """Attach stop-loss fields to forming/confirmed signal payloads in place."""
-    if not items or not raw_bars or not timeframe:
+    if not items or not timeframe:
+        return
+    if not stop_loss_enabled(timeframe, env=env):
+        for item in items:
+            if isinstance(item, dict):
+                for key in _STOP_LOSS_FIELD_KEYS:
+                    item.pop(key, None)
+        return
+    if not raw_bars:
         return
     for item in items:
         if not isinstance(item, dict):

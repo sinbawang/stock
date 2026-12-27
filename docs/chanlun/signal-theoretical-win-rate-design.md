@@ -208,16 +208,18 @@ $$
 - 若选用结构参考位（即它比 ATR 止损更靠近入场价），`stop_loss_source = structural`。
 - 由构造保证：有效止损价**不晚于**结构失效参考位，因此 `stop_loss` 命中应早于或等于结构失效。
 
-**v1 建议默认配置**（需用 MFE/MAE 回测校准，可按周期覆盖）：
+**v1.1 回测校准默认配置**（2026-12-27，按同批 651 条已结算信号网格扫描 `expectancyPct` / `profitFactor` 选参，可按周期覆盖）：
 
 | 周期 | ATR 倍数 `k_sl` | 最低止损 `floor_sl` | 最高止损 `cap_sl` | 说明 |
 | --- | --- | --- | --- | --- |
-| `1m` | 2.0 | 0.5% | 1.5% | 较止盈 `max(5ATR,1%)` 更紧，目标盈亏比 ≥ 2 |
-| `5m` | 2.0 | 0.8% | 2.5% | v1 建议默认，可配置复核 |
-| `30m` | 1.5 | 1.2% | 4.0% | v1 建议默认，可配置复核 |
-| `day` | 1.5 | 2.0% | 6.0% | v1 建议默认，可配置复核 |
+| `1m` | 3.0 | 1.2% | 2.0% | 原 0.5% 最低止损偏紧，放宽以降低噪声扫损 |
+| `5m` | 3.0 | 0.8% | 2.5% | 原 2.0 ATR 倍数偏紧，放宽至 3.0 |
+| `30m` | 1.8 | 1.2% | 4.0% | 原 1.5 ATR 倍数偏紧，小幅放宽 |
+| `day` | 2.0 | 2.5% | 8.0% | 原 6.0% 上限偏紧，日线尾部保护保留 |
 
-- 配置覆盖：`SIGNAL_STOP_LOSS_ATR_MULTIPLE_1M` / `SIGNAL_STOP_LOSS_MIN_PCT_1M` / `SIGNAL_STOP_LOSS_MAX_PCT_1M`（其他周期同后缀），并支持统一默认值。
+- **默认关闭（2026-12-27）**：`DEFAULT_STOP_LOSS_ENABLED` 对 `1m/5m/30m/day` 全部为 `false`，采集端不再写入 `stop_loss_*` 快照；云端已有历史快照仍按 v4 保留，`invalidated` 结构止损不受影响。
+- 启用开关：全局 `SIGNAL_STOP_LOSS_ENABLED=1`，或按周期 `SIGNAL_STOP_LOSS_ENABLED_1M` / `..._5M` / `..._30M` / `..._DAY`（`0/1/true/false`）；周期开关优先于全局。
+- 参数覆盖：`SIGNAL_STOP_LOSS_ATR_MULTIPLE_1M` / `SIGNAL_STOP_LOSS_MIN_PCT_1M` / `SIGNAL_STOP_LOSS_MAX_PCT_1M`（其他周期同后缀），并支持统一默认值。
 - **首次触及判定**：只看严格晚于 `forming_at` 所在 bar 的 K 线：
   - 买点：`bar.low <= stop_loss_price`；
   - 卖点：`bar.high >= stop_loss_price`；
@@ -662,13 +664,13 @@ python scripts/audit_signal_history.py \
 
 ### 10.5 价格止损 vs 结构止损
 
-买点 entry 100，`forming_atr=0.2`（`atr_pct=0.2%`），1m 默认 `k_sl=2`、`floor=0.5%` → `sl_pct=0.5%`，ATR 止损价 99.5；
-结构失效参考位（三类点 `related_zs_high`）98.8 → ATR 止损价 99.5 **更靠近入场价**，有效止损价 99.5，`stop_loss_source=atr`（早于结构失效参考位 98.8）。
-后续 11-02 10:00 bar `low=99.3 <= 99.5` 首次触及：
+买点 entry 100，`forming_atr=0.5`（`atr_pct=0.5%`），启用价格止损时 1m 默认 `k_sl=3`、`floor=1.2%` → `sl_pct=1.5%`，ATR 止损价 98.5；
+结构失效参考位（三类点 `related_zs_high`）98.0 → ATR 止损价 98.5 **更靠近入场价**，有效止损价 98.5，`stop_loss_source=atr`（早于结构失效参考位 98.0）。
+后续 11-02 10:00 bar `low=98.4 <= 98.5` 首次触及：
 
-- `stop_loss_hit_at=2026-11-02T10:00:00`，`stop_loss_hit_price=99.5`，`settle_reason=stop_loss`，
-  `settle_price=99.5`，收益 **-0.5%**，`loss`；
-- 若该 bar 开盘 99.0（已越过止损价）→ `stop_loss_gap_through=true`，理论仍按 99.5 结算，但页面提示跳空风险；
-- 若同 bar 同时触及止盈 101 与止损 99.5 → 按保守优先级记 `stop_loss`；
+- `stop_loss_hit_at=2026-11-02T10:00:00`，`stop_loss_hit_price=98.5`，`settle_reason=stop_loss`，
+  `settle_price=98.5`，收益 **-1.5%**，`loss`；
+- 若该 bar 开盘 98.0（已越过止损价）→ `stop_loss_gap_through=true`，理论仍按 98.5 结算，但页面提示跳空风险；
+- 若同 bar 同时触及止盈 101 与止损 98.5 → 按保守优先级记 `stop_loss`；
 - 若结构直到 11-03 才 `invalidated`（收盘 98），结算仍取更早的 `stop_loss`（11-02），但台账保留 11-03 的 `invalidated` 结构事实。
 - 若结构失效参考位缺失或在入场价错误一侧（异常数据），忽略结构收紧、仅用 ATR 止损；`stop_loss_reference_price=null`。

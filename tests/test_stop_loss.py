@@ -12,6 +12,7 @@ from chanlun.stop_loss import (
     compute_excursion_fields,
     compute_stop_loss_fields,
     stop_loss_config,
+    stop_loss_enabled,
 )
 
 
@@ -35,10 +36,18 @@ def _bars(*, count: int, spread: float, start: str = "2026-12-15 09:30:00", step
 
 def test_stop_loss_config_defaults_and_env_override() -> None:
     assert stop_loss_config("1m", env={}) == {
-        "atr_multiple": 2.0,
-        "min_pct": 0.5,
-        "max_pct": 1.5,
+        "atr_multiple": 3.0,
+        "min_pct": 1.2,
+        "max_pct": 2.0,
     }
+    assert stop_loss_enabled("1m", env={}) is False
+    assert stop_loss_enabled("5m", env={}) is False
+    assert stop_loss_enabled("1m", env={"SIGNAL_STOP_LOSS_ENABLED_1M": "1"}) is True
+    assert stop_loss_enabled("5m", env={"SIGNAL_STOP_LOSS_ENABLED": "true"}) is True
+    assert stop_loss_enabled(
+        "1m",
+        env={"SIGNAL_STOP_LOSS_ENABLED": "1", "SIGNAL_STOP_LOSS_ENABLED_1M": "0"},
+    ) is False
     assert stop_loss_config(
         "1m",
         env={
@@ -55,7 +64,7 @@ def test_stop_loss_config_defaults_and_env_override() -> None:
 
 
 def test_compute_stop_loss_uses_floor_and_atr_and_cap() -> None:
-    # 1m spread=0.05 -> ATR=0.1 -> atr_pct=0.1%, 2ATR=0.2% < floor 0.5%.
+    # 1m spread=0.05 -> ATR=0.1 -> atr_pct=0.1%, 3ATR=0.3% < floor 1.2%.
     bars = _bars(count=14, spread=0.05)
     forming_at = bars[-1]["ts"].isoformat()
     floor_fields = compute_stop_loss_fields(
@@ -68,14 +77,14 @@ def test_compute_stop_loss_uses_floor_and_atr_and_cap() -> None:
         anchor_price=98.0,
         env={},
     )
-    assert floor_fields["stop_loss_pct"] == 0.5
-    assert floor_fields["stop_loss_price"] == 99.5
+    assert floor_fields["stop_loss_pct"] == 1.2
+    assert floor_fields["stop_loss_price"] == 98.8
     assert floor_fields["stop_loss_source"] == "floor"
     assert floor_fields["stop_loss_reference_price"] == 98.0
     assert floor_fields["stop_loss_hit_at"] is None
 
-    # spread=0.2 -> ATR=0.4 -> 2ATR=0.8% -> source=atr.
-    bars_atr = _bars(count=14, spread=0.2)
+    # spread=0.3 -> ATR=0.6 -> 3ATR=1.8% -> source=atr.
+    bars_atr = _bars(count=14, spread=0.3)
     atr_forming_at = bars_atr[-1]["ts"].isoformat()
     atr_fields = compute_stop_loss_fields(
         bars_atr,
@@ -87,11 +96,11 @@ def test_compute_stop_loss_uses_floor_and_atr_and_cap() -> None:
         anchor_price=98.0,
         env={},
     )
-    assert atr_fields["stop_loss_pct"] == 0.8
-    assert atr_fields["stop_loss_price"] == 99.2
+    assert atr_fields["stop_loss_pct"] == 1.8
+    assert atr_fields["stop_loss_price"] == 98.2
     assert atr_fields["stop_loss_source"] == "atr"
 
-    # spread=0.5 -> ATR=1.0 -> 2ATR=2.0% > cap 1.5%.
+    # spread=0.5 -> ATR=1.0 -> 3ATR=3.0% > cap 2.0%.
     bars_cap = _bars(count=14, spread=0.5)
     cap_forming_at = bars_cap[-1]["ts"].isoformat()
     cap_fields = compute_stop_loss_fields(
@@ -104,8 +113,8 @@ def test_compute_stop_loss_uses_floor_and_atr_and_cap() -> None:
         anchor_price=90.0,
         env={},
     )
-    assert cap_fields["stop_loss_pct"] == 1.5
-    assert cap_fields["stop_loss_price"] == 98.5
+    assert cap_fields["stop_loss_pct"] == 2.0
+    assert cap_fields["stop_loss_price"] == 98.0
     assert cap_fields["stop_loss_source"] == "cap"
 
 
@@ -151,7 +160,7 @@ def test_compute_stop_loss_prefers_structural_reference_when_tighter() -> None:
         related_zs_high=100.5,
         env={},
     )
-    assert wrong_side["stop_loss_price"] == 99.2
+    assert wrong_side["stop_loss_price"] == 98.8
     assert wrong_side["stop_loss_source"] == "atr"
     assert wrong_side["stop_loss_reference_price"] is None
 
@@ -162,10 +171,10 @@ def test_compute_stop_loss_hit_and_gap_through() -> None:
     bars.append(
         {
             "ts": bars[-1]["ts"] + timedelta(minutes=1),
-            "open": 99.0,
-            "high": 99.8,
-            "low": 98.9,
-            "close": 99.1,
+            "open": 98.5,
+            "high": 99.0,
+            "low": 98.4,
+            "close": 98.6,
             "volume": 1000,
         }
     )
@@ -180,7 +189,7 @@ def test_compute_stop_loss_hit_and_gap_through() -> None:
         env={},
     )
     assert fields["stop_loss_hit_at"] == bars[-1]["ts"].isoformat()
-    assert fields["stop_loss_hit_price"] == 99.2
+    assert fields["stop_loss_hit_price"] == 98.8
     assert fields["stop_loss_gap_through"] is True
 
 
@@ -203,9 +212,35 @@ def test_attach_stop_loss_targets_only_enriches_active_states() -> None:
             "price": 102.0,
         },
     ]
-    attach_stop_loss_targets(items, bars, "1m", env={})
-    assert items[0]["stop_loss_price"] == 99.2
+    attach_stop_loss_targets(
+        items,
+        bars,
+        "1m",
+        env={"SIGNAL_STOP_LOSS_ENABLED_1M": "1"},
+    )
+    assert items[0]["stop_loss_price"] == 98.8
     assert "stop_loss_price" not in items[1]
+
+
+def test_attach_stop_loss_targets_clears_when_disabled_by_default() -> None:
+    bars = _bars(count=14, spread=0.2)
+    forming_at = bars[-1]["ts"].isoformat()
+    items = [
+        {
+            "point": "buy1",
+            "lifecycle_state": "forming",
+            "forming_at": forming_at,
+            "forming_price": 100.0,
+            "price": 98.0,
+            "stop_loss_price": 98.5,
+            "stop_loss_source": "atr",
+            "stop_loss_hit_at": forming_at,
+        }
+    ]
+    attach_stop_loss_targets(items, bars, "1m", env={})
+    assert "stop_loss_price" not in items[0]
+    assert "stop_loss_source" not in items[0]
+    assert "stop_loss_hit_at" not in items[0]
 
 
 def test_compute_excursion_fields_buy_and_sell() -> None:
@@ -239,7 +274,8 @@ def test_compute_excursion_fields_buy_and_sell() -> None:
     assert sell["max_adverse_pct"] == -3.0
 
 
-def test_build_signal_summary_fields_attaches_stop_loss_and_excursion() -> None:
+def test_build_signal_summary_fields_attaches_stop_loss_and_excursion(monkeypatch) -> None:
+    monkeypatch.setenv("SIGNAL_STOP_LOSS_ENABLED_1M", "1")
     rows = _bars(count=14, spread=0.2)
     bars = [
         Bar(
