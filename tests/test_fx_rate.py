@@ -139,7 +139,8 @@ def _previous_fx(fetched_at: str, *, stale: bool = False, last_attempt_at: str |
 
 def test_resolve_fx_snapshot_reuses_fresh_snapshot_without_fetching() -> None:
     now = datetime(2026, 12, 27, 10, 0, tzinfo=_BEIJING)
-    previous = _previous_fx("2026-12-27T01:00:00+08:00")
+    # 09:30 抓到的汇率：未过 12h TTL，也未到次日 09:20 边界 → 直接复用
+    previous = _previous_fx("2026-12-27T09:30:00+08:00")
     calls: list[int] = []
 
     def fetcher() -> dict:
@@ -158,6 +159,29 @@ def test_resolve_fx_snapshot_reuses_fresh_snapshot_without_fetching() -> None:
     assert resolved is not None
     assert resolved["rate"] == 0.85242
     assert resolved["stale"] is False
+
+
+def test_resolve_fx_snapshot_refetches_after_daily_fixing_boundary() -> None:
+    # 凌晨 00:21 抓的汇率（还是前一日中间价），09:30 已过 09:20 固定刷新边界 → 必须重抓
+    now = datetime(2026, 12, 28, 9, 30, tzinfo=_BEIJING)
+    previous = _previous_fx("2026-12-28T00:21:09+08:00")
+    calls: list[int] = []
+
+    def fetcher() -> dict:
+        calls.append(1)
+        return {"base": "HKD", "quote": "CNY", "rate": 0.85612, "as_of": "2026-12-28T09:15:00+08:00"}
+
+    resolved = resolve_fx_snapshot(
+        previous,
+        fetcher=fetcher,
+        now=now,
+        refresh_interval_minutes=720,
+        retry_interval_minutes=15,
+    )
+
+    assert calls == [1]
+    assert resolved is not None
+    assert resolved["rate"] == 0.85612
 
 
 def test_resolve_fx_snapshot_refetches_after_ttl_expires() -> None:

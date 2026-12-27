@@ -27,6 +27,10 @@ MANUAL_FX_SOURCE = "manual"
 DEFAULT_TIMEOUT_SECONDS = 8.0
 # 汇率复用 TTL：默认 12 小时（盘中高频构建只在跨过 TTL 后抓一次，约每天 1~2 次）。
 DEFAULT_REFRESH_INTERVAL_MINUTES = 12 * 60
+# 每日刷新边界（北京时间）：CFETS 中间价每天 09:15 发布，09:20 后的首个构建必须重抓，
+# 否则凌晨抓的“前一日中间价”会卡到 12h TTL 结束才刷新，盘中一直用旧汇率。
+DAILY_FIXING_HOUR = 9
+DAILY_FIXING_MINUTE = 20
 # 抓取失败后的重试节流：默认 15 分钟，避免上游故障时每个 slot 都去撞接口。
 DEFAULT_RETRY_INTERVAL_MINUTES = 15
 ENV_REFRESH_INTERVAL_MINUTES = "SIGNAL_FX_REFRESH_INTERVAL_MINUTES"
@@ -70,6 +74,14 @@ def _age_seconds(value: Any, now_dt: datetime) -> float | None:
     if parsed is None:
         return None
     return (now_dt - parsed).total_seconds()
+
+
+def _next_daily_fixing_boundary(moment: datetime) -> datetime:
+    """返回严格晚于 ``moment`` 的下一个北京时间每日刷新边界（09:20）。"""
+    boundary = moment.replace(hour=DAILY_FIXING_HOUR, minute=DAILY_FIXING_MINUTE, second=0, microsecond=0)
+    if boundary <= moment:
+        boundary = boundary + timedelta(days=1)
+    return boundary
 
 
 def _is_plausible_rate(rate: float) -> bool:
@@ -265,7 +277,7 @@ def resolve_fx_snapshot(
     """手动覆盖 > TTL 内复用上一版 > 实时抓取 > 上一版汇率（``stale=true``）。
 
     - ``force=True``：忽略 TTL 与重试节流，强制抓取（失败仍回退上一版）。
-    - 上一版已成功且 ``fetched_at`` 在 TTL 内：直接复用，不发请求。
+    - 上一版已成功且未超过 TTL、也未越过每日 09:20 刷新边界：直接复用，不发请求。
     - 上一版失败过（stale）且 ``last_attempt_at`` 在重试间隔内：不重试，继续沿用。
     """
     now_dt = now or datetime.now(_BEIJING_TZ)
@@ -304,16 +316,18 @@ def resolve_fx_snapshot(
 
     previous_snapshot = normalize_fx_snapshot(previous)
     if previous_snapshot is not None and not force:
-        fetched_age = _age_seconds(previous_snapshot.get("fetched_at"), now_dt)
+        fetched_dt = _parse_iso(previous_snapshot.get("fetched_at"))
         attempt_age = _age_seconds(
             previous_snapshot.get("last_attempt_at") or previous_snapshot.get("fetched_at"),
             now_dt,
         )
-        fresh_success = (
-            not previous_snapshot.get("stale")
-            and fetched_age is not None
-            and 0 <= fetched_age < refresh_seconds
-        )
+        fresh_success = False
+        if fetched_dt is not None and not previous_snapshot.get("stale"):
+            expires_at = min(
+                fetched_dt + timedelta(seconds=refresh_seconds),
+                _next_daily_fixing_boundary(fetched_dt),
+            )
+            fresh_success = 0 <= (now_dt - fetched_dt).total_seconds() and now_dt < expires_at
         recently_attempted = attempt_age is not None and 0 <= attempt_age < retry_seconds
         if fresh_success or recently_attempted:
             return previous_snapshot

@@ -162,8 +162,11 @@
   （数值以 `¥` 开头）；成本/现价仍为港币。缺汇率快照时回退港股原币数值（无 `¥` 前缀），
   页脚注明汇率来源与时间。
   盘中 1m/5m/30m 高频构建不重复抓取：`fetched_at` 在 TTL（默认 12h，
-  `SIGNAL_FX_REFRESH_INTERVAL_MINUTES`）内直接复用上一版汇率，抓取失败后重试节流 15 分钟
-  （`SIGNAL_FX_RETRY_INTERVAL_MINUTES`）；需要立即刷新时用 `build_miniapp_publish_bundle.py --refresh-fx`。
+  `SIGNAL_FX_REFRESH_INTERVAL_MINUTES`）内直接复用上一版汇率，且**每日 09:20（北京时间）**
+  后的首个构建必重抓（CFETS 中间价每天 09:15 发布，避免凌晨抓的前一日汇率卡到 TTL 结束），
+  抓取失败后重试节流 15 分钟（`SIGNAL_FX_RETRY_INTERVAL_MINUTES`）；需要立即刷新时用
+  `build_miniapp_publish_bundle.py --refresh-fx`。折算用 CFETS 中间价（不是券商参考汇率），
+  与券商 App 的「人民币市值」存在约 0.1%~0.3% 口径/点差差异，页脚展示所用汇率与时间。
 - 排序：按最新市值降序（港股用折算后人民币市值；无现价的排后）。
 
 ## 4. 数据契约（面向小程序 / 云函数）
