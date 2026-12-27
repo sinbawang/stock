@@ -37,7 +37,8 @@ ALWAYS_UPLOAD_PATTERNS = (
     "groups/*.json",
     # 持仓总览最新价快照：文件很小但需要每轮刷新，避免总览页下载整份 1m 图表 JSON。
     "quotes.json",
-    "stocks/*/base.json",
+    # base.json 是基本面快照，盘中基本不变：走 manifest 哈希跳过；
+    # EOD 会用 --force-upload 全量上传兜底，避免云端与 manifest 漂移。
     "stocks/*/detail.json",
     "stocks/*/summary.json",
     # 图表 JSON 必须随最新 K 线刷新，不能依赖 manifest 哈希（manifest 与云端易漂移导致图表长期不更新）。

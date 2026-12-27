@@ -48,6 +48,8 @@ DEFAULT_EOD_COMMAND = (
     "python",
     str(ROOT / "scripts" / "refresh_holdings_publish_to_cloudbase.py"),
     "--latest-only",
+    # EOD 做一次全量强制上传，兜底盘中按 manifest 哈希跳过可能产生的云端漂移（例如 base.json）。
+    "--force-upload",
     "--sync-kline-cache-restore-before-regenerate",
     # 收盘后只补推「新失效」与「新止盈命中」信号；确认/预备仍由盘中档位推送。
     "--notify-invalidated",

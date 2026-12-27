@@ -23,7 +23,8 @@ def test_file_should_always_upload_matches_entry_points() -> None:
     assert module.file_should_always_upload("index.json") is True
     assert module.file_should_always_upload("groups/portfolio.json") is True
     assert module.file_should_always_upload("quotes.json") is True
-    assert module.file_should_always_upload("stocks/00700/base.json") is True
+    # base.json 是盘中基本不变的基本面快照，改走 manifest 哈希跳过；EOD 用 --force-upload 兜底。
+    assert module.file_should_always_upload("stocks/00700/base.json") is False
     assert module.file_should_always_upload("stocks/00700/detail.json") is True
     assert module.file_should_always_upload("stocks/00700/summary.json") is True
     # 图表数据 JSON 必须每次上传（云端与 manifest 易漂移，否则图表长期不更新）。
@@ -69,7 +70,7 @@ def test_plan_uploads_always_reuploads_chart_json_even_when_hash_unchanged(tmp_p
     assert all(item.get("relative_path") != "stocks/00700/charts/1m.json" for item in skipped)
 
 
-def test_plan_uploads_skips_unchanged_noncritical_files_but_keeps_critical_files(tmp_path: Path) -> None:
+def test_plan_uploads_skips_unchanged_base_json_but_keeps_always_upload_files(tmp_path: Path) -> None:
     chart_path = tmp_path / "stocks" / "00700" / "charts"
     detail_path = tmp_path / "stocks" / "00700"
     chart_path.mkdir(parents=True, exist_ok=True)
@@ -117,8 +118,16 @@ def test_plan_uploads_skips_unchanged_noncritical_files_but_keeps_critical_files
         cloud_prefix="miniapp-publish/latest",
     )
 
-    assert [item.relative_path for item in upload_plan] == ["stocks/00700/base.json", "stocks/00700/detail.json"]
+    assert [item.relative_path for item in upload_plan] == ["stocks/00700/detail.json"]
     assert skipped == [
+        {
+            "relative_path": "stocks/00700/base.json",
+            "cloud_path": "miniapp-publish/latest/stocks/00700/base.json",
+            "file_id": "cloud://base",
+            "size": base_file.stat().st_size,
+            "sha256": next(item.sha256 for item in files if item.relative_path == "stocks/00700/base.json"),
+            "status": "skipped",
+        },
         {
             "relative_path": "stocks/00700/charts/30m.svg",
             "cloud_path": "miniapp-publish/latest/stocks/00700/charts/30m.svg",
@@ -126,8 +135,53 @@ def test_plan_uploads_skips_unchanged_noncritical_files_but_keeps_critical_files
             "size": chart_file.stat().st_size,
             "sha256": next(item.sha256 for item in files if item.relative_path == "stocks/00700/charts/30m.svg"),
             "status": "skipped",
-        }
+        },
     ]
+
+
+def test_plan_uploads_uploads_changed_base_json_and_force_upload_bypasses_skips(tmp_path: Path) -> None:
+    stock_dir = tmp_path / "stocks" / "00700"
+    stock_dir.mkdir(parents=True, exist_ok=True)
+    base_file = stock_dir / "base.json"
+    base_file.write_text('{"base": "new"}', encoding="utf-8")
+
+    files = module.iter_local_files(tmp_path, "miniapp-publish/latest")
+    base_sha = next(item.sha256 for item in files if item.relative_path == "stocks/00700/base.json")
+    previous_manifest = {
+        "env_id": "env-1",
+        "region": "ap-guangzhou",
+        "cloud_prefix": "miniapp-publish/latest",
+        "files": [
+            {
+                "relative_path": "stocks/00700/base.json",
+                "cloud_path": "miniapp-publish/latest/stocks/00700/base.json",
+                "file_id": "cloud://base",
+                "sha256": "old-sha",
+            }
+        ],
+    }
+
+    upload_plan, skipped = module.plan_uploads(
+        files,
+        previous_manifest,
+        env_id="env-1",
+        region="ap-guangzhou",
+        cloud_prefix="miniapp-publish/latest",
+    )
+    assert [item.relative_path for item in upload_plan] == ["stocks/00700/base.json"]
+    assert skipped == []
+
+    previous_manifest["files"][0]["sha256"] = base_sha
+    upload_plan, skipped = module.plan_uploads(
+        files,
+        previous_manifest,
+        env_id="env-1",
+        region="ap-guangzhou",
+        cloud_prefix="miniapp-publish/latest",
+        force_upload=True,
+    )
+    assert [item.relative_path for item in upload_plan] == ["stocks/00700/base.json"]
+    assert skipped == []
 
 
 def test_load_previous_manifest_returns_none_for_invalid_json(tmp_path: Path) -> None:

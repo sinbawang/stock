@@ -228,6 +228,8 @@ def test_build_command_for_eod_profile_allows_fresh_fetch(monkeypatch) -> None:
     assert "--local-store-read-only" not in command
     # 收盘只补推失效，避免确认/预备在 EOD 与盘中重复推送。
     assert "--notify-invalidated" in command
+    # EOD 强制全量上传，兜底盘中按 manifest 哈希跳过产生的云端漂移。
+    assert "--force-upload" in command
 
 
 def test_build_command_for_m5_profile_disables_structure_images(monkeypatch) -> None:
