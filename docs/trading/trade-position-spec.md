@@ -156,7 +156,15 @@
 - 最新市值：持仓数量 × 现价。
 - 币种：A 股 CNY、港股 HKD（市场取 `index.stocks[].market`，回退代码推断）。
 - 盈亏：(现价 − 成本) × 持仓数量；盈亏率：(现价 − 成本) / 成本。盈亏红正、绿负。
-- 排序：按最新市值降序（无现价的排后）。
+- 港股折人民币：港股「最新市值」与「盈亏」按发布包 `quotes.json` 顶层 `fx` 快照
+  （`{base:"HKD",quote:"CNY",rate,as_of,source,fetched_at,last_attempt_at,stale}`，
+  1 HKD = rate CNY，构建期抓取新浪财经 `fx_shkdcny` 最新汇率）折算后只展示人民币
+  （数值以 `¥` 开头）；成本/现价仍为港币。缺汇率快照时回退港股原币数值（无 `¥` 前缀），
+  页脚注明汇率来源与时间。
+  盘中 1m/5m/30m 高频构建不重复抓取：`fetched_at` 在 TTL（默认 12h，
+  `SIGNAL_FX_REFRESH_INTERVAL_MINUTES`）内直接复用上一版汇率，抓取失败后重试节流 15 分钟
+  （`SIGNAL_FX_RETRY_INTERVAL_MINUTES`）；需要立即刷新时用 `build_miniapp_publish_bundle.py --refresh-fx`。
+- 排序：按最新市值降序（港股用折算后人民币市值；无现价的排后）。
 
 ## 4. 数据契约（面向小程序 / 云函数）
 

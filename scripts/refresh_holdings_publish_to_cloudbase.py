@@ -26,6 +26,7 @@ from batch_generate_and_send_portfolio_mixed_reports import generate_bundle as g
 from batch_generate_and_send_portfolio_mixed_reports import load_holdings
 import upload_miniapp_publish_bundle as upload_module
 from build_miniapp_publish_bundle import generate_bundle as build_publish_bundle
+from build_miniapp_publish_bundle import resolve_publish_fx_snapshot
 from notify.feishu import FeishuConfigError
 from notify.signal_notifier import notify_from_reports
 from storage_layout import (
@@ -673,6 +674,13 @@ def rebuild_publish_bundle(
         if isinstance(item, dict) and str(item.get("symbol") or "").strip()
     }
     try:
+        fx_snapshot = resolve_publish_fx_snapshot(Path(args.publish_root))
+        print(
+            f"fx HKD->CNY rate= {(fx_snapshot or {}).get('rate')} "
+            f"stale= {(fx_snapshot or {}).get('stale')} as_of= {(fx_snapshot or {}).get('as_of')} "
+            f"fetched_at= {(fx_snapshot or {}).get('fetched_at')}",
+            flush=True,
+        )
         outputs = build_publish_bundle(
             holdings_path=Path(args.holdings_file),
             reports_root=Path(args.reports_root),
@@ -685,6 +693,7 @@ def rebuild_publish_bundle(
             skip_regenerate_context=bool(getattr(args, "skip_regenerate", False)),
             skip_gen_fund_context=bool(getattr(args, "skip_gen_fund", False)),
             failed_symbols=failed_symbols,
+            fx_snapshot=fx_snapshot,
         )
     except Exception as exc:  # noqa: BLE001
         event = _print_publish_stage_failure_summary(

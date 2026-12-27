@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import importlib.util
+from pathlib import Path
+import sys
+
+from fx_rate import (
+    extract_fx_from_quotes_payload,
+    normalize_fx_snapshot,
+    parse_sina_hkd_cny,
+    resolve_fx_snapshot,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+
+
+def _load_build_module():
+    spec = importlib.util.spec_from_file_location(
+        "build_miniapp_publish_bundle_fx_test",
+        SCRIPTS / "build_miniapp_publish_bundle.py",
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("failed to load build_miniapp_publish_bundle.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+SINA_HKD_CNY_TEXT = (
+    'var hq_str_fx_shkdcny="06:59:17,0.8524204479,0.8524204479,0.8524204479,0.0000000000,'
+    "0.8524204479,0.8524204479,0.8524204479,0.8524204479,港元兑人民币,0.0000,0.0000,0.0000,"
+    '此行情由新浪财经计算得出,0.0000,0.0000,,2026-12-26";'
+)
+
+
+def test_parse_sina_hkd_cny_extracts_rate_and_as_of() -> None:
+    parsed = parse_sina_hkd_cny(SINA_HKD_CNY_TEXT)
+    assert parsed == {
+        "base": "HKD",
+        "quote": "CNY",
+        "rate": 0.85242,
+        "as_of": "2026-12-26T06:59:17+08:00",
+        "source": "sina.fx_shkdcny",
+    }
+
+
+def test_parse_sina_hkd_cny_rejects_missing_or_implausible_rate() -> None:
+    assert parse_sina_hkd_cny("") is None
+    assert parse_sina_hkd_cny("var hq_str_fx_shkdcny=\"\";") is None
+    assert parse_sina_hkd_cny('var hq_str_fx_shkdcny="06:59:17,abc,1,1";') is None
+    # 越界汇率（脏数据）不采用
+    implausible = SINA_HKD_CNY_TEXT.replace("0.8524204479", "9.9999")
+    assert parse_sina_hkd_cny(implausible) is None
+
+
+def test_normalize_fx_snapshot_requires_hkd_to_cny() -> None:
+    assert normalize_fx_snapshot(None) is None
+    assert normalize_fx_snapshot({"base": "USD", "quote": "CNY", "rate": 7.1}) is None
+    assert normalize_fx_snapshot({"base": "HKD", "quote": "CNY", "rate": "bad"}) is None
+    normalized = normalize_fx_snapshot({"base": "HKD", "quote": "CNY", "rate": "0.85242"})
+    assert normalized is not None
+    assert normalized["rate"] == 0.85242
+    assert normalized["stale"] is False
+
+
+def test_resolve_fx_snapshot_prefers_fetch_then_stale_previous() -> None:
+    previous = {"base": "HKD", "quote": "CNY", "rate": 0.85, "as_of": "2026-12-20T09:30:00+08:00"}
+
+    fetched = resolve_fx_snapshot(
+        previous,
+        fetcher=lambda: {"base": "HKD", "quote": "CNY", "rate": 0.85242, "as_of": "2026-12-26T06:59:17+08:00"},
+    )
+    assert fetched is not None
+    assert fetched["rate"] == 0.85242
+    assert fetched["stale"] is False
+
+    stale = resolve_fx_snapshot(previous, fetcher=lambda: None)
+    assert stale is not None
+    assert stale["rate"] == 0.85
+    assert stale["stale"] is True
+
+    failing = resolve_fx_snapshot(previous, fetcher=lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert failing is not None
+    assert failing["stale"] is True
+
+    assert resolve_fx_snapshot(None, fetcher=lambda: None) is None
+
+
+def test_resolve_fx_snapshot_manual_override_wins_over_fetch() -> None:
+    override = resolve_fx_snapshot(
+        {"base": "HKD", "quote": "CNY", "rate": 0.85},
+        fetcher=lambda: {"base": "HKD", "quote": "CNY", "rate": 0.99},
+        override_rate=0.9,
+    )
+    assert override is not None
+    assert override["rate"] == 0.9
+    assert override["source"] == "manual"
+    assert override["stale"] is False
+
+
+def test_build_quotes_payload_writes_fx_only_when_available() -> None:
+    module = _load_build_module()
+    quotes = {"000651": {"close": 39.75, "ts": "2026-12-22 10:00"}}
+
+    without_fx = module.build_quotes_payload(quotes, "2026-12-22T10:00:00+08:00")
+    assert "fx" not in without_fx
+
+    with_fx = module.build_quotes_payload(
+        quotes,
+        "2026-12-22T10:00:00+08:00",
+        {"base": "HKD", "quote": "CNY", "rate": 0.85242, "as_of": "2026-12-26T06:59:17+08:00"},
+    )
+    assert with_fx["fx"]["rate"] == 0.85242
+    assert with_fx["quotes"]["000651"]["close"] == 39.75
+    assert extract_fx_from_quotes_payload(with_fx)["rate"] == 0.85242
+
+
+_BEIJING = timezone(timedelta(hours=8))
+
+
+def _previous_fx(fetched_at: str, *, stale: bool = False, last_attempt_at: str | None = None) -> dict:
+    return {
+        "base": "HKD",
+        "quote": "CNY",
+        "rate": 0.85242,
+        "as_of": "2026-12-26T06:59:17+08:00",
+        "source": "sina.fx_shkdcny",
+        "fetched_at": fetched_at,
+        "last_attempt_at": last_attempt_at or fetched_at,
+        "stale": stale,
+    }
+
+
+def test_resolve_fx_snapshot_reuses_fresh_snapshot_without_fetching() -> None:
+    now = datetime(2026, 12, 27, 10, 0, tzinfo=_BEIJING)
+    previous = _previous_fx("2026-12-27T01:00:00+08:00")
+    calls: list[int] = []
+
+    def fetcher() -> dict:
+        calls.append(1)
+        return {"base": "HKD", "quote": "CNY", "rate": 0.99}
+
+    resolved = resolve_fx_snapshot(
+        previous,
+        fetcher=fetcher,
+        now=now,
+        refresh_interval_minutes=720,
+        retry_interval_minutes=15,
+    )
+
+    assert calls == []  # TTL 内不发请求
+    assert resolved is not None
+    assert resolved["rate"] == 0.85242
+    assert resolved["stale"] is False
+
+
+def test_resolve_fx_snapshot_refetches_after_ttl_expires() -> None:
+    now = datetime(2026, 12, 27, 20, 0, tzinfo=_BEIJING)
+    previous = _previous_fx("2026-12-27T01:00:00+08:00")  # 19 小时前 > 12h
+    calls: list[int] = []
+
+    def fetcher() -> dict:
+        calls.append(1)
+        return {"base": "HKD", "quote": "CNY", "rate": 0.86, "as_of": "2026-12-27T16:00:00+08:00"}
+
+    resolved = resolve_fx_snapshot(
+        previous,
+        fetcher=fetcher,
+        now=now,
+        refresh_interval_minutes=720,
+        retry_interval_minutes=15,
+    )
+
+    assert calls == [1]
+    assert resolved is not None
+    assert resolved["rate"] == 0.86
+    assert resolved["fetched_at"] == now.isoformat(timespec="seconds")
+    assert resolved["last_attempt_at"] == now.isoformat(timespec="seconds")
+
+
+def test_resolve_fx_snapshot_throttles_retry_after_failure() -> None:
+    now = datetime(2026, 12, 27, 10, 0, tzinfo=_BEIJING)
+    previous = _previous_fx("2026-12-25T16:00:00+08:00", stale=True, last_attempt_at="2026-12-27T09:50:00+08:00")
+    calls: list[int] = []
+
+    def fetcher() -> None:
+        calls.append(1)
+        return None
+
+    throttled = resolve_fx_snapshot(
+        previous,
+        fetcher=fetcher,
+        now=now,
+        refresh_interval_minutes=720,
+        retry_interval_minutes=15,
+    )
+    assert calls == []  # 距上次失败尝试仅 10 分钟，不重试
+    assert throttled is not None
+    assert throttled["stale"] is True
+
+    # 超过重试间隔后再试一次
+    retried = resolve_fx_snapshot(
+        previous,
+        fetcher=fetcher,
+        now=datetime(2026, 12, 27, 10, 20, tzinfo=_BEIJING),
+        refresh_interval_minutes=720,
+        retry_interval_minutes=15,
+    )
+    assert calls == [1]
+    assert retried is not None
+    assert retried["stale"] is True
+    assert retried["last_attempt_at"] == "2026-12-27T10:20:00+08:00"
+
+
+def test_resolve_fx_snapshot_force_refetches_fresh_snapshot() -> None:
+    now = datetime(2026, 12, 27, 10, 0, tzinfo=_BEIJING)
+    previous = _previous_fx("2026-12-27T09:59:00+08:00")
+    calls: list[int] = []
+
+    def fetcher() -> dict:
+        calls.append(1)
+        return {"base": "HKD", "quote": "CNY", "rate": 0.87}
+
+    resolved = resolve_fx_snapshot(
+        previous,
+        fetcher=fetcher,
+        now=now,
+        force=True,
+        refresh_interval_minutes=720,
+        retry_interval_minutes=15,
+    )
+
+    assert calls == [1]
+    assert resolved is not None
+    assert resolved["rate"] == 0.87

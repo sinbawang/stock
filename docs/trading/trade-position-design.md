@@ -238,6 +238,10 @@ aggregateSymbol(symbolTrades, { maxTotal, currentPrice, now }):
   仅保留净持仓 >0，按最新市值降序。
 - 卡片列：股票(name+代码) / 持仓数量 / 持仓上限 / 持仓比例 / 成本 / 现价 / 最新市值 /
   币种 / 盈亏 / 盈亏率；盈亏红正绿负、超比例红标。
+- 港股折算：卡片「最新市值」「盈亏」取 `quotes.json` 顶层 `fx` 快照（HKD→CNY，发布包
+  构建期抓取；TTL 内复用上一版，盘中 1m/5m/30m 高频构建不重复请求）折算为人民币展示
+  （`¥` 前缀），排序按折算后市值；成本/现价仍为港币。缺汇率快照时回退港币原值，
+  页脚提示汇率缺失/沿用上次汇率（`stale`）。
 - 点击卡片 `navigateTo` 个股 `positionManager`，带 `symbol/market/name/currentPrice`。
 
 ### 7.2 `pages/positionManager/index`

@@ -41,6 +41,12 @@ from chanlun.segment import (
     is_theory_confirmed_stop_reason,
     summarize_stop_reason_outcome,
 )
+from fx_rate import (
+    extract_fx_from_quotes_payload,
+    fetch_hkd_cny_rate,
+    normalize_fx_snapshot,
+    resolve_fx_snapshot,
+)
 from storage_layout import REPORTS_DIR, REPORTS_META_DIR, canonical_symbol, holdings_file, now_iso
 
 
@@ -136,6 +142,17 @@ def parse_args() -> argparse.Namespace:
         action=argparse.BooleanOptionalAction,
         default=DEFAULT_STRICT_SEGMENT_RULES,
         help="Enable strict segment rules when deriving publish chart segments.",
+    )
+    parser.add_argument(
+        "--fx-rate",
+        type=float,
+        default=None,
+        help="手动指定 HKD→CNY 汇率（1 HKD = rate CNY），默认抓取新浪财经最新汇率。",
+    )
+    parser.add_argument(
+        "--refresh-fx",
+        action="store_true",
+        help="忽略汇率 TTL 缓存，强制重新抓取 HKD→CNY 汇率（默认 TTL 内直接复用上一版 quotes.json 的 fx）。",
     )
     return parser.parse_args()
 
@@ -2594,13 +2611,19 @@ def build_quote_from_chart_payload(payload: dict[str, Any] | None) -> dict[str, 
 def build_quotes_payload(
     quotes_by_symbol: dict[str, dict[str, Any]],
     generated_at: str,
+    fx: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "schema_version": "v1",
         "generated_at": generated_at,
         "source": "stocks/*/charts/1m.json",
         "quotes": {symbol: quotes_by_symbol[symbol] for symbol in sorted(quotes_by_symbol)},
     }
+    # 港股折算人民币用的 HKD→CNY 汇率快照；汇率缺失时不写 fx 字段，小程序按港币原币展示。
+    fx_snapshot = normalize_fx_snapshot(fx)
+    if fx_snapshot is not None:
+        payload["fx"] = fx_snapshot
+    return payload
 
 
 def copy_chart_assets(
@@ -2713,6 +2736,7 @@ def collect_bundle_integrity(bundle_dir: Path) -> dict[str, Any]:
         "a_share_group_present": (bundle_dir / "groups" / "a_share.json").exists(),
         "h_share_group_present": (bundle_dir / "groups" / "h_share.json").exists(),
         "alerts_present": (bundle_dir / "alerts" / "missing_artifacts.json").exists(),
+        "fx_present": extract_fx_from_quotes_payload(read_json_if_exists(bundle_dir / "quotes.json")) is not None,
         "stock_dir_count": len(stock_dirs),
         "summary_json_count": sum(1 for stock_dir in stock_dirs if (stock_dir / "summary.json").exists()),
         "detail_json_count": sum(1 for stock_dir in stock_dirs if (stock_dir / "detail.json").exists()),
@@ -2732,6 +2756,7 @@ def generate_bundle(
     skip_regenerate_context: bool = False,
     skip_gen_fund_context: bool = False,
     failed_symbols: set[str] | None = None,
+    fx_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     stamp = snapshot_stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
     latest_dir = publish_root / "latest"
@@ -2740,6 +2765,9 @@ def generate_bundle(
     meta_dir = reports_root / "_meta"
     holdings = load_holdings(holdings_path)
     previous_stock_payloads = load_previous_publish_stock_payloads(latest_dir)
+    # 汇率快照：调用方传入优先；否则沿用上一版 quotes.json 的 fx，避免离线重建丢掉汇率。
+    previous_quotes_payload = read_json_if_exists(latest_dir / "quotes.json")
+    resolved_fx = normalize_fx_snapshot(fx_snapshot) or extract_fx_from_quotes_payload(previous_quotes_payload)
     group_payloads = load_group_payloads(meta_dir)
     group_item_map = collect_group_item_map(group_payloads)
 
@@ -2804,7 +2832,7 @@ def generate_bundle(
         portfolio_payload = build_portfolio_group(summary_payloads, group_item_map)
         generated_at = now_iso()
         index_payload = build_index_payload(summary_payloads, generated_at)
-        quotes_payload = build_quotes_payload(quotes_by_symbol, generated_at)
+        quotes_payload = build_quotes_payload(quotes_by_symbol, generated_at, resolved_fx)
         missing_payload = build_missing_artifacts_payload(
             alerts=missing_alerts,
             expected_tech_timeframes=expected_tech_timeframes,
@@ -2849,6 +2877,20 @@ def generate_bundle(
     }
 
 
+def resolve_publish_fx_snapshot(
+    publish_root: Path,
+    override_rate: float | None = None,
+    *,
+    force: bool = False,
+) -> dict[str, Any] | None:
+    """构建期汇率解析：手动覆盖 > TTL 内复用上一版 quotes.json > 实时抓取 > 上一版(stale)。
+
+    盘中 1m/5m/30m 高频构建默认不发请求，只有跨过 TTL 或 ``force=True`` 才真正抓取。
+    """
+    previous_fx = extract_fx_from_quotes_payload(read_json_if_exists(publish_root / "latest" / "quotes.json"))
+    return resolve_fx_snapshot(previous_fx, fetcher=fetch_hkd_cny_rate, override_rate=override_rate, force=force)
+
+
 def main() -> None:
     global ACTIVE_SEGMENT_BOOTSTRAP_MODE
     global ACTIVE_STRICT_SEGMENT_RULES
@@ -2856,6 +2898,11 @@ def main() -> None:
     args = parse_args()
     ACTIVE_SEGMENT_BOOTSTRAP_MODE = str(args.segment_bootstrap_mode)
     ACTIVE_STRICT_SEGMENT_RULES = bool(args.strict_segment_rules)
+    fx_snapshot = resolve_publish_fx_snapshot(
+        Path(args.publish_root),
+        override_rate=args.fx_rate,
+        force=bool(args.refresh_fx),
+    )
     outputs = generate_bundle(
         holdings_path=Path(args.holdings_file),
         reports_root=Path(args.reports_root),
@@ -2868,7 +2915,9 @@ def main() -> None:
         skip_regenerate_context=args.skip_regenerate_context,
         skip_gen_fund_context=args.skip_gen_fund_context,
         failed_symbols=set(args.failed_symbols or []),
+        fx_snapshot=fx_snapshot,
     )
+    print(f"fx= {fx_snapshot}")
     print(f"latest= {outputs['latest']}")
     print(f"missing_artifact_alert_count= {outputs['missing_artifact_alert_count']}")
     print(f"missing_artifact_alert_path= {outputs['missing_artifact_alert_path']}")
