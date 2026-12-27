@@ -188,7 +188,7 @@ def test_run_technical_refresh_passes_parallelism_to_batch_prepare(monkeypatch, 
             timeframe_diagnostics=[{"symbol": "03690", "timeframe": "5m", "last_bar_ts": "2026-08-17 10:05"}],
         )
 
-    def fake_publish_build_and_upload(args):
+    def fake_publish_build_and_upload(args, run_logger=None):
         captured["upload_include_stock_meta"] = args.upload_include_stock_meta
         captured["upload_include_index_groups"] = args.upload_include_index_groups
         return {
@@ -273,7 +273,7 @@ def test_run_technical_refresh_honors_explicit_structure_image_export(monkeypatc
     monkeypatch.setattr(
         module,
         "_publish_build_and_upload",
-        lambda args: {
+        lambda args, run_logger=None: {
             "publish_root": args.publish_root,
             "latest_dir": "latest",
             "cloud_prefix": args.cloud_prefix,
@@ -303,7 +303,7 @@ def test_run_publish_refresh_keeps_full_path_when_primary_timeframe_requested(mo
         captured["tech_timeframes"] = args.tech_timeframes
         return {"generated_count": 1}
 
-    def fake_publish_build_and_upload(args):
+    def fake_publish_build_and_upload(args, run_logger=None):
         return {"publish_root": args.publish_root, "latest_dir": "latest", "cloud_prefix": args.cloud_prefix, "published_timeframes": None}
 
     monkeypatch.setattr(module, "regenerate_holdings", fake_regenerate_holdings)
@@ -331,7 +331,7 @@ def test_run_publish_refresh_expands_day_request_to_lower_timeframes(monkeypatch
         captured["tech_timeframes"] = args.tech_timeframes
         return {"generated_count": 1}
 
-    def fake_publish_build_and_upload(args):
+    def fake_publish_build_and_upload(args, run_logger=None):
         return {
             "publish_root": args.publish_root,
             "latest_dir": "latest",
@@ -369,7 +369,7 @@ def test_run_publish_refresh_restores_kline_cache_before_regenerate(monkeypatch)
     monkeypatch.setattr(
         module,
         "_publish_build_and_upload",
-        lambda args: {
+        lambda args, run_logger=None: {
             "publish_root": args.publish_root,
             "latest_dir": "latest",
             "cloud_prefix": args.cloud_prefix,
@@ -402,7 +402,7 @@ def test_run_publish_refresh_survives_kline_cache_restore_failure(monkeypatch) -
     monkeypatch.setattr(
         module,
         "_publish_build_and_upload",
-        lambda args: {
+        lambda args, run_logger=None: {
             "publish_root": args.publish_root,
             "latest_dir": "latest",
             "cloud_prefix": args.cloud_prefix,

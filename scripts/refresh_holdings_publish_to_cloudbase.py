@@ -667,6 +667,7 @@ def rebuild_publish_bundle(
     args: argparse.Namespace,
     regeneration_summary: dict[str, object] | None = None,
     publish_failures: list[dict[str, object]] | None = None,
+    run_logger: object | None = None,
 ) -> dict[str, object]:
     failed_symbols = {
         str(item.get("symbol") or "")
@@ -674,13 +675,31 @@ def rebuild_publish_bundle(
         if isinstance(item, dict) and str(item.get("symbol") or "").strip()
     }
     try:
-        fx_snapshot = resolve_publish_fx_snapshot(Path(args.publish_root))
+        fx_diagnostics: list[str] = []
+        fx_snapshot = resolve_publish_fx_snapshot(Path(args.publish_root), diagnostics=fx_diagnostics)
         print(
             f"fx HKD->CNY rate= {(fx_snapshot or {}).get('rate')} "
             f"stale= {(fx_snapshot or {}).get('stale')} as_of= {(fx_snapshot or {}).get('as_of')} "
-            f"fetched_at= {(fx_snapshot or {}).get('fetched_at')}",
+            f"fetched_at= {(fx_snapshot or {}).get('fetched_at')} "
+            f"source= {(fx_snapshot or {}).get('source')} diagnostics= {fx_diagnostics}",
             flush=True,
         )
+        if run_logger is not None:
+            run_logger.info(
+                f"fx HKD->CNY resolved rate={(fx_snapshot or {}).get('rate')}",
+                extra={
+                    "extra": {
+                        "event": "fx_resolved",
+                        "has_fx": fx_snapshot is not None,
+                        "rate": (fx_snapshot or {}).get("rate"),
+                        "source": (fx_snapshot or {}).get("source"),
+                        "as_of": (fx_snapshot or {}).get("as_of"),
+                        "fetched_at": (fx_snapshot or {}).get("fetched_at"),
+                        "stale": (fx_snapshot or {}).get("stale"),
+                        "diagnostics": fx_diagnostics,
+                    }
+                },
+            )
         outputs = build_publish_bundle(
             holdings_path=Path(args.holdings_file),
             reports_root=Path(args.reports_root),
@@ -1158,7 +1177,7 @@ def main() -> None:
     latest_dir = Path(args.publish_root) / "latest"
     if not args.skip_build:
         started_build = time.perf_counter()
-        build_summary = rebuild_publish_bundle(args, regeneration_summary, publish_failures)
+        build_summary = rebuild_publish_bundle(args, regeneration_summary, publish_failures, run_logger=logger)
         latest_dir = Path(str(build_summary["latest"]))
         stage_seconds["build_seconds"] = time.perf_counter() - started_build
         print(f"timing build_seconds={stage_seconds['build_seconds']:.2f}", flush=True)

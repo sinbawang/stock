@@ -438,13 +438,14 @@ def _build_publish_namespace(
     )
 
 
-def _publish_build_and_upload(args: Namespace) -> dict[str, Any]:
+def _publish_build_and_upload(args: Namespace, run_logger: Any | None = None) -> dict[str, Any]:
     latest_dir = Path(args.publish_root) / "latest"
     build_summary: dict[str, Any] | None = None
     if not args.skip_build:
         build_summary = rebuild_publish_bundle(
             args,
             regeneration_summary=getattr(args, "regeneration_summary", None),
+            run_logger=run_logger,
         )
         latest_dir = Path(str(build_summary["latest"]))
     if not args.skip_upload:
@@ -565,7 +566,7 @@ def _run_publish_refresh(
     compute_sector_strength(args)
     stage_seconds["sector_strength_seconds"] = round(time.perf_counter() - sector_started, 2)
     publish_started = time.perf_counter()
-    result = _publish_build_and_upload(args)
+    result = _publish_build_and_upload(args, run_logger=run_logger)
     stage_seconds["build_upload_seconds"] = round(time.perf_counter() - publish_started, 2)
     stage_seconds["total_seconds"] = round(time.perf_counter() - total_started, 2)
     print(
@@ -656,7 +657,7 @@ def _run_technical_refresh(
         )
         publish_args.regeneration_summary = failure_summary
         publish_started = time.perf_counter()
-        publish_result = _publish_build_and_upload(publish_args)
+        publish_result = _publish_build_and_upload(publish_args, run_logger=run_logger)
         stage_seconds["build_upload_seconds"] = round(time.perf_counter() - publish_started, 2)
     stage_seconds["total_seconds"] = round(time.perf_counter() - total_started, 2)
     print(

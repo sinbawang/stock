@@ -1,7 +1,8 @@
 """HKD→CNY 汇率快照：供小程序「仓位」页把港股市值/盈亏折算成人民币。
 
 口径：
-- 数据源为新浪财经外汇牌价 ``fx_shkdcny``（港元兑人民币，1 HKD = rate CNY）。
+- 数据源先新浪财经外汇牌价 ``fx_shkdcny``（港元兑人民币，1 HKD = rate CNY）；
+  失败时回退中国外汇交易中心（CFETS）人民币汇率中间价 ``ccpr.json``。
 - 只在发布包构建期抓取，写入 ``quotes.json`` 的 ``fx`` 字段；小程序不做实时抓取。
 - 汇率日级变化极小，盘中 1m/5m/30m 高频构建不重复抓取：沿用上一版发布包里的
   ``fetched_at``，TTL（默认 12 小时，``SIGNAL_FX_REFRESH_INTERVAL_MINUTES``）内直接复用；
@@ -18,8 +19,10 @@ from typing import Any, Callable
 
 import requests
 
-SINA_HKD_CNY_URL = "https://hq.sinajs.cn/list/fx_shkdcny"
+SINA_HKD_CNY_URL = "https://hq.sinajs.cn/list=fx_shkdcny"
 SINA_HKD_CNY_SOURCE = "sina.fx_shkdcny"
+CFETS_CCPR_URL = "https://www.chinamoney.com.cn/r/cms/www/chinamoney/data/fx/ccpr.json"
+CFETS_HKD_CNY_SOURCE = "cfets.ccpr"
 MANUAL_FX_SOURCE = "manual"
 DEFAULT_TIMEOUT_SECONDS = 8.0
 # 汇率复用 TTL：默认 12 小时（盘中高频构建只在跨过 TTL 后抓一次，约每天 1~2 次）。
@@ -108,6 +111,47 @@ def parse_sina_hkd_cny(text: str) -> dict[str, Any] | None:
     }
 
 
+def parse_cfets_hkd_cny(payload: Any) -> dict[str, Any] | None:
+    """解析 CFETS 人民币汇率中间价（``ccpr.json``）里的港元/人民币记录。"""
+    if not isinstance(payload, dict):
+        return None
+    records = payload.get("records")
+    if not isinstance(records, list):
+        return None
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    as_of: str | None = None
+    last_date = str(data.get("lastDate") or "").strip()
+    if last_date:
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                parsed = datetime.strptime(last_date, fmt)
+            except ValueError:
+                continue
+            as_of = parsed.replace(tzinfo=_BEIJING_TZ).isoformat(timespec="seconds")
+            break
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        name_en = str(record.get("vrtEName") or "").upper()
+        name_cn = str(record.get("vrtName") or "")
+        if name_en != "HKD/CNY" and "港元" not in name_cn:
+            continue
+        try:
+            rate = float(record.get("price"))
+        except (TypeError, ValueError):
+            return None
+        if not _is_plausible_rate(rate):
+            return None
+        return {
+            "base": "HKD",
+            "quote": "CNY",
+            "rate": round(rate, 6),
+            "as_of": as_of,
+            "source": CFETS_HKD_CNY_SOURCE,
+        }
+    return None
+
+
 def normalize_fx_snapshot(snapshot: Any) -> dict[str, Any] | None:
     """校验并规范化 fx 快照；非法/缺失返回 ``None``。"""
     if not isinstance(snapshot, dict):
@@ -140,26 +184,66 @@ def extract_fx_from_quotes_payload(payload: Any) -> dict[str, Any] | None:
     return normalize_fx_snapshot(payload.get("fx"))
 
 
+def fetch_sina_hkd_cny_rate(timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict[str, Any] | None:
+    """新浪财经外汇牌价（盘中定价）。"""
+    response = requests.get(
+        SINA_HKD_CNY_URL,
+        timeout=timeout,
+        headers={
+            "User-Agent": "Mozilla/5.0",
+            "Referer": "https://finance.sina.com.cn",
+        },
+    )
+    response.raise_for_status()
+    response.encoding = "gbk"
+    return parse_sina_hkd_cny(response.text)
+
+
+def fetch_cfets_hkd_cny_rate(timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict[str, Any] | None:
+    """中国外汇交易中心人民币汇率中间价（官方日级中间价，兼容器出网）。"""
+    response = requests.get(
+        CFETS_CCPR_URL,
+        timeout=timeout,
+        headers={
+            "User-Agent": "Mozilla/5.0",
+            "Referer": "https://www.chinamoney.com.cn/",
+        },
+    )
+    response.raise_for_status()
+    return parse_cfets_hkd_cny(response.json())
+
+
+DEFAULT_FX_FETCHERS: tuple[tuple[str, Callable[..., dict[str, Any] | None]], ...] = (
+    ("sina", fetch_sina_hkd_cny_rate),
+    ("cfets", fetch_cfets_hkd_cny_rate),
+)
+
+
+def fetch_hkd_cny_rate_detailed(
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    fetchers: tuple[tuple[str, Callable[..., dict[str, Any] | None]], ...] | None = None,
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """按源依次抓取；返回 ``(snapshot, errors)``，全部失败时 snapshot 为 ``None``。"""
+    errors: list[str] = []
+    for name, fetcher in fetchers or DEFAULT_FX_FETCHERS:
+        try:
+            raw = fetcher(timeout)
+        except Exception as exc:  # noqa: BLE001 - 单个数据源失败继续尝试下一个
+            errors.append(f"{name}: {type(exc).__name__}: {exc}")
+            continue
+        snapshot = normalize_fx_snapshot(raw)
+        if snapshot is None:
+            errors.append(f"{name}: empty_or_invalid")
+            continue
+        snapshot["fetched_at"] = snapshot.get("fetched_at") or now_iso()
+        snapshot["stale"] = False
+        return snapshot, errors
+    return None, errors
+
+
 def fetch_hkd_cny_rate(timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict[str, Any] | None:
     """抓取最新港元兑人民币汇率；任何失败都返回 ``None``（由调用方决定回退）。"""
-    try:
-        response = requests.get(
-            SINA_HKD_CNY_URL,
-            timeout=timeout,
-            headers={
-                "User-Agent": "Mozilla/5.0",
-                "Referer": "https://finance.sina.com.cn",
-            },
-        )
-        response.raise_for_status()
-    except Exception:  # noqa: BLE001 - 抓取失败由调用方回退，不阻断发布包构建
-        return None
-    response.encoding = "gbk"
-    snapshot = parse_sina_hkd_cny(response.text)
-    if snapshot is None:
-        return None
-    snapshot["fetched_at"] = now_iso()
-    snapshot["stale"] = False
+    snapshot, _errors = fetch_hkd_cny_rate_detailed(timeout=timeout)
     return snapshot
 
 

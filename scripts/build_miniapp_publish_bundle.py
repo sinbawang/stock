@@ -43,7 +43,7 @@ from chanlun.segment import (
 )
 from fx_rate import (
     extract_fx_from_quotes_payload,
-    fetch_hkd_cny_rate,
+    fetch_hkd_cny_rate_detailed,
     normalize_fx_snapshot,
     resolve_fx_snapshot,
 )
@@ -2882,13 +2882,26 @@ def resolve_publish_fx_snapshot(
     override_rate: float | None = None,
     *,
     force: bool = False,
+    diagnostics: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """构建期汇率解析：手动覆盖 > TTL 内复用上一版 quotes.json > 实时抓取 > 上一版(stale)。
 
     盘中 1m/5m/30m 高频构建默认不发请求，只有跨过 TTL 或 ``force=True`` 才真正抓取。
     """
     previous_fx = extract_fx_from_quotes_payload(read_json_if_exists(publish_root / "latest" / "quotes.json"))
-    return resolve_fx_snapshot(previous_fx, fetcher=fetch_hkd_cny_rate, override_rate=override_rate, force=force)
+    fetch_errors: list[str] = []
+
+    def _fetcher() -> dict[str, Any] | None:
+        snapshot, errors = fetch_hkd_cny_rate_detailed()
+        fetch_errors.extend(errors)
+        return snapshot
+
+    snapshot = resolve_fx_snapshot(previous_fx, fetcher=_fetcher, override_rate=override_rate, force=force)
+    if diagnostics is not None:
+        diagnostics.extend(fetch_errors)
+        if snapshot is None:
+            diagnostics.append("fx_unavailable")
+    return snapshot
 
 
 def main() -> None:
@@ -2898,10 +2911,12 @@ def main() -> None:
     args = parse_args()
     ACTIVE_SEGMENT_BOOTSTRAP_MODE = str(args.segment_bootstrap_mode)
     ACTIVE_STRICT_SEGMENT_RULES = bool(args.strict_segment_rules)
+    fx_diagnostics: list[str] = []
     fx_snapshot = resolve_publish_fx_snapshot(
         Path(args.publish_root),
         override_rate=args.fx_rate,
         force=bool(args.refresh_fx),
+        diagnostics=fx_diagnostics,
     )
     outputs = generate_bundle(
         holdings_path=Path(args.holdings_file),
@@ -2918,6 +2933,8 @@ def main() -> None:
         fx_snapshot=fx_snapshot,
     )
     print(f"fx= {fx_snapshot}")
+    if fx_diagnostics:
+        print(f"fx_diagnostics= {fx_diagnostics}")
     print(f"latest= {outputs['latest']}")
     print(f"missing_artifact_alert_count= {outputs['missing_artifact_alert_count']}")
     print(f"missing_artifact_alert_path= {outputs['missing_artifact_alert_path']}")

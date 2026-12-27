@@ -7,7 +7,9 @@ import sys
 
 from fx_rate import (
     extract_fx_from_quotes_payload,
+    fetch_hkd_cny_rate_detailed,
     normalize_fx_snapshot,
+    parse_cfets_hkd_cny,
     parse_sina_hkd_cny,
     resolve_fx_snapshot,
 )
@@ -237,3 +239,66 @@ def test_resolve_fx_snapshot_force_refetches_fresh_snapshot() -> None:
     assert calls == [1]
     assert resolved is not None
     assert resolved["rate"] == 0.87
+
+
+CFETS_CCPR_PAYLOAD = {
+    "head": {"version": "2.0", "rep_code": "200"},
+    "data": {"lastDate": "2026-12-25 9:15"},
+    "records": [
+        {"vrtEName": "USD/CNY", "vrtName": "美元/人民币", "price": "6.7004"},
+        {"vrtEName": "HKD/CNY", "vrtName": "港元/人民币", "price": "0.85483"},
+    ],
+}
+
+
+def test_parse_cfets_hkd_cny_extracts_mid_rate_and_as_of() -> None:
+    parsed = parse_cfets_hkd_cny(CFETS_CCPR_PAYLOAD)
+    assert parsed == {
+        "base": "HKD",
+        "quote": "CNY",
+        "rate": 0.85483,
+        "as_of": "2026-12-25T09:15:00+08:00",
+        "source": "cfets.ccpr",
+    }
+
+
+def test_parse_cfets_hkd_cny_rejects_missing_or_empty_payload() -> None:
+    assert parse_cfets_hkd_cny(None) is None
+    assert parse_cfets_hkd_cny({"records": []}) is None
+    assert parse_cfets_hkd_cny({"data": {}, "records": [{"vrtEName": "USD/CNY", "price": "6.7"}]}) is None
+    assert parse_cfets_hkd_cny({"records": [{"vrtEName": "HKD/CNY", "price": "bad"}]}) is None
+
+
+def test_fetch_hkd_cny_rate_detailed_falls_back_to_second_source() -> None:
+    calls: list[str] = []
+
+    def failing_sina(timeout: float) -> dict | None:
+        calls.append("sina")
+        raise RuntimeError("403")
+
+    def ok_cfets(timeout: float) -> dict | None:
+        calls.append("cfets")
+        return parse_cfets_hkd_cny(CFETS_CCPR_PAYLOAD)
+
+    snapshot, errors = fetch_hkd_cny_rate_detailed(
+        fetchers=(("sina", failing_sina), ("cfets", ok_cfets)),  # type: ignore[arg-type]
+    )
+
+    assert calls == ["sina", "cfets"]
+    assert snapshot is not None
+    assert snapshot["rate"] == 0.85483
+    assert snapshot["source"] == "cfets.ccpr"
+    assert snapshot["stale"] is False
+    assert snapshot["fetched_at"]
+    assert errors and errors[0].startswith("sina: RuntimeError: 403")
+
+
+def test_fetch_hkd_cny_rate_detailed_reports_all_failures() -> None:
+    def bad_source(timeout: float) -> None:
+        return None
+
+    snapshot, errors = fetch_hkd_cny_rate_detailed(
+        fetchers=(("sina", bad_source), ("cfets", bad_source)),  # type: ignore[arg-type]
+    )
+    assert snapshot is None
+    assert errors == ["sina: empty_or_invalid", "cfets: empty_or_invalid"]
