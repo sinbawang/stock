@@ -25,6 +25,8 @@
 | 6 | 页面 | 保留 `pages/signalConfirmation` 路径，标题/入口改为「信号质量」，Tab 切换不重新请求。 |
 | 7 | 止盈结算 | 新增 `take_profit` 出场候选；止盈百分比 = `max(本周期ATR × 周期对应ATR倍数, 对应周期最低止盈百分比)`，例如 1m = `max(5ATR, 1%)`；目标价的首次触及按盘中 `high/low` 判定，早于其他了结事件时按目标价结算为 `win`。 |
 | 8 | 止损结算 | 新增 `stop_loss` 风险退出候选（**价格止损**，与 `invalidated` 结构止损区分）：`sl_pct = clamp(本周期ATR% × 周期ATR倍数, 周期最低止损%, 周期最高止损%)`；有效止损价取「ATR 止损价」与「结构失效参考位」中更靠近入场价者；盘中 `high/low` 首次触及按止损价结算为 `loss`。`stop_loss` **不是生命周期状态、不是新买卖点**，不改写 `state`，不计入确认率与信号总数。 |
+| 9 | 指数排除 | 指数标的（`HSTECH` / `999999` 及别名，见 `INDEX_SYMBOLS`）只做大盘建议，**不进入 `analyze` / `listSignals` 统计口径**（汇总、趋势、分组、明细均排除）；底层 `signal_state` 可保留备查。 |
+| 10 | 回填事件 | `take_profit_backfill` 只是快照补全事件，**必须并入已有生命周期投影**；无生命周期行时不得创建独立 `state=null` 行（命中不了则跳过投影，并由 `pruneOrphanBackfillEvents` 清理孤儿事件）。 |
 
 ---
 
@@ -614,6 +616,7 @@ python scripts/audit_signal_history.py \
 4. `diagnose` 检查 `settle_version_missing=0`、`settle_status_counts` 合理，并核对 `stopLossAtrFallback` / `stopLossGapThrough` / `mfeMaeMissing`。
 5. 发布小程序。
 6. 旧 `tech.json` 缺六字段/`last_bar_*`/止损字段的，重跑 EOD / 技术刷新 → 重新同步 → `rebuildStates` → `settleStates`。
+7. 2026-12-27 清理：重新上传 `take_profit_backfill` 事件使其按 merge-only 规则并入 canonical 行；`pruneNullStates` 删除历史 `state=null` 孤儿投影；`pruneOrphanBackfillEvents` 删除无法命中的回填事件；最后 `settleStates` 重算受影响分组。
 
 建议索引（控制台手动创建）：
 
