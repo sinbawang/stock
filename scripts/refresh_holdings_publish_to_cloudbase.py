@@ -679,6 +679,8 @@ def rebuild_publish_bundle(
         fx_snapshot = resolve_publish_fx_snapshot(Path(args.publish_root), diagnostics=fx_diagnostics)
         print(
             f"fx HKD->CNY rate= {(fx_snapshot or {}).get('rate')} "
+            f"base_rate= {(fx_snapshot or {}).get('base_rate')} "
+            f"spread_bps= {(fx_snapshot or {}).get('spread_bps')} "
             f"stale= {(fx_snapshot or {}).get('stale')} as_of= {(fx_snapshot or {}).get('as_of')} "
             f"fetched_at= {(fx_snapshot or {}).get('fetched_at')} "
             f"source= {(fx_snapshot or {}).get('source')} diagnostics= {fx_diagnostics}",
@@ -692,6 +694,8 @@ def rebuild_publish_bundle(
                         "event": "fx_resolved",
                         "has_fx": fx_snapshot is not None,
                         "rate": (fx_snapshot or {}).get("rate"),
+                        "base_rate": (fx_snapshot or {}).get("base_rate"),
+                        "spread_bps": (fx_snapshot or {}).get("spread_bps"),
                         "source": (fx_snapshot or {}).get("source"),
                         "as_of": (fx_snapshot or {}).get("as_of"),
                         "fetched_at": (fx_snapshot or {}).get("fetched_at"),

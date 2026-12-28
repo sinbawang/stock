@@ -326,3 +326,67 @@ def test_fetch_hkd_cny_rate_detailed_reports_all_failures() -> None:
     )
     assert snapshot is None
     assert errors == ["sina: empty_or_invalid", "cfets: empty_or_invalid"]
+
+
+def test_resolve_fx_snapshot_applies_spread_bps_on_fetch(monkeypatch) -> None:
+    monkeypatch.delenv("SIGNAL_FX_SPREAD_BPS", raising=False)
+    now = datetime(2026, 12, 28, 9, 30, tzinfo=_BEIJING)
+
+    def fetcher() -> dict:
+        return {"base": "HKD", "quote": "CNY", "rate": 0.85483, "as_of": "2026-12-28T09:15:00+08:00"}
+
+    resolved = resolve_fx_snapshot(None, fetcher=fetcher, now=now, spread_bps=16)
+
+    assert resolved is not None
+    assert resolved["base_rate"] == 0.85483
+    assert resolved["spread_bps"] == 16
+    assert resolved["rate"] == 0.856198  # 0.85483 * 1.0016
+
+
+def test_resolve_fx_snapshot_reuse_applies_spread_without_double_counting(monkeypatch) -> None:
+    monkeypatch.delenv("SIGNAL_FX_SPREAD_BPS", raising=False)
+    now = datetime(2026, 12, 28, 10, 0, tzinfo=_BEIJING)
+    previous = _previous_fx("2026-12-28T09:30:00+08:00")
+    previous["base_rate"] = 0.85483
+    previous["spread_bps"] = 0
+    calls: list[int] = []
+
+    def fetcher() -> None:
+        calls.append(1)
+        return None
+
+    first = resolve_fx_snapshot(previous, fetcher=fetcher, now=now, spread_bps=16)
+    assert calls == []  # TTL 内复用，不重抓
+    assert first is not None
+    assert first["rate"] == 0.856198
+    assert first["base_rate"] == 0.85483
+
+    second = resolve_fx_snapshot(first, fetcher=fetcher, now=now, spread_bps=16)
+    assert second is not None
+    assert second["rate"] == 0.856198  # 不会二次加点
+
+    # 把点差改回 0 能从 base_rate 还原
+    third = resolve_fx_snapshot(first, fetcher=fetcher, now=now, spread_bps=0)
+    assert third is not None
+    assert third["rate"] == 0.85483
+
+
+def test_resolve_fx_snapshot_reads_spread_from_env(monkeypatch) -> None:
+    monkeypatch.setenv("SIGNAL_FX_SPREAD_BPS", "16")
+    now = datetime(2026, 12, 28, 9, 30, tzinfo=_BEIJING)
+
+    def fetcher() -> dict:
+        return {"base": "HKD", "quote": "CNY", "rate": 0.85483}
+
+    resolved = resolve_fx_snapshot(None, fetcher=fetcher, now=now)
+    assert resolved is not None
+    assert resolved["spread_bps"] == 16
+    assert resolved["rate"] == 0.856198
+
+
+def test_resolve_fx_snapshot_manual_override_bypasses_spread() -> None:
+    now = datetime(2026, 12, 28, 9, 30, tzinfo=_BEIJING)
+    resolved = resolve_fx_snapshot(None, override_rate=0.86, now=now, spread_bps=16)
+    assert resolved is not None
+    assert resolved["rate"] == 0.86
+    assert resolved["spread_bps"] == 0

@@ -154,6 +154,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="忽略汇率 TTL 缓存，强制重新抓取 HKD→CNY 汇率（默认 TTL 内直接复用上一版 quotes.json 的 fx）。",
     )
+    parser.add_argument(
+        "--fx-spread-bps",
+        type=float,
+        default=None,
+        help="参考点差（基点）：最终折算率 = 中间价 × (1 + bps/10000)，默认取 SIGNAL_FX_SPREAD_BPS 或 0。",
+    )
     return parser.parse_args()
 
 
@@ -2882,6 +2888,7 @@ def resolve_publish_fx_snapshot(
     override_rate: float | None = None,
     *,
     force: bool = False,
+    spread_bps: float | None = None,
     diagnostics: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """构建期汇率解析：手动覆盖 > TTL 内复用上一版 quotes.json > 实时抓取 > 上一版(stale)。
@@ -2896,7 +2903,13 @@ def resolve_publish_fx_snapshot(
         fetch_errors.extend(errors)
         return snapshot
 
-    snapshot = resolve_fx_snapshot(previous_fx, fetcher=_fetcher, override_rate=override_rate, force=force)
+    snapshot = resolve_fx_snapshot(
+        previous_fx,
+        fetcher=_fetcher,
+        override_rate=override_rate,
+        force=force,
+        spread_bps=spread_bps,
+    )
     if diagnostics is not None:
         diagnostics.extend(fetch_errors)
         if snapshot is None:
@@ -2916,6 +2929,7 @@ def main() -> None:
         Path(args.publish_root),
         override_rate=args.fx_rate,
         force=bool(args.refresh_fx),
+        spread_bps=args.fx_spread_bps,
         diagnostics=fx_diagnostics,
     )
     outputs = generate_bundle(

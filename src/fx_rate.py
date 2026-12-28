@@ -35,6 +35,11 @@ DAILY_FIXING_MINUTE = 20
 DEFAULT_RETRY_INTERVAL_MINUTES = 15
 ENV_REFRESH_INTERVAL_MINUTES = "SIGNAL_FX_REFRESH_INTERVAL_MINUTES"
 ENV_RETRY_INTERVAL_MINUTES = "SIGNAL_FX_RETRY_INTERVAL_MINUTES"
+# 参考点差（基点，1bp = 0.01%）：最终折算率 = 中间价 × (1 + spread_bps / 10000)。
+# 默认 0（纯中间价）；需要贴近券商参考汇率时可设 SIGNAL_FX_SPREAD_BPS=16（约 ×1.0016）。
+ENV_SPREAD_BPS = "SIGNAL_FX_SPREAD_BPS"
+DEFAULT_SPREAD_BPS = 0.0
+MAX_ABS_SPREAD_BPS = 500.0
 # 港元兑人民币的合理区间（历史上约 0.8–1.1）；越界视为脏数据，不采用。
 MIN_PLAUSIBLE_RATE = 0.4
 MAX_PLAUSIBLE_RATE = 1.6
@@ -54,6 +59,19 @@ def _env_minutes(name: str, default: int) -> int:
     except ValueError:
         return default
     return value if value >= 0 else default
+
+
+def _env_spread_bps() -> float:
+    raw = str(os.environ.get(ENV_SPREAD_BPS) or "").strip()
+    if not raw:
+        return DEFAULT_SPREAD_BPS
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_SPREAD_BPS
+    if abs(value) > MAX_ABS_SPREAD_BPS:
+        return DEFAULT_SPREAD_BPS
+    return value
 
 
 def _parse_iso(value: Any) -> datetime | None:
@@ -178,10 +196,26 @@ def normalize_fx_snapshot(snapshot: Any) -> dict[str, Any] | None:
         return None
     if not _is_plausible_rate(rate):
         return None
+    base_rate_raw = snapshot.get("base_rate")
+    try:
+        base_rate = float(base_rate_raw) if base_rate_raw is not None else rate
+    except (TypeError, ValueError):
+        base_rate = rate
+    if not _is_plausible_rate(base_rate):
+        base_rate = rate
+    spread_raw = snapshot.get("spread_bps")
+    try:
+        spread_bps = float(spread_raw) if spread_raw is not None else 0.0
+    except (TypeError, ValueError):
+        spread_bps = 0.0
+    if abs(spread_bps) > MAX_ABS_SPREAD_BPS:
+        spread_bps = 0.0
     return {
         "base": "HKD",
         "quote": "CNY",
         "rate": round(rate, 6),
+        "base_rate": round(base_rate, 6),
+        "spread_bps": spread_bps,
         "as_of": snapshot.get("as_of") or None,
         "source": str(snapshot.get("source") or ""),
         "fetched_at": snapshot.get("fetched_at") or None,
@@ -264,6 +298,15 @@ def _with_attempt(snapshot: dict[str, Any], now_text: str) -> dict[str, Any]:
     return snapshot
 
 
+def _with_spread(snapshot: dict[str, Any], spread_bps: float) -> dict[str, Any]:
+    """按中间价重算最终折算率，避免对已含点差的 rate 重复加点。"""
+    base_rate = float(snapshot.get("base_rate") or snapshot.get("rate"))
+    snapshot["base_rate"] = round(base_rate, 6)
+    snapshot["spread_bps"] = spread_bps
+    snapshot["rate"] = round(base_rate * (1 + spread_bps / 10000.0), 6)
+    return snapshot
+
+
 def resolve_fx_snapshot(
     previous: dict[str, Any] | None = None,
     *,
@@ -273,6 +316,7 @@ def resolve_fx_snapshot(
     now: datetime | None = None,
     refresh_interval_minutes: int | None = None,
     retry_interval_minutes: int | None = None,
+    spread_bps: float | None = None,
 ) -> dict[str, Any] | None:
     """手动覆盖 > TTL 内复用上一版 > 实时抓取 > 上一版汇率（``stale=true``）。
 
@@ -295,6 +339,8 @@ def resolve_fx_snapshot(
                     "base": "HKD",
                     "quote": "CNY",
                     "rate": round(rate, 6),
+                    "base_rate": round(rate, 6),
+                    "spread_bps": 0.0,
                     "as_of": None,
                     "source": MANUAL_FX_SOURCE,
                     "fetched_at": now_text,
@@ -303,6 +349,7 @@ def resolve_fx_snapshot(
                 now_text,
             )
 
+    effective_spread_bps = spread_bps if spread_bps is not None else _env_spread_bps()
     refresh_seconds = (
         refresh_interval_minutes
         if refresh_interval_minutes is not None
@@ -330,7 +377,7 @@ def resolve_fx_snapshot(
             fresh_success = 0 <= (now_dt - fetched_dt).total_seconds() and now_dt < expires_at
         recently_attempted = attempt_age is not None and 0 <= attempt_age < retry_seconds
         if fresh_success or recently_attempted:
-            return previous_snapshot
+            return _with_spread(previous_snapshot, effective_spread_bps)
 
     if fetcher is not None:
         try:
@@ -340,9 +387,9 @@ def resolve_fx_snapshot(
         if fetched is not None:
             fetched["fetched_at"] = fetched.get("fetched_at") or now_text
             fetched["stale"] = False
-            return _with_attempt(fetched, now_text)
+            return _with_attempt(_with_spread(fetched, effective_spread_bps), now_text)
 
     if previous_snapshot is not None:
         previous_snapshot["stale"] = True
-        return _with_attempt(previous_snapshot, now_text)
+        return _with_attempt(_with_spread(previous_snapshot, effective_spread_bps), now_text)
     return None

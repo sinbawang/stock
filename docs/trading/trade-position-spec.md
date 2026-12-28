@@ -167,6 +167,9 @@
   抓取失败后重试节流 15 分钟（`SIGNAL_FX_RETRY_INTERVAL_MINUTES`）；需要立即刷新时用
   `build_miniapp_publish_bundle.py --refresh-fx`。折算用 CFETS 中间价（不是券商参考汇率），
   与券商 App 的「人民币市值」存在约 0.1%~0.3% 口径/点差差异，页脚展示所用汇率与时间。
+  可选参考点差：`SIGNAL_FX_SPREAD_BPS`（基点，默认 0），最终折算率 =
+  `rate × (1 + bps/10000)`；快照同时保留 `base_rate`（中间价）与 `spread_bps` 供审计，
+  `--fx-rate` 手动覆盖不加点差。页脚在 `spread_bps != 0` 时显示「中间价 × (1+bp)」。
 - 排序：按最新市值降序（港股用折算后人民币市值；无现价的排后）。
 
 ## 4. 数据契约（面向小程序 / 云函数）
