@@ -1,0 +1,16 @@
+{
+  "schema_version": "v1",
+  "CN": {
+    "000651": { "sector": "白色家电", "industry": "白色家电" },
+    "601328": { "sector": "银行", "industry": "国有大型银行" },
+    "000591": { "sector": "电力", "industry": "光伏发电" },
+    "300124": { "sector": "自动化设备", "industry": "自动化设备" },
+    "600900": { "sector": "电力", "industry": "水力发电" },
+    "002555": { "sector": "游戏", "industry": "游戏" },
+    "600584": { "sector": "半导体", "industry": "半导体" },
+    "600276": { "sector": "化学制药", "industry": "化学制药" },
+    "601899": { "sector": "工业金属", "industry": "工业金属" },
+    "002311": { "sector": "养殖", "industry": "饲料" }
+  },
+  "HK": {}
+}

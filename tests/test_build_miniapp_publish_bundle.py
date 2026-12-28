@@ -72,16 +72,104 @@ def test_build_quote_from_chart_payload_extracts_last_close() -> None:
     payload = {
         "bars": [
             {"ts": "2026-12-22 09:30", "close": "10.11"},
-            {"ts": "2026-12-22 09:31", "close": 10.25},
+            {"ts": "2026-12-22 09:31", "close": 10.25, "open": 10.2, "high": 10.3, "low": 10.15},
         ]
     }
-    assert module.build_quote_from_chart_payload(payload) == {"close": 10.25, "ts": "2026-12-22 09:31"}
+    assert module.build_quote_from_chart_payload(payload) == {
+        "close": 10.25,
+        "ts": "2026-12-22 09:31",
+        "open": 10.2,
+        "high": 10.3,
+        "low": 10.15,
+        "prev_close": None,
+    }
     assert module.build_quote_from_chart_payload({"bars": []}) is None
     assert module.build_quote_from_chart_payload({"bars": [{"ts": "x", "close": "bad"}]}) is None
 
     quotes = module.build_quotes_payload({"000651": {"close": 39.75, "ts": "2026-12-22 10:00"}}, "2026-12-22T10:00:00+08:00")
     assert quotes["quotes"]["000651"]["close"] == 39.75
     assert quotes["generated_at"] == "2026-12-22T10:00:00+08:00"
+
+
+def test_build_quote_from_chart_payload_falls_back_prev_close_to_1m_bars() -> None:
+    payload = {
+        "bars": [
+            {"ts": "2026-12-21 15:00", "close": 9.88},
+            {"ts": "2026-12-22 09:31", "close": 10.25},
+        ]
+    }
+    quote = module.build_quote_from_chart_payload(payload)
+    assert quote["prev_close"] == 9.88
+
+
+def test_apply_day_prev_close_to_quotes_prefers_day_bars() -> None:
+    quotes = {
+        "000651": {"close": 10.25, "ts": "2026-12-22 09:31", "prev_close": 1.0},
+        "00700": {"close": 20.0, "ts": "2026-12-22 09:31", "prev_close": None},
+        "09988": {"close": 30.0, "ts": "2026-12-22 09:31", "prev_close": 28.0},
+    }
+    day_bars = {
+        "000651": [("2026-12-20 15:00", 9.5), ("2026-12-21 15:00", 9.9)],
+        "00700": [("2026-12-21 16:00", 19.5), ("2026-12-22 16:00", 20.5)],
+    }
+
+    module.apply_day_prev_close_to_quotes(quotes, day_bars)
+
+    assert quotes["000651"]["prev_close"] == 9.9
+    assert quotes["00700"]["prev_close"] == 19.5
+    assert quotes["09988"]["prev_close"] == 28.0
+
+
+def test_build_sector_map_payload_merges_cn_config_hk_cache_and_strength() -> None:
+    holdings = [
+        module.Holding(market="CN", symbol="000651", name="格力电器"),
+        module.Holding(market="HK", symbol="00700", name="腾讯"),
+        module.Holding(market="HK", symbol="00175", name="吉利汽车"),
+        module.Holding(market="CN", symbol="600000", name="未配置"),
+    ]
+    sector_config = {
+        "CN": {"000651": {"sector": "白色家电", "industry": "白色家电"}},
+        "HK": {},
+    }
+    sector_strength = {
+        "hk_holdings": [
+            {"symbol": "00700", "sector": "资讯科技", "industry": "软件服务"},
+        ]
+    }
+    hk_industry_cache = {"00175": {"industry": "汽车"}}
+
+    payload = module.build_sector_map_payload(
+        holdings,
+        sector_config=sector_config,
+        sector_strength=sector_strength,
+        hk_industry_cache=hk_industry_cache,
+    )
+
+    assert payload["schema_version"] == "v1"
+    assert payload["stocks"]["000651"] == {
+        "market": "CN",
+        "sector": "白色家电",
+        "industry": "白色家电",
+    }
+    assert payload["stocks"]["00700"] == {
+        "market": "HK",
+        "sector": "资讯科技",
+        "industry": "软件服务",
+    }
+    assert payload["stocks"]["00175"]["sector"] == "非必需消费"
+    assert "600000" not in payload["stocks"]
+
+
+def test_build_sector_map_payload_empty_when_no_mapping() -> None:
+    payload = module.build_sector_map_payload([], sector_config={}, sector_strength={}, hk_industry_cache={})
+    assert payload["stocks"] == {}
+
+
+def test_build_lot_sizes_payload_filters_invalid_values() -> None:
+    payload = module.build_lot_sizes_payload({"lots": {"00175": 1000, "00700": "100", "bad": -1, "x": None}})
+    assert payload["lots"] == {"00175": 1000, "00700": 100}
+    assert module.build_lot_sizes_payload({})["lots"] == {}
+    assert module.build_lot_sizes_payload({"00175": 500})["lots"] == {"00175": 500}
 
 
 def test_load_holdings_preserves_hk_index_symbol(tmp_path: Path) -> None:

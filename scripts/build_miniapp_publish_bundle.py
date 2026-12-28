@@ -47,10 +47,13 @@ from fx_rate import (
     normalize_fx_snapshot,
     resolve_fx_snapshot,
 )
+from sector_strength.config import hk_sector_of
 from storage_layout import REPORTS_DIR, REPORTS_META_DIR, canonical_symbol, holdings_file, now_iso
 
 
 DEFAULT_HOLDINGS_FILE = holdings_file()
+PORTFOLIO_SECTOR_CONFIG_PATH = ROOT / "config" / "stock_sectors.json"
+PORTFOLIO_LOT_SIZES_CONFIG_PATH = ROOT / "config" / "stock_lot_sizes.json"
 DEFAULT_REPORTS_ROOT = REPORTS_DIR
 DEFAULT_PUBLISH_ROOT = ROOT / "build" / "miniapp-publish"
 PRIMARY_TECHNICAL_TIMEFRAME = "30m"
@@ -2593,6 +2596,37 @@ def copy_optional_json_asset(source_path: Path, target_path: Path) -> None:
     write_json(target_path, payload)
 
 
+def _safe_float(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def _bar_ts_text(bar: Any) -> str:
+    if not isinstance(bar, dict):
+        return ""
+    return safe_text(bar.get("ts") or bar.get("time"))
+
+
+def _prev_close_from_bars(bars: list[Any], quote_date: str) -> float | None:
+    """取严格早于 ``quote_date`` 的最后一根 bar 收盘价作为昨收（1m 回退口径）。"""
+    if not quote_date:
+        return None
+    for bar in reversed(bars):
+        if not isinstance(bar, dict):
+            continue
+        bar_date = _bar_ts_text(bar)[:10]
+        if bar_date and bar_date < quote_date:
+            close = _safe_float(bar.get("close"))
+            if close is not None:
+                return close
+    return None
+
+
 def build_quote_from_chart_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(payload, dict):
         return None
@@ -2602,16 +2636,157 @@ def build_quote_from_chart_payload(payload: dict[str, Any] | None) -> dict[str, 
     last_bar = bars[-1]
     if not isinstance(last_bar, dict):
         return None
-    try:
-        close = float(last_bar.get("close"))
-    except (TypeError, ValueError):
+    close = _safe_float(last_bar.get("close"))
+    if close is None:
         return None
-    if close != close:  # NaN
-        return None
+    ts = _bar_ts_text(last_bar)
     return {
         "close": close,
-        "ts": safe_text(last_bar.get("ts") or last_bar.get("time")),
+        "ts": ts,
+        "open": _safe_float(last_bar.get("open")),
+        "high": _safe_float(last_bar.get("high")),
+        "low": _safe_float(last_bar.get("low")),
+        "prev_close": _prev_close_from_bars(bars, ts[:10]),
     }
+
+
+def _tail_day_bars(payload: dict[str, Any] | None, limit: int = 3) -> list[tuple[str, float]]:
+    bars = payload.get("bars") if isinstance(payload, dict) else None
+    if not isinstance(bars, list) or not bars:
+        return []
+    result: list[tuple[str, float]] = []
+    for bar in bars[-limit:]:
+        if not isinstance(bar, dict):
+            continue
+        ts = _bar_ts_text(bar)
+        close = _safe_float(bar.get("close"))
+        if ts and close is not None:
+            result.append((ts, close))
+    return result
+
+
+def apply_day_prev_close_to_quotes(
+    quotes_by_symbol: dict[str, dict[str, Any]],
+    day_bars_by_symbol: dict[str, list[tuple[str, float]]] | None,
+) -> dict[str, dict[str, Any]]:
+    """用日线图表的最后一根（或倒数第二根）收盘价覆盖/补齐 ``prev_close``。
+
+    日线最后那根可能已经是当天（盘中/收盘后重建），此时昨收取倒数第二根；
+    若日线最后那根早于 quote 日期，则直接用它。
+    """
+    day_bars_map = day_bars_by_symbol or {}
+    for symbol, quote in (quotes_by_symbol or {}).items():
+        if not isinstance(quote, dict):
+            continue
+        bars = day_bars_map.get(symbol) or []
+        if not bars:
+            continue
+        quote_date = safe_text(quote.get("ts"))[:10]
+        prev: float | None = None
+        for ts, close in reversed(bars):
+            bar_date = safe_text(ts)[:10]
+            if quote_date and bar_date and bar_date < quote_date:
+                prev = close
+                break
+        if prev is None and len(bars) >= 2:
+            prev = bars[-2][1]
+        if prev is not None:
+            quote["prev_close"] = prev
+    return quotes_by_symbol
+
+
+def load_config_json(path: Path | None) -> dict[str, Any]:
+    if path is None or not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - 配置损坏按空处理
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def build_sector_map_payload(
+    holdings: list[Holding] | None,
+    sector_config: dict[str, Any] | None = None,
+    sector_strength: dict[str, Any] | None = None,
+    hk_industry_cache: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """symbol -> {market, sector, industry}。
+
+    - CN 来自 ``config/stock_sectors.json``（sector 与 sector_strength.a_share[].sector 同口径）；
+    - HK 优先 ``sector_strength.hk_holdings``，回退 ``hk_industry.json`` + ``hk_sector_of``；
+    - 缺映射的 symbol 不写键（小程序归「未分类」）。
+    """
+    cfg = sector_config or {}
+    cn_cfg = cfg.get("CN") if isinstance(cfg.get("CN"), dict) else {}
+    hk_cfg = cfg.get("HK") if isinstance(cfg.get("HK"), dict) else {}
+    hk_cache = hk_industry_cache or {}
+    stocks: dict[str, dict[str, str]] = {}
+
+    def _put(symbol: str, market: str, sector: str, industry: str) -> None:
+        key = str(symbol or "").strip()
+        if not key or not str(sector or "").strip():
+            return
+        stocks[key] = {
+            "market": market,
+            "sector": str(sector).strip(),
+            "industry": str(industry or sector).strip(),
+        }
+
+    for holding in holdings or []:
+        if holding.market == "CN":
+            entry = cn_cfg.get(holding.symbol) or {}
+            sector = safe_text(entry.get("sector"))
+            industry = safe_text(entry.get("industry")) or sector
+            _put(holding.symbol, "CN", sector, industry)
+        else:
+            entry = hk_cfg.get(holding.symbol) or {}
+            sector = safe_text(entry.get("sector"))
+            industry = safe_text(entry.get("industry"))
+            if not sector:
+                cache_entry = hk_cache.get(holding.symbol) or {}
+                raw_industry = safe_text(cache_entry.get("industry"))
+                sector = hk_sector_of(raw_industry) if raw_industry else ""
+                industry = industry or raw_industry
+            _put(holding.symbol, "HK", sector, industry)
+
+    payload = sector_strength or {}
+    for row in payload.get("hk_holdings") or []:
+        if not isinstance(row, dict):
+            continue
+        symbol = safe_text(row.get("symbol"))
+        if not symbol:
+            continue
+        existing = stocks.get(symbol) or {"market": "HK", "sector": "", "industry": ""}
+        sector = safe_text(row.get("sector")) or existing.get("sector", "")
+        industry = safe_text(row.get("industry")) or existing.get("industry", "")
+        if sector:
+            stocks[symbol] = {"market": "HK", "sector": sector, "industry": industry or sector}
+
+    return {
+        "schema_version": "v1",
+        "generated_at": now_iso(),
+        "stocks": dict(sorted(stocks.items())),
+    }
+
+
+def build_lot_sizes_payload(lot_config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """symbol -> 每手股数（仅 HK 需要；CN 固定 100 由小程序内置）。"""
+    cfg = lot_config or {}
+    raw = cfg.get("lots") if isinstance(cfg.get("lots"), dict) else cfg
+    lots: dict[str, int] = {}
+    if isinstance(raw, dict):
+        for symbol, value in raw.items():
+            key = safe_text(symbol)
+            if not key or key in {"schema_version", "generated_at"}:
+                continue
+            try:
+                lot = int(value)
+            except (TypeError, ValueError):
+                continue
+            if lot > 0:
+                lots[key] = lot
+    return {"schema_version": "v1", "generated_at": now_iso(), "lots": dict(sorted(lots.items()))}
 
 
 def build_quotes_payload(
@@ -2637,6 +2812,7 @@ def copy_chart_assets(
     stock_target_dir: Path,
     *,
     quote_out: dict[str, dict[str, Any]] | None = None,
+    day_out: dict[str, list[tuple[str, float]]] | None = None,
     symbol: str = "",
 ) -> None:
     for chart in chart_specs:
@@ -2648,10 +2824,15 @@ def copy_chart_assets(
         chart_data_payload = build_chart_data_payload(chart)
         if chart_data_payload and chart.get("data_relative_path"):
             write_json(stock_target_dir / chart["data_relative_path"], chart_data_payload)
-            if quote_out is not None and symbol and safe_text(chart.get("timeframe")).lower() == "1m":
+            timeframe = safe_text(chart.get("timeframe")).lower()
+            if quote_out is not None and symbol and timeframe == "1m":
                 quote = build_quote_from_chart_payload(chart_data_payload)
                 if quote:
                     quote_out[symbol] = quote
+            if day_out is not None and symbol and timeframe == "day":
+                tail = _tail_day_bars(chart_data_payload)
+                if tail:
+                    day_out[symbol] = tail
 
 
 def build_portfolio_group(summary_payloads: list[dict[str, Any]], group_item_map: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -2788,6 +2969,7 @@ def generate_bundle(
 
     summary_payloads: list[dict[str, Any]] = []
     quotes_by_symbol: dict[str, dict[str, Any]] = {}
+    day_bars_by_symbol: dict[str, list[tuple[str, float]]] = {}
     missing_alerts: list[dict[str, Any]] = []
     failed_symbol_set = failed_symbols or set()
     try:
@@ -2832,12 +3014,14 @@ def generate_bundle(
                     chart_specs,
                     stock_target_dir,
                     quote_out=quotes_by_symbol,
+                    day_out=day_bars_by_symbol,
                     symbol=holding.symbol,
                 )
 
         portfolio_payload = build_portfolio_group(summary_payloads, group_item_map)
         generated_at = now_iso()
         index_payload = build_index_payload(summary_payloads, generated_at)
+        apply_day_prev_close_to_quotes(quotes_by_symbol, day_bars_by_symbol)
         quotes_payload = build_quotes_payload(quotes_by_symbol, generated_at, resolved_fx)
         missing_payload = build_missing_artifacts_payload(
             alerts=missing_alerts,

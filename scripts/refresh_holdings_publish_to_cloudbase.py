@@ -804,12 +804,77 @@ def stage_sector_strength_into_bundle(source_dir: Path) -> None:
         print(f"sector_strength_stage_warning={exc}", flush=True)
 
 
+def _hk_industry_cache_path() -> Path:
+    root = os.getenv("STOCK_LOCAL_STORE_ROOT", "").strip()
+    if root:
+        base = Path(root).expanduser()
+        if not base.is_absolute():
+            base = ROOT / base
+        return base / "sector" / "kline" / "hk_industry.json"
+    return REPORTS_META_DIR / "sector_kline_cache" / "hk_industry.json"
+
+
+def _load_json_lenient(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - 坏文件按缺失处理
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def stage_portfolio_meta_into_bundle(
+    source_dir: Path, holdings_path: Path | None = None
+) -> None:
+    """把 ``sector_map.json`` / ``lot_sizes.json`` 写进发布包（组合页行业分布与每手测算用）。
+
+    非致命：配置 / 源文件缺失时仍写空泛的映射文件，小程序按「未分类」/ 每手回退处理。
+    """
+    try:
+        from build_miniapp_publish_bundle import (
+            PORTFOLIO_LOT_SIZES_CONFIG_PATH,
+            PORTFOLIO_SECTOR_CONFIG_PATH,
+            build_lot_sizes_payload,
+            build_sector_map_payload,
+            load_config_json,
+        )
+
+        bundle_dir = Path(source_dir)
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+
+        holdings = load_holdings(Path(holdings_path or DEFAULT_HOLDINGS_FILE))
+        sector_map_payload = build_sector_map_payload(
+            holdings,
+            sector_config=load_config_json(PORTFOLIO_SECTOR_CONFIG_PATH),
+            sector_strength=_load_json_lenient(bundle_dir / "sector_strength.json"),
+            hk_industry_cache=_load_json_lenient(_hk_industry_cache_path()),
+        )
+        sector_map_path = bundle_dir / "sector_map.json"
+        sector_map_path.write_text(
+            json.dumps(sector_map_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"sector_map_staged={sector_map_path}", flush=True)
+
+        lot_payload = build_lot_sizes_payload(
+            load_config_json(PORTFOLIO_LOT_SIZES_CONFIG_PATH)
+        )
+        lot_path = bundle_dir / "lot_sizes.json"
+        lot_path.write_text(
+            json.dumps(lot_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"lot_sizes_staged={lot_path}", flush=True)
+    except Exception as exc:  # noqa: BLE001 - 携带失败不阻断上传
+        print(f"portfolio_meta_stage_warning={exc}", flush=True)
+
+
 def upload_publish_bundle(
     args: argparse.Namespace,
     source_dir: Path,
     publish_failures: list[dict[str, object]] | None = None,
 ) -> None:
     stage_sector_strength_into_bundle(source_dir)
+    stage_portfolio_meta_into_bundle(source_dir)
     with _frozen_upload_source_dir(source_dir) as upload_source_dir:
         argv = [
             "--source-dir",

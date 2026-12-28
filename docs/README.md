@@ -13,6 +13,7 @@
 - [data/README.md](data/README.md): 数据源策略与数据存储布局
 - [miniapp/README.md](miniapp/README.md): 小程序发布协议与提示词
 - [ops/README.md](ops/README.md): 部署、运维与执行手册
+- [trading/README.md](trading/README.md): 交易记录、仓位与组合管理
 
 ## 常用直达
 

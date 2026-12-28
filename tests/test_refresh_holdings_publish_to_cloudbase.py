@@ -90,6 +90,51 @@ def test_stage_sector_strength_into_bundle_noop_when_missing(monkeypatch, tmp_pa
     assert not (bundle / "sector_strength.json").exists()
 
 
+def test_stage_portfolio_meta_into_bundle_writes_sector_map_and_lot_sizes(monkeypatch, tmp_path):
+    store = tmp_path / "store"
+    (store / "sector" / "kline").mkdir(parents=True)
+    (store / "sector" / "kline" / "hk_industry.json").write_text(
+        json.dumps({"00175": {"industry": "汽车"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STOCK_LOCAL_STORE_ROOT", str(store))
+
+    bundle = tmp_path / "latest"
+    bundle.mkdir()
+    (bundle / "sector_strength.json").write_text(
+        json.dumps(
+            {"hk_holdings": [{"symbol": "00700", "sector": "资讯科技", "industry": "软件服务"}]},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    holdings_path = tmp_path / "stock_holdings.json"
+    holdings_path.write_text(
+        json.dumps(
+            {
+                "markets": {
+                    "CN": [{"symbol": "000651", "name": "格力电器"}],
+                    "HK": [
+                        {"symbol": "00700", "name": "腾讯"},
+                        {"symbol": "00175", "name": "吉利汽车"},
+                    ],
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    module.stage_portfolio_meta_into_bundle(bundle, holdings_path=holdings_path)
+
+    sector_map = json.loads((bundle / "sector_map.json").read_text(encoding="utf-8"))
+    assert sector_map["stocks"]["000651"]["sector"] == "白色家电"
+    assert sector_map["stocks"]["00700"]["sector"] == "资讯科技"
+    assert sector_map["stocks"]["00175"]["sector"] == "非必需消费"
+    lot_sizes = json.loads((bundle / "lot_sizes.json").read_text(encoding="utf-8"))
+    assert lot_sizes["schema_version"] == "v1"
+
+
 def test_notify_invalidated_signals_uses_invalidated_only(monkeypatch, tmp_path):
     captured: dict = {}
 
