@@ -110,7 +110,10 @@
 
 关键约定：
 
-- `trades` 里 `market=CN` 计入 CNY，`market=HK` 计入 HKD（成交金额 = `price × quantity`，不扣费）。
+- `trades` 里 `market=CN` 计入 CNY；`market=HK` 计入哪个币种由 `portfolio_account.hkCashCurrency` 决定：
+  `HKD`（香港券商，默认）/ `CNY`（港股通，人民币结算）。成交金额 = `price × quantity`，不扣费。
+- **港股通**：`hkCashCurrency=CNY` 时港股买卖与 A 股一样扣 CNY 现金（仓位测算也用 CNY 现金、不再乘 fx 折算）；
+  切换币种后已录港股交易的归属会变，需到设置页重新校准一次 CNY 现金。
 - 费用不强制录入；需要时用户录一条 `fee` 流水。
 - **校准（adjust）**：用户在设置页填入券商的真实可用现金（分币种）→ 系统生成一条
   `adjust` 流水 = `真实值 − 推导值`，并写备注「校准」。这是账实对齐的唯一手段。
@@ -295,6 +298,7 @@
   "_openid": "...",                 // 录入人标记（家庭共享，不参与隔离）
   "scope": "default",               // 固定单份
   "baseCurrency": "CNY",
+  "hkCashCurrency": "HKD",          // 港股买卖计入哪个现金桶：HKD（香港券商，默认）/ CNY（港股通）
   "initialBalances": { "CNY": 0, "HKD": 0 },   // 首次手填的可用现金（基准余额）
   "riskConfig": {
     "maxTotalExposurePct": 0.90,

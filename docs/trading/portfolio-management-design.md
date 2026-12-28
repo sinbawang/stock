@@ -170,14 +170,16 @@ const DEFAULT_RISK_CONFIG = {
   nearLimitRatio: 0.80, lotSizeFallback: 100,
 };
 
-normalizeAccount(doc) -> { isDefault, baseCurrency:'CNY',
+normalizeAccount(doc) -> { isDefault, baseCurrency:'CNY', hkCashCurrency:'HKD'|'CNY',
                             initialBalances:{CNY,HKD}, riskConfig:{...(默认←覆盖)} }
 
   // 首次手填的可用现金作为基准余额；之后由 trades + flows 推导
+  // hkCashCurrency: HKD（香港券商，默认）/ CNY（港股通，人民币结算）
 computeAccountCash({ trades, flows, account }):
   cash = { CNY: num(initialBalances.CNY), HKD: num(initialBalances.HKD) }
+  hkCcy = account.hkCashCurrency === 'CNY' ? 'CNY' : 'HKD'
   for t in trades:
-    ccy = t.market === 'HK' ? 'HKD' : 'CNY'
+    ccy = t.market === 'HK' ? hkCcy : 'CNY'
     amt = Number(t.price) * Number(t.quantity)
     cash[ccy] += t.direction === 'sell' ? amt : -amt
   for f in flows:
@@ -342,7 +344,8 @@ computeSizing(input, ctx):
   fx        = market === 'HK' ? fxRate : 1          // 缺 fx → return { ok:false, reason:'missing_fx' }（HK）
   entryCny  = price * fx
   equity    = overview.totalAssetsCny               // 可能为 null（账户未配置 / 缺 fx）
-  cashCcy   = cashByCurrency[market === 'HK' ? 'HKD' : 'CNY'] ?? 0
+  cashCcy   = cashByCurrency[market === 'HK' ? hkCashCurrency : 'CNY'] ?? 0   // hkCashCurrency ∈ HKD|CNY（港股通=CNY）
+  cashCny   = cashCcy * (cashCcy === 'HKD' ? fx : 1)                          // 只有 HKD 现金乘 fx 折 CNY
   warnings  = []
 
   // 止损价 & 止损距离
