@@ -1,4 +1,4 @@
-"""基础结构可验证案例 BS01–BS35（spec_id: SPEC.BASE_STRUCTURE.CORE）。
+"""基础结构可验证案例 BS01–BS37（spec_id: SPEC.BASE_STRUCTURE.CORE）。
 
 对应 docs/chanlun/base-structure-visual-example-library.md §6。
 每个案例按链路：原始 K 线 → 标准化 K 线 → 候选/有效分型 → 笔端点 → 最终笔 → 确认状态。
@@ -434,3 +434,68 @@ def test_bs35_repeated_tail_extension_then_valid_reverse_structure():
     ]
     assert result[0].end_ts == BASE_TS + timedelta(minutes=12)
     assert result[0].confirmed_ts == BASE_TS + timedelta(minutes=16)
+
+
+def test_bs36_frozen_prefix_tail_revocation_keeps_continuity():
+    """BS36 / R12：冻结前缀后尾笔撤销，不改写冻结终点且不输出不连续笔。"""
+    fractals = [
+        _fx(0, FractalType.TOP, 30.0, 2, low=28.0, high=30.0, minute=2),
+        _fx(1, FractalType.BOTTOM, 10.0, 6, low=10.0, high=12.0, minute=6),
+        _fx(2, FractalType.TOP, 20.0, 10, low=18.0, high=20.0, minute=10),
+        _fx(3, FractalType.BOTTOM, 8.0, 13, low=8.0, high=9.0, minute=13),
+        _fx(4, FractalType.TOP, 25.0, 17, low=24.0, high=25.0, minute=17),
+    ]
+    for mode in ("effective_only", "any", "tail_mixed"):
+        result = identify_bis(fractals, pending_reverse_mode=mode)
+        assert [
+            (bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result
+        ] == [(0, 1, True)]
+        assert result[0].end_ts == BASE_TS + timedelta(minutes=6)
+        assert result[0].confirmed_ts == BASE_TS + timedelta(minutes=10)
+        assert all(
+            prev.end_fx_id == curr.start_fx_id
+            for prev, curr in zip(result, result[1:])
+        )
+
+    # 孤立尾部 D→E 本身可评估，但不得与已冻结 A→B 直接拼接。
+    orphan_tail = identify_bis(fractals[3:])
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in orphan_tail] == [(3, 4)]
+
+
+def test_bs37_window_conflict_keeps_extreme_observable_for_start_break():
+    """BS37 / R13：窗口冲突淘汰的分型仍作为全标准K线极值证据触发起点突破。"""
+    normalized = _nbars(
+        [
+            (12, 14),
+            (10, 12),
+            (12, 14),
+            (14, 16),
+            (16, 18),
+            (18, 20),
+            (13, 15),
+            (8, 10),
+            (11, 13),
+            (15, 17),
+            (18, 21),
+            (22, 25),
+            (19, 22),
+        ]
+    )
+    raw = identify_fractals(normalized)
+    assert [(fx.fx_type, fx.center_bar_idx, fx.price) for fx in raw] == [
+        (FractalType.BOTTOM, 1, 10.0),
+        (FractalType.TOP, 5, 20.0),
+        (FractalType.BOTTOM, 7, 8.0),
+        (FractalType.TOP, 11, 25.0),
+    ]
+
+    filtered = filter_consecutive_fractals(raw)
+    assert [(fx.fx_type, fx.center_bar_idx) for fx in filtered] == [
+        (FractalType.BOTTOM, 1),
+        (FractalType.TOP, 11),
+    ]
+
+    # 若只看过滤后的端点，会错误输出 底10→顶25；R13 要求观察全部标准K线，
+    # 底8（K8）突破起点底10，必须撤销该候选并重新评估。
+    assert len(identify_bis(filtered)) == 1
+    assert identify_bis(filtered, normalized_bars=normalized) == []

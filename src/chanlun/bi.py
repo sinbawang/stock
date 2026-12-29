@@ -230,6 +230,68 @@ def _find_first_opposite(
     return -1
 
 
+def _fractal_matches_normalized_bars(
+    fx: Fractal, normalized_bars: Optional[List[NormalizedBar]]
+) -> bool:
+    """判断传入分型能否在标准化K线明细中按严格三K定义复核。"""
+    if not normalized_bars:
+        return False
+    i = fx.center_bar_idx
+    if i <= 0 or i >= len(normalized_bars) - 1:
+        return False
+    prev_bar = normalized_bars[i - 1]
+    curr_bar = normalized_bars[i]
+    next_bar = normalized_bars[i + 1]
+    if curr_bar.high != fx.high or curr_bar.low != fx.low:
+        return False
+    if fx.fx_type == FractalType.TOP:
+        return (
+            curr_bar.high > prev_bar.high
+            and curr_bar.high > next_bar.high
+            and curr_bar.low > prev_bar.low
+            and curr_bar.low > next_bar.low
+        )
+    return (
+        curr_bar.high < prev_bar.high
+        and curr_bar.high < next_bar.high
+        and curr_bar.low < prev_bar.low
+        and curr_bar.low < next_bar.low
+    )
+
+
+def _bars_break_start_extreme(
+    start_fx: Fractal,
+    end_center_idx: int,
+    normalized_bars: Optional[List[NormalizedBar]],
+) -> bool:
+    """R13：§6.10 起点被突破检查使用区间内全部标准 K 线。
+
+    窗口冲突只排除候选的成笔端点资格（endpoint_eligible），不排除其价格极值
+    作为内部极值证据（extreme_observable）的资格；因此检查不能只依赖过滤后的
+    端点分型序列，而应扫描起点中心之后到当前候选中心之间的全部标准 K 线。
+
+    若合成测试传入的标准化K线无法复核起点分型，则退化为仅检查候选分型序列，
+    保持既有单元测试契约。
+    """
+    if (
+        not normalized_bars
+        or end_center_idx <= start_fx.center_bar_idx
+        or not _fractal_matches_normalized_bars(start_fx, normalized_bars)
+    ):
+        return False
+
+    left = max(0, start_fx.center_bar_idx + 1)
+    right = min(len(normalized_bars), end_center_idx + 1)
+    for bar in normalized_bars[left:right]:
+        if start_fx.fx_type == FractalType.BOTTOM:
+            if bar.low < start_fx.low:
+                return True
+        else:
+            if bar.high > start_fx.high:
+                return True
+    return False
+
+
 def _fractal_confirmed_ts(
     fx: Fractal, normalized_bars: Optional[List[NormalizedBar]]
 ) -> datetime:
@@ -275,11 +337,18 @@ def _extend_until_reversal(
     pending_reverse: Optional[Fractal] = None
     pending_reverse_idx: Optional[int] = None
 
+    # §6.10 / R13：候选笔起点到候选终点之间任意标准 K 线突破起点极值，
+    # 即撤销该候选起点；即使突破 K 线所属分型已被窗口冲突排除成笔端点资格。
+    if _bars_break_start_extreme(start_fx, best_fx.center_bar_idx, normalized_bars):
+        return best_idx, False, None, True
+
     k = end_idx + 1
     while k < len(fractals):
         fx = fractals[k]
 
         if fx.fx_type == best_fx.fx_type:
+            if _bars_break_start_extreme(start_fx, fx.center_bar_idx, normalized_bars):
+                return best_idx, False, None, True
             # §5.5：仅在后同类严格更极端时替换；相等时保留较早者（等价取舍取最早）。
             if _is_more_extreme(best_fx, fx):
                 best_idx = k
@@ -289,18 +358,25 @@ def _extend_until_reversal(
             k += 1
             continue
 
-        def _breaks_start_extreme() -> bool:
-            # §6.10：反向极值突破起点极值（仅在反向端点不能成立为有效确认时撤销）
+        def _breaks_start_extreme(candidate_fx: Fractal) -> bool:
+            # §6.10 / R13：反向极值突破起点极值（仅在反向端点不能成立为有效确认时撤销）。
+            # 极值观察范围为当前起点至候选之间的全部标准 K 线，而非仅端点分型。
             if start_fx.fx_type == FractalType.BOTTOM:
-                return fx.low < start_fx.low
-            return fx.high > start_fx.high
+                if candidate_fx.low < start_fx.low:
+                    return True
+            else:
+                if candidate_fx.high > start_fx.high:
+                    return True
+            return _bars_break_start_extreme(
+                start_fx, candidate_fx.center_bar_idx, normalized_bars
+            )
 
         reverse_has_gap = _has_enough_pen_gap(best_fx, fx, normalized_bars)
         if (
             pending_reverse_mode == PENDING_REVERSE_MODE_EFFECTIVE_ONLY
             and not reverse_has_gap
         ):
-            if _breaks_start_extreme():
+            if _breaks_start_extreme(fx):
                 return best_idx, False, None, True
             k += 1
             continue
@@ -312,7 +388,7 @@ def _extend_until_reversal(
         if _is_structurally_valid_pen_pair(best_fx, pending_reverse, normalized_bars):
             return best_idx, True, pending_reverse_idx, False
 
-        if _breaks_start_extreme():
+        if _breaks_start_extreme(fx):
             return best_idx, False, None, True
 
         k += 1
@@ -389,7 +465,10 @@ def _identify_bis_from_start(
             pending_reverse_mode,
         )
         if invalid_start:
-            # §6.10：当前起点被反向极值突破，撤销本次候选链并让 bootstrap 重评起点
+            # §6.10 / §6.11：当前候选起点被反向极值突破。
+            # 尚未形成已确认前缀时，退出本次评估并由 bootstrap 重评起点；
+            # 已有已确认前缀时，其终点已冻结，不能替换为突破极值，也不能输出
+            # 与该冻结终点断开的不连续尾段，因此直接保留前缀并挂起尾段。
             break
         end_fx = fractals[end_idx]
         confirmed_ts = (
