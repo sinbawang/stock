@@ -60,6 +60,10 @@ class NormalizedBar:
     # R23：依赖 UNKNOWN 回溯产生的标准 K 线，记录方向首次解析（触发）时间；
     # 后续分型/笔的可识别时间不得早于该时间。普通 K 线为 None。
     unknown_resolved_ts: Optional[datetime] = None
+    # 新笔 §6.4：标准化 K 线最高/最低价的实际来源原始 K 线索引。
+    # 同价极值按 R16 最新来源口径取索引最大的来源；合成/手工对象可为 None。
+    high_src_idx: Optional[int] = None
+    low_src_idx: Optional[int] = None
 
     def __post_init__(self):
         if self.high < self.low:
@@ -110,9 +114,10 @@ class Bi:
     """
     笔（从一个分型到下一个反向分型）。
     
-    成笔条件：
+    成笔条件（§6，新笔口径）：
     - 起点和终点是类型相反的分型
-    - 至少间隔 1 根标准化 K 线
+    - 顶底分型经包含处理后三 K 窗口不得共用 K 线
+    - 顶分型最高原始 K 与底分型最低原始 K 之间（不含两端）至少 3 根原始 K 线
     - 涵盖的分型可能在末端被替换（浮筑）直到满足 §6.5 反向确认条件的反向结构出现
 
     工程状态口径（base-structure-spec §7 / R07 / R18）：

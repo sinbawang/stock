@@ -263,16 +263,23 @@ flowchart LR
 - 主结论：候选笔允许延伸，未确认前终点可被替换。
 - review 重点：确认“替换”不是“回写已确认笔”。
 
-### 3.1 成笔最小间隔三情形（标准 K 线口径）
+### 3.1 成笔最小间隔（新笔口径，2007-09-18 修订）
 
-| 情形 | 顶分型窗口 | 底分型窗口 | 中心索引差 | 结论 |
-| --- | --- | --- | --- | --- |
-| 共用 K 线 | K1,K2,K3 | K3,K4,K5 | 2 | 不满足（窗口重叠） |
-| 不共用但无独立 K | K1,K2,K3 | K4,K5,K6 | 3 | 不满足（独立 K 线数 0） |
-| 存在独立 K | K1,K2,K3 | K5,K6,K7 | 4 | 满足（K4 独立，独立 K 线数 1） |
+依据补充文章《忽闻台风可休市，聊赋七律说〈风灾〉》：
 
-- 独立 K 线数量 = `j - i - 3`，严格要求 `j - i >= 4`。
-- 计数对象是包含关系处理后的标准 K 线，不是原始 K 线。
+1. 顶分型与底分型经过包含处理后，三 K 窗口不得共用标准 K 线；
+2. 在满足 1 的前提下，顶分型最高原始 K 线与底分型最低原始 K 线之间（不含两端），不考虑包含关系，至少 3 根原始 K 线。
+
+| 情形 | 顶分型窗口 | 底分型窗口 | 中心索引差 | 原始极值间 K 数 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| 共用标准 K 线 | K1,K2,K3 | K3,K4,K5 | 2 | — | 不满足（条件 1 窗口重叠） |
+| 窗口不共用但原始极值间仅 2 根 | K1,K2,K3 | K4,K5,K6 | 3 | 2 | 不满足（条件 2 原始 K 不足 3 根） |
+| 窗口不共用且原始极值间 3 根 | K1,K2,K3 | K4,K5,K6（合并跨多根原始 K） | 3 | 3 | 满足新笔（窗口不共用 + 条件 2） |
+| 窗口不共用且原始极值间 3 根 | K1,K2,K3 | K5,K6,K7 | 4 | 3 | 满足新笔（旧笔也满足） |
+
+- 条件 2 等价于顶分型最高原始 K 索引 `t` 与底分型最低原始 K 索引 `b` 满足 `|b - t| >= 4`。
+- 条件 1 的计数对象是包含处理后的标准 K 线；条件 2 的计数对象是**原始 K 线**，不得混用。
+- 标准化 K 线合并组以 `high_src_idx` / `low_src_idx` 定位实际极值原始 K（同价按最新来源，§4.3.1）。
 
 ### 3.2 成笔价格约束反例（第 77 课）
 
@@ -468,7 +475,7 @@ flowchart TD
 - 是否已确认：是 | 否
 - 最终解释：
 
-## 6. 可验证案例清单（BS01–BS52）
+## 6. 可验证案例清单（BS01–BS53）
 
 > 本节案例已落为可执行单测：`tests/test_base_structure_visual_cases.py`。
 > 每个案例统一按以下链路记录与验证：
@@ -501,8 +508,8 @@ flowchart TD
 | BS08 | 严格顶分型 | 候选分型 | 成立：中心索引 1，`price=20` | `test_bs08_strict_top_fractal_is_formed` |
 | BS09 | 严格底分型 | 候选分型 | 成立：中心索引 1，`price=10` | `test_bs09_strict_bottom_fractal_is_formed` |
 | BS10 | 分型共用K线 | 结合律 / 成笔 | 分型窗口冲突按 §5.8 排除较晚候选，最终不成笔 | `test_bs10_fractals_sharing_kline_cannot_form_bi` |
-| BS11 | 分型间无独立K线 | 成笔间隔 | 严格成笔不成立：中心差 3，独立 K 线数 0 | `test_bs11_no_independent_kline_between_fractals_fails_bi` |
-| BS12 | 分型之间一根独立K线 | 成笔间隔 | 间隔通过：中心差 4，独立 K 线数 1，输出向下笔 | `test_bs12_one_independent_kline_between_fractals_passes_gap` |
+| BS11 | 分型窗口不共用但原始极值间仅 2 根 K | 成笔间隔（新笔） | 不满足条件 2：中心差 3，原始极值 K 之间只有 2 根 K | `test_bs11_center_gap_3_with_only_two_raw_bars_between_extremes_fails_bi` |
+| BS12 | 原始极值间 3 根 K | 成笔间隔（新笔） | 满足新笔：中心差 4，原始极值 K 之间有 3 根 K，输出向下笔 | `test_bs12_three_raw_bars_between_extremes_passes_new_pen_gap` |
 | BS13 | 顶K完全位于底K内 | 成笔价格 | 不成笔：底中心 `[10,20]`、顶中心 `[12,18]`，不满足 `T.high > B.high` | `test_bs13_top_center_inside_bottom_center_fails_price` |
 | BS14 | 顶底价格区间部分重叠且顶高于底上沿 | 成笔价格 | 价格条件通过：底中心 `[10,20]`、顶中心 `[16,25]`，输出向上笔 | `test_bs14_partial_overlap_with_top_above_bottom_high_passes_price` |
 | BS15 | 连续更高顶 | 同类分型 | 替换前顶：顶20 → 顶25，保留顶25 | `test_bs15_higher_same_type_top_replaces_previous` |
@@ -543,6 +550,7 @@ flowchart TD
 | BS50 | Bootstrap 评分模式与历史起点稳定（R22） | Bootstrap / 模式隔离 | offline 模式可按全序列评分从 D 重启；realtime 模式禁用未来评分，保持历史首笔 `A→B` | `test_bs50_r22_bootstrap_modes_keep_historical_start_stable` |
 | BS51 | 连续无歧义合法顶底分型完备性（R25） | 完备性 / 非空输出 | 连续 6 个交替合法分型必须输出 5 笔连续笔序列，不得漏笔或提前停止 | `test_bs51_r25_unambiguous_alternating_fractals_emit_all_bis` |
 | BS52 | 实时轨恢复与结构边界（R27） | 结构边界 / 输出契约 | 历史结构 `A→B` 保留为 `is_active=False`；重启后 `D→E→F→G→H→I` 作为独立活跃结构输出，含 `structure_id` / `restart_reason` / `restart_detected_ts` | `test_bs52_r27_realtime_recovery_exposes_active_structure_and_boundary` |
+| BS53 | 新笔使用实际极值原始 K 索引 | 成笔间隔（新笔） | 中心差 3 且窗口不共用；`high_src_idx`/`low_src_idx` 指向实际极值来源，原始极值间 ≥3 根 K，允许成笔 | `test_bs53_new_pen_uses_actual_extreme_raw_k_source_indices` |
 
 说明：
 

@@ -197,8 +197,8 @@ class TestIdentifyBis:
         assert len(result) == 1
         assert result[0].start_ts == datetime(2024, 1, 1, 10, 0)
 
-    def test_min_gap_requires_independent_standard_k_bar(self):
-        """4.1：中心索引差 3（无独立标准K线）不得成笔，即使原始K线跨度>=4。"""
+    def test_new_pen_allows_center_gap_3_when_raw_extreme_gap_is_four(self):
+        """§6.4 新笔：窗口不共用时，中心差 3 仍可因原始 K 线极值间隔 >=3 而成笔。"""
         from chanlun.fractal import filter_consecutive_fractals, identify_fractals
 
         normalized = [
@@ -215,10 +215,12 @@ class TestIdentifyBis:
             (FractalType.TOP, 1),
             (FractalType.BOTTOM, 4),
         ]
-        assert identify_bis(fractals, normalized_bars=normalized) == []
+        result = identify_bis(fractals, normalized_bars=normalized)
+        assert len(result) == 1
+        assert result[0].direction == BiDirection.DOWN
 
     def test_min_gap_allows_one_independent_standard_k_bar(self):
-        """4.1：中心索引差 4（两窗口间有1根独立标准K线）允许成笔。"""
+        """§6.4 新笔：中心索引差 4 且原始极值间至少 3 根 K 线时允许成笔。"""
         from chanlun.fractal import filter_consecutive_fractals, identify_fractals
 
         normalized = [

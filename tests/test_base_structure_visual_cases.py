@@ -1,4 +1,4 @@
-"""基础结构可验证案例 BS01–BS52（spec_id: SPEC.BASE_STRUCTURE.CORE）。
+"""基础结构可验证案例 BS01–BS53（spec_id: SPEC.BASE_STRUCTURE.CORE）。
 
 对应 docs/chanlun/base-structure-visual-example-library.md §6。
 每个案例按链路：原始 K 线 → 标准化 K 线 → 候选/有效分型 → 笔端点 → 最终笔 → 确认状态。
@@ -144,7 +144,7 @@ def test_bs10_fractals_sharing_kline_cannot_form_bi():
     assert identify_bis(fractals, normalized_bars=normalized) == []
 
 
-def test_bs11_no_independent_kline_between_fractals_fails_bi():
+def test_bs11_center_gap_3_with_only_two_raw_bars_between_extremes_fails_bi():
     normalized = _nbars(
         [(10, 12), (15, 20), (11, 14), (8, 11), (5, 7), (7, 10)]
     )
@@ -157,7 +157,7 @@ def test_bs11_no_independent_kline_between_fractals_fails_bi():
     assert identify_bis(fractals, normalized_bars=normalized) == []
 
 
-def test_bs12_one_independent_kline_between_fractals_passes_gap():
+def test_bs12_three_raw_bars_between_extremes_passes_new_pen_gap():
     normalized = _nbars(
         [(10, 12), (15, 20), (11, 14), (9, 12), (8, 11), (5, 7), (7, 10)]
     )
@@ -915,3 +915,42 @@ def test_bs52_r27_realtime_recovery_exposes_active_structure_and_boundary():
         (6, 7, True),
         (7, 8, False),
     ]
+
+
+def test_bs53_new_pen_uses_actual_extreme_raw_k_source_indices():
+    """BS53：新笔条件2以实际最高/最低原始 K 来源计数，中心差 3 也可成笔。"""
+    normalized = [
+        NormalizedBar(
+            0, 12.0, 10.0, BASE_TS, BASE_TS, src_indices=[0],
+            high_src_idx=0, low_src_idx=0,
+        ),
+        NormalizedBar(
+            1, 20.0, 15.0, BASE_TS + timedelta(minutes=1), BASE_TS + timedelta(minutes=4),
+            src_indices=[1, 2, 3, 4], high_src_idx=1, low_src_idx=4,
+        ),
+        NormalizedBar(
+            2, 14.0, 11.0, BASE_TS + timedelta(minutes=5), BASE_TS + timedelta(minutes=5),
+            src_indices=[5], high_src_idx=5, low_src_idx=5,
+        ),
+        NormalizedBar(
+            3, 11.0, 8.0, BASE_TS + timedelta(minutes=6), BASE_TS + timedelta(minutes=6),
+            src_indices=[6], high_src_idx=6, low_src_idx=6,
+        ),
+        NormalizedBar(
+            4, 7.0, 5.0, BASE_TS + timedelta(minutes=7), BASE_TS + timedelta(minutes=7),
+            src_indices=[7], high_src_idx=7, low_src_idx=7,
+        ),
+        NormalizedBar(
+            5, 10.0, 7.0, BASE_TS + timedelta(minutes=8), BASE_TS + timedelta(minutes=8),
+            src_indices=[8], high_src_idx=8, low_src_idx=8,
+        ),
+    ]
+    fractals = filter_consecutive_fractals(identify_fractals(normalized))
+
+    assert [(fx.fx_type, fx.center_bar_idx) for fx in fractals] == [
+        (FractalType.TOP, 1),
+        (FractalType.BOTTOM, 4),
+    ]
+    result = identify_bis(fractals, normalized_bars=normalized)
+    assert len(result) == 1
+    assert result[0].direction == BiDirection.DOWN

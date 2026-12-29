@@ -147,7 +147,7 @@ tests: tests/test_segment.py, tests/test_zhongshu.py, tests/test_chanlun_analysi
 
 历史摘要：
 
-- 笔由类型相反的有效分型构成，必须满足端点价格约束和最小间隔约束。
+- 笔由类型相反的有效分型构成，必须满足端点价格约束和 2007-09-18 补充文章修订后的新笔两条间隔条件（见 [base-structure-spec.md](base-structure-spec.md) §6.4）。
 - 笔允许尾端延伸，但确认后应冻结。
 - 分型确认与笔确认联动，不能把所有三 K 分型直接视为稳定输入。
 - 当前工程仍保留若干 `pending_reverse_mode` 口径差异，这属于实现层边界，不再在主入口展开。

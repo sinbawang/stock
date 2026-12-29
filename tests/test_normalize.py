@@ -326,6 +326,25 @@ class TestNormalizeBars:
         assert [(row.low, row.high) for row in normalized] == [(5, 9), (10, 20)]
         assert normalized[-1].ts_high == datetime(2024, 1, 1, 9, 32)
         assert normalized[-1].ts_low == datetime(2024, 1, 1, 9, 32)
+        assert normalized[-1].high_src_idx == 2
+        assert normalized[-1].low_src_idx == 2
+
+    def test_r16_high_low_src_indices_track_separate_raw_sources(self):
+        """新笔 §6.4：合并标准 K 的最高/最低来源索引分别指向实际原始 K。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 9, 30), open=22, high=25, low=20, close=21),
+            Bar(ts=datetime(2024, 1, 1, 9, 31), open=15, high=18, low=12, close=15),
+            Bar(ts=datetime(2024, 1, 1, 9, 32), open=15, high=17, low=13, close=15),
+        ]
+
+        normalized = normalize_bars(bars)
+        merged = normalized[-1]
+        assert merged.src_indices == [1, 2]
+        assert (merged.low, merged.high) == (12, 17)
+        assert merged.high_src_idx == 2
+        assert merged.low_src_idx == 1
+        assert merged.ts_high == bars[2].ts
+        assert merged.ts_low == bars[1].ts
 
     def test_r16_unknown_replay_equal_extremes_use_latest_source(self):
         """R16：UNKNOWN 回溯路径的同价极值同样取最新来源时间。"""

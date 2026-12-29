@@ -41,7 +41,7 @@ SAMPLE_600900_5M_CSV = frozen_csv("600900", "5m")
 NESTED_DEFERRED_INVALIDATED_ANCHORS = [
     (
         SAMPLE_03690_30M_CSV,
-        ["down", "up", "down", "up", "down", "up", "down", "up", "down", "up", "down"],
+        ["up", "down", "up", "down", "up", "down", "up", "down", "up", "down", "up"],
     ),
     (
         SAMPLE_600900_5M_CSV,

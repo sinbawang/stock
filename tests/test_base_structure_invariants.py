@@ -68,8 +68,13 @@ def test_global_structure_invariants_on_random_valid_bars(seed: int) -> None:
     covered = [src for row in normalized for src in row.src_indices]
     assert covered == list(range(len(bars)))
 
-    # INV03 标准 K 线价格区间合法
+    # INV03 标准 K 线价格区间合法，极值来源索引与 R16 最新来源时间一致
     assert all(row.low <= row.high for row in normalized)
+    for row in normalized:
+        assert row.high_src_idx in row.src_indices
+        assert row.low_src_idx in row.src_indices
+        assert row.ts_high == bars[row.high_src_idx].ts
+        assert row.ts_low == bars[row.low_src_idx].ts
 
     # INV04 顶底分型满足严格三 K 极值条件
     for fractal in raw_fractals:
@@ -87,15 +92,19 @@ def test_global_structure_invariants_on_random_valid_bars(seed: int) -> None:
         # INV06 每一笔必须连接异类有效端点
         assert start_fx.fx_type != end_fx.fx_type
 
-        # INV07 每一笔中心索引差至少为 4
-        assert end_fx.center_bar_idx - start_fx.center_bar_idx >= 4
-
-        # INV08 每一笔满足统一价格区间条件 T.high > B.high
         top_fx, bottom_fx = (
             (end_fx, start_fx)
             if start_fx.fx_type == FractalType.BOTTOM
             else (start_fx, end_fx)
         )
+
+        # INV07 每一笔满足新笔两条间隔条件：窗口不共用 + 原始极值 K 之间至少 3 根
+        assert end_fx.center_bar_idx - start_fx.center_bar_idx >= 3
+        top_bar = normalized[top_fx.center_bar_idx]
+        bottom_bar = normalized[bottom_fx.center_bar_idx]
+        assert abs(top_bar.high_src_idx - bottom_bar.low_src_idx) >= 4
+
+        # INV08 每一笔满足统一价格区间条件 T.high > B.high
         assert top_fx.high > bottom_fx.high
 
     for left, right in zip(bis, bis[1:]):

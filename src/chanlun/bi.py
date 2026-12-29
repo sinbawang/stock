@@ -11,8 +11,11 @@ from typing import List, Literal, Optional
 from .models import Fractal, Bi, BiStructure, FractalType, BiDirection, NormalizedBar
 
 
-# 成笔最小间隔（§6.2.1）：标准 K 线中心索引差 j - i >= 4（两分型窗口间至少 1 根独立标准 K）。
-# 同时保留极值 K 线间原始索引跨度 >= 4 作为保守护栏。
+# §6.4 新笔口径（2007-09-18 修订）：
+# 条件1：顶底分型三 K 窗口不得共用标准 K，中心索引差 j - i >= 3。
+# 条件2：顶分型最高原始 K 与底分型最低原始 K 之间（不含两端）至少 3 根原始 K，
+# 等价于原始 K 索引差 >= 4。
+MIN_WINDOW_CENTER_GAP = 3
 MIN_EXTREME_GAP = 4
 MAX_INITIAL_START_SCAN = 8
 PENDING_REVERSE_MODE_ANY = "any"
@@ -80,11 +83,11 @@ def _fractal_extreme_raw_idx(
     is_start: bool,
 ) -> Optional[int]:
     """
-    返回分型三K窗口中的“极值K线”索引（按原始K线 idx）。
+    返回分型“最高/最低原始 K 线”索引（按原始 K 线 idx）。
 
-    为保证间隔判定保守可靠：
-    - 起点分型使用更靠右的极值K线（离终点更近）
-    - 终点分型使用更靠左的极值K线（离起点更近）
+    真实标准化链路优先使用 NormalizedBar.high_src_idx / low_src_idx；
+    合成/手工对象缺失该字段时，退化到 src_indices，并按保守边界取最靠近
+    对端的来源（起点取靠右者、终点取靠左者）。
     """
     if not normalized_bars:
         return fractal.center_bar_idx
@@ -98,14 +101,22 @@ def _fractal_extreme_raw_idx(
     if fractal.fx_type == FractalType.TOP:
         extreme_value = max(bar.high for bar in window)
         candidate_bars = [bar for bar in window if bar.high == extreme_value]
+        source_attr = "high_src_idx"
     else:
         extreme_value = min(bar.low for bar in window)
         candidate_bars = [bar for bar in window if bar.low == extreme_value]
+        source_attr = "low_src_idx"
 
-    candidate_raw_indices = [idx for bar in candidate_bars for idx in bar.src_indices]
-    if not candidate_raw_indices:
-        # 缺失映射时退回标准化索引近似。
-        candidate_raw_indices = [bar.idx for bar in candidate_bars]
+    candidate_raw_indices = []
+    for bar in candidate_bars:
+        source_idx = getattr(bar, source_attr)
+        if source_idx is not None:
+            candidate_raw_indices.append(source_idx)
+        elif bar.src_indices:
+            candidate_raw_indices.extend(bar.src_indices)
+        else:
+            # 缺失映射时退回标准化索引近似。
+            candidate_raw_indices.append(bar.idx)
 
     if not candidate_raw_indices:
         return None
@@ -119,21 +130,18 @@ def _has_enough_pen_gap(
     normalized_bars: Optional[List[NormalizedBar]],
 ) -> bool:
     """
-    成笔间隔判定（§6.3 / §6.4）。
-    第 77 课分型结合律（§5.4 / §5.8：相邻三 K 窗口不共享 K 线）在成笔层的复验。
-    原始候选分型不得跳过该复验直接配成笔。
+    新笔成笔间隔判定（§6.3 / §6.4，2007-09-18 修订）。
     必须同时满足：
-    1) 标准 K 线中心索引差 j - i >= 4（两窗口间至少 1 根独立标准 K 线）；
-    2) 顶分型与底分型三K窗口不重叠（不能共用K线）；
-    3) 顶分型最高K线与底分型最低K线之间（不含两端）在原始K线上至少 3 根K线（保守护栏）。
+    1) 顶分型与底分型三 K 窗口不共用标准 K 线；
+    2) 顶分型最高原始 K 线与底分型最低原始 K 线之间（不含两端），
+       不考虑包含关系，至少有 3 根原始 K 线（索引差 >= 4）。
     """
     center_gap = end_fx.center_bar_idx - start_fx.center_bar_idx
     if not normalized_bars:
-        # 无标准化K明细时，按中心索引近似：j - i >= 4。
+        # 无原始 K 明细时，把中心索引视作原始索引，按条件2保守校验。
         return center_gap >= MIN_EXTREME_GAP
 
-    # §6.2.1：计数对象是包含关系处理后的标准 K 线（中心索引差至少 4）。
-    if center_gap < MIN_EXTREME_GAP:
+    if center_gap < MIN_WINDOW_CENTER_GAP:
         return False
 
     start_span = _window_index_span(start_fx, normalized_bars)
@@ -143,14 +151,14 @@ def _has_enough_pen_gap(
 
     _, start_max = start_span
     end_min, _ = end_span
-    # 条件1：分型窗口不能共用K线。
+    # 条件1：分型窗口不能共用 K 线。
     if end_min <= start_max:
         return False
 
     start_extreme_idx = _fractal_extreme_raw_idx(start_fx, normalized_bars, is_start=True)
     end_extreme_idx = _fractal_extreme_raw_idx(end_fx, normalized_bars, is_start=False)
     if start_extreme_idx is None or end_extreme_idx is None:
-        # 无法定位极值K时，退回原始窗口跨度近似。
+        # 无法定位极值 K 时，退回原始窗口跨度近似。
         start_raw_span = _window_raw_index_span(start_fx, normalized_bars)
         end_raw_span = _window_raw_index_span(end_fx, normalized_bars)
         if start_raw_span is None or end_raw_span is None:
@@ -159,7 +167,7 @@ def _has_enough_pen_gap(
         end_raw_min, _ = end_raw_span
         return end_raw_min - start_raw_max >= MIN_EXTREME_GAP
 
-    # 条件2：极值K线之间（不含两端）在原始K线上至少 3 根。
+    # 条件2：最高/最低原始 K 线之间（不含两端）至少 3 根。
     return end_extreme_idx - start_extreme_idx >= MIN_EXTREME_GAP
 
 
@@ -205,7 +213,7 @@ def _is_structurally_valid_pen_pair(
 
     用于确认前一笔的反向证据必须满足结构有效笔条件：
     - 顶底交替（异类）；
-    - 窗口独立与最小间隔（§6.3 / §6.4）；
+    - 新笔窗口独立与原始 K 线最小间隔（§6.3 / §6.4）；
     - 方向无关价格条件 `T.high > B.high`（§6.5）。
     分型本身已由 §5.8 / §5.6 过滤为结构有效分型；内部结构由扫描过程
     对有效异类端点的处理保证。
@@ -688,7 +696,8 @@ def identify_bis(
 
     规格文档 §5.8 / §5.9、§6.1–§6.5、§6.10：
     - 笔由类型相反的两个结构有效分型构成（原始候选分型须先过窗口冲突、同类处理与成笔复验）
-    - 成笔条件：中心索引差 j - i >= 4、三 K 窗口不重叠、且满足方向无关价格条件 `T.high > B.high`
+    - 成笔条件（新笔）：三 K 窗口不重叠，顶底极值原始 K 线之间至少 3 根原始 K 线，
+      且满足方向无关价格条件 `T.high > B.high`
     - 笔末端可能被更强同类分型替代，直到反向分型出现后确认
     - 未确认反向极值突破起点极值时撤销当前候选并重评起点（§6.10）
     - 反向确认支持 any / effective_only / tail_mixed 三种模式（默认 effective_only）

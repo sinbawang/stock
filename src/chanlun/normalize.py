@@ -257,7 +257,9 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
                 ts_start=bar.ts,
                 ts_end=bar.ts,
                 src_indices=[i],
-                direction=None
+                direction=None,
+                high_src_idx=i,
+                low_src_idx=i,
             )
             for i, bar in enumerate(bars)
         ]
@@ -420,5 +422,22 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
             unknown_resolved_ts=current_unknown_resolved_ts,
         )
     )
+
+    # 新笔 §6.4：记录形成最终极值的原始 K 线索引（同价取最新来源，与 R16 一致）。
+    for nb in normalized:
+        if nb.high_src_idx is None and nb.src_indices:
+            high_sources = [
+                idx for idx in nb.src_indices
+                if 0 <= idx < len(bars) and bars[idx].high == nb.high
+            ]
+            if high_sources:
+                nb.high_src_idx = max(high_sources)
+        if nb.low_src_idx is None and nb.src_indices:
+            low_sources = [
+                idx for idx in nb.src_indices
+                if 0 <= idx < len(bars) and bars[idx].low == nb.low
+            ]
+            if low_sources:
+                nb.low_src_idx = max(low_sources)
 
     return normalized
