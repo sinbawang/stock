@@ -16,6 +16,7 @@ class LessonBoundaryCase:
     expected_min_segments_theory: int
     expected_min_segments_practical: int
     expected_first_stop_reason_practical: str | None = None
+    expected_first_confirmed_practical: bool | None = None
 
 
 def _bi(bi_id: int, direction: BiDirection, high: float, low: float) -> Bi:
@@ -98,14 +99,14 @@ def get_lesson_boundary_cases() -> list[LessonBoundaryCase]:
                 _bi(7, BiDirection.DOWN, 110.0, 108.6),
                 _bi(8, BiDirection.UP, 116.0, 109.0),
             ],
-            # 缺口分型后的再分辨：下跌特征序列在 bi3 出现缺口（bi5.low=109.4 未破
-            # bi3.low=109），先经一轮「弱同向未突破」，随后更晚同向强推进 bi7.low=108.6
-            # 破 bi3.low=109 → 缺口分型延迟确认旧线段终结（71 课「先破终点/先破起点」
-            # 再分辨主路径）。theory / practical 均落 `feature_sequence_gap_fractal_delayed_true`
-            # 且 confirmed=True。见 docs/chanlun/segment-visual-example-library.md 7.6 R6。
-            expected_first_stop_reason="feature_sequence_gap_fractal_delayed_true",
+            # S06/S07：缺口分型后的再分辨在 theory 必须等待第二特征序列经严格包含
+            # 处理后的完整反向分型；本夹具第二特征序列被包含压缩，尚未形成分型，
+            # 因此 theory 保持 pending。practical 保留 71 课捷径近似，仍按弱同向
+            # 未破后更晚同向强推进确认 `feature_sequence_gap_fractal_delayed_true`。
+            expected_first_stop_reason="exhausted_confirmed_bis",
             expected_first_stop_reason_practical="feature_sequence_gap_fractal_delayed_true",
-            expected_first_confirmed=True,
+            expected_first_confirmed=False,
+            expected_first_confirmed_practical=True,
             expected_min_segments_theory=2,
             expected_min_segments_practical=2,
         ),

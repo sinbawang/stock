@@ -108,8 +108,9 @@
 
 ## 当前 blocker
 
-- 78课「第二种情况第二特征序列」分型判定已论证为被 71课捷径蕴含：第二特征序列分型的「中元素越过左元素」左条件与捷径「先破终点」在几何上严格等价，捷径在左条件处即确认、早于完整分型（完整分型还须「中元素越过右元素」），故无需在同一窗口内再判一次（见 `segment-spec.md` 5.2 与 `test_78_second_feature_sequence_left_condition_equals_shortcut`）。`_rediscriminate_gap_break_detail` 在无任何一笔越过缺口 pivot 极值时 `return None`（pending）是理论正确行为（pivot 包含后续所有反向笔、特征序列被合并为单元素，捷径与分型都无法形成），非缺陷。78课「A+B+C 合一」已与 `is_reclaimed`/`absorbed_segment_ids` 显式对齐（`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`）。
-- reclaim / 重写 与 gap 再分辨交界仍是理论语义最复杂的一环，补 78课判定时需连同该交界一起收口。
+- **S06/S07 已落地（theory）**：缺口第二种情况 strict theory 由 `_second_feature_sequence_gap_break_detail()` 等待第二特征序列严格包含处理后的完整反向分型，不再用「同向第三笔先破第一笔终点」或分型左侧条件提前确认；71 课「第一笔破坏前线段」保留为有明确前提的独立分支。practical 的 71 课捷径单列于 `_rediscriminate_gap_break_detail_shortcut()`，只作工程近似并产出 `feature_sequence_gap_fractal_delayed_true`。回归锁定：`test_78_second_feature_sequence_requires_complete_fractal_not_left_condition`（E1/E2/E3 反例）、`test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence`。
+- 78 课「A+B+C 合一」的精确前提（B 对 A 第二种情况、C 未形成第二特征序列分型又直接新高/新低）目前仍由 `_segment_advances_extreme` 的工程映射近似承接，需在真实窗口继续审计，不能等同于完整原文证明。
+- reclaim / 重写 与 gap 再分辨交界仍是理论语义最复杂的一环，后续继续在真实窗口核对段链与 pending 边界。
 - **线段划分基线已决策：继续按 67 课特征序列（2026-12-01）**。65课「有重叠的连续三笔必然形成线段 / 线段被另一个线段破坏」是 67 课之前的概括；67 课明确以特征序列分型精确化，并声明「以后关于线段的划分，都以此精确的定义为基础」。`000591 day 2026-03-11~07-09` 的向上特征序列（bi106 被 bi108 包含）无底分型，故 theory 保持一段（`exhausted_confirmed_bis`）；practical 的 04-30 切分是更宽的 `reverse_break` 口径，不作为 theory 基线。78课「这个向下的线段」不适用：04-30 后只有 bi109 一笔向下，尚未构成向下线段。回归：`tests/test_segment_regression_000591.py::test_000591_day_2026_q2_theory_follows_lesson67_feature_sequence`。若未来改按 65 课切分，会改 `00700 5m` buy2like、`03690 5m->1m` 区间套 P2、`000591 day->5m` P4 等下游卡片，须整体重评。
 - 上游线段边界只要继续漂移，下游标准中枢完成态也会跟着漂移。
 - `2026-12-20` 71 课 reclaim 后漏判修复（`000651 1m` 方向-起止价矛盾伪段）后，冻结回放上 `forming buy3` 由 7 帧降为 5 帧、`confirmed buy3` 由 18 帧升为 20 帧；当前 HEAD 基线上 `test_example_library_real_cases.py` 的 `3S · 000591 5m` 卡片与 `test_signal_forming_reachability.py::test_three_class_forming_shadowed_by_confirmed_on_frozen_windows` 在修复前后均为红灯（与本修复无关），需后续单独收口。

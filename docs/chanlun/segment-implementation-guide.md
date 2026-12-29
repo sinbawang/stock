@@ -26,22 +26,23 @@ tests: tests/test_segment.py, tests/test_segment_regression_suite.py
 
 “8.2 当前仍待落地：无”仅表示该矩阵清单已完成，不代表后续理论收敛空间为零。
 
-当前实现已经吸收两条更严格的约束：
+当前实现已吸收以下约束，并把严格 theory 路径与 practical 工程近似分开：
 
 - 起段前三笔必须存在公共重叠区间
 - 反向特征序列在做分型前，会先做同序列内的非包含处理，生成标准特征序列
 - 段内优先用反向特征序列的直接顶/底分型确认终结
-- 对“第一二元素存在缺口”的特征序列分型，会按 71 课的再分辨思路，比较后续序列是先破第一笔终点还是先破第一笔起点，再决定旧线段终结还是延续
+- **theory 缺口第二种情况（S06）**：`_second_feature_sequence_gap_break_detail()` 严格按 67/78 课构造第二特征序列，整段做包含处理后等待完整反向分型；只满足分型左侧条件或「同向第三笔先破第一笔终点」不再视为确认
+- **71 课第一笔破坏分支（S07）**：仅按「转折点第一笔已破坏前线段」前提单独检测，不扩大为所有缺口第二种情况的通用捷径
+- **practical 工程近似**：`_rediscriminate_gap_break_detail_shortcut()`（通过 `use_shortcut=True` 显式选择）保留 71 课「先破终点/先破起点」捷径；`feature_sequence_gap_fractal_delayed_true` 仅由该 practical 路径产出
 
-但它仍不是 67、71 课的完整实现：
+但仍不是 67、71 课的完整理论实现：
 
-- 67 课第一种情况已实现
-- 67 课第二种情况（第一二元素有缺口）已实现最小闭环
-- 71 课更细的完整再分辨仍未全部落地
+- 67 课第一种情况与第二种情况严格分型均已实现 theory 路径
+- 71 课更细的多阶段再分辨仍只覆盖已落地的特殊分支；practical 捷径不能当作 theory 口径
 
-关于 78 课：78 课要求「第二种情况的第二特征序列分型判断必须严格按包含关系处理」。当前再分辨主路径采用 71 课「先破终点/先破起点」捷径（`_rediscriminate_gap_break_detail`），该捷径在判定上**蕴含** 67 课「第二特征序列分型」——分型「中元素越过左元素」的左条件与捷径「先破终点」在几何上严格等价（中元素低/高点恰等于同向第三笔终点，左元素低/高点恰等于缺口 pivot 终点），因此捷径在左条件处即确认、早于完整分型，78 课的包含处理要求被隐含满足，无需在同一窗口内再单独判一次第二特征序列分型（等价关系见 `test_78_second_feature_sequence_left_condition_equals_shortcut`）。
+关于 78 课：第二特征序列必须严格按包含关系处理，不能声称 71 课捷径「蕴含」完整分型——分型左条件与「先破终点」几何接近，但左条件成立不代表第三元素能确认完整分型（见 S06 反例测试 `test_78_second_feature_sequence_requires_complete_fractal_not_left_condition` 与 `test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence`）。
 
-78 课的「缺口后 C 段未成第二特征序列分型又直接新高/新低 → A+B+C 只算一个线段」规则对应「缺口候选失效 → 旧段延续吸收 B」+「后续同方向线段经 `_merge_segments_same_direction` 合流」的再吸收路径，以 `is_reclaimed=True` / `absorbed_segment_ids` 记录吸收身份（对应关系见 `test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`）。
+78 课的「缺口后 C 段未成第二特征序列分型又直接新高/新低 → A+B+C 只算一个线段」规则在当前实现中仍由「缺口候选失效 → 旧段延续吸收 B」+「后续同方向线段经 `_merge_segments_same_direction` 合流」近似承接，以 `is_reclaimed=True` / `absorbed_segment_ids` 记录吸收身份（`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`）。该合流条件（`_segment_advances_extreme`）只是工程映射，不等于完整证明了 78 课 A/B/C 前提，需在真实窗口继续核对。
 
 ## 1. 输入口径
 
@@ -129,14 +130,14 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 
 ## 4. 线段终结
 
-当前实现先看反向特征序列是否已经形成可直接确认的顶/底分型；只有还没形成这类分型时，才退回“破坏笔是否破坏最近关键低点/高点”的简化判定。
+theory 模式先看反向特征序列是否已经形成可直接确认的严格顶/底分型；practical 模式在未形成时允许退回“破坏笔是否破坏最近关键低点/高点”的简化判定。
 
 ### 直接特征序列分型终结
 
-在判顶/底分型前，当前实现会先把反向特征序列按 65 课的非包含思路做一次标准化：
+在判顶/底分型前，当前实现会先把反向特征序列做一次标准化：
 
 - 只在同一条反向特征序列内部处理包含关系
-- 相邻特征元素若出现包含，按当前序列方向做合并
+- 相邻特征元素若出现包含，按**所属线段方向**合并（向上段取高高、向下段取低低）
 - 合并后的元素继续参与后续分型判断
 
 - 向上线段：抽取段内向下笔作为反向特征序列；若连续三个反向元素形成顶分型，且前两个元素之间没有缺口，则线段在该顶分型高点处终结
@@ -146,14 +147,10 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 
 ### 有缺口的第二种情况
 
-- 若反向特征序列分型的第一、第二元素之间存在缺口，当前实现不会立刻终结旧线段
-- 这时会把该分型对应的反向笔记为待确认转折点，并把它视为新序列的第一笔
-- 若后续同向第三笔先破这第一笔的终点，则确认新线段成立，旧线段在原分型极值处终结
-- 若后续反向笔先破这第一笔的起点，则视为旧线段延续，撤销这次候选分界点
+- **theory（S06 严格路径）**：若反向特征序列分型的第一、第二元素之间存在缺口，不立刻终结旧线段；由 `_second_feature_sequence_gap_break_detail()` 从候选极值点开始构造反向走势的第二特征序列，整段严格做包含处理，等待完整反向分型后才确认旧线段在候选极值处终结（`feature_sequence_gap_fractal`）。若反向笔先突破候选极值，则候选失效、旧段延续。只满足分型左侧条件或同向第三笔先破第一笔终点都不足以确认。
+- **practical（71 课捷径近似）**：显式通过 `use_shortcut=True` 调用 `_rediscriminate_gap_break_detail_shortcut()`，按「后续同向第三笔先破第一笔终点 → 确认；后续反向笔先破第一笔起点 → 撤销候选」近似处理，可产出 `feature_sequence_gap_fractal` 或 `feature_sequence_gap_fractal_delayed_true`。该路径与 theory 严格第二特征序列流程分离，不能作为理论证明。
 
-这对应 67 课的第二种情况，目前状态码记为 `feature_sequence_gap_fractal`。
-
-### 第一笔破坏前线段（71课第一种情况）
+### 第一笔破坏前线段（71 课特殊分支）
 
 - 从转折点开始，若第一笔反向笔就破坏了前线段，且该笔延伸出三笔后第三笔破第一笔的结束位置，则新线段一定形成、前线段一定结束
 - 当前实现把这条主路径正式建模为理论确认：`_first_bi_breaks_prior_segment_and_third_extends()` 在**每个转折轮次**检测该条件（不限于 seed 后的首轮：reclaim 把段尾推进到新极值后，新极值后的第一根反向笔同样是「转折点第一笔」），满足时以 `first_bi_break_then_third_extends`（`theory_confirmed`）确认前线段结束，下一段从该转折第一笔开始
@@ -205,7 +202,7 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 - `feature_sequence_fractal`：反向特征序列已经形成可直接确认的顶/底分型，旧线段在该分型对应极值处终结
 - `feature_sequence_gap_fractal`：反向特征序列分型的第一二元素存在缺口，需等待其后的反向序列再长出分型，随后回头确认旧线段终结
 - `feature_sequence_gap_fractal_delayed_true`：缺口分型进入再分辨后，先经历至少一轮“弱同向未突破”，随后由更晚一轮同向强推进确认旧线段终结
-- `first_bi_break_then_third_extends`：转折点第一笔破坏前线段，且第三笔破第一笔结束位置，前线段确认终结（71课第一种情况）
+- `first_bi_break_then_third_extends`：转折点第一笔破坏前线段，且第三笔破第一笔结束位置，前线段确认终结（71 课第一笔破坏特殊分支）
 - `first_bi_break_then_contained_third_breaks_end`：转折点第一笔破坏前线段，第三笔被第一笔包含，后续先破第一笔结束位置，前线段确认终结（71课复杂情形）
 - `reverse_break`：反向笔直接破坏最近关键低点或关键高点，前一线段立即确认终结
 - `reverse_break_after_gap`：保留码（契约声明、当前实现不产出；对应场景当前解析为 `reverse_break`）
@@ -402,7 +399,7 @@ A/B 最小验证命令：
 | 编号 | 触发条件（缺口候选后） | 当前工程行为 | 目标严格化行为 | 预期状态码 | 建议测试锚点 |
 |---|---|---|---|---|---|
 | R1 | 多候选连续出现（A 后 B）且 A/B 都可在后续触发 | 固定“后候选覆盖前候选” | 增加可切换策略并固定默认优先级（后候选覆盖或首次有效优先二选一） | `feature_sequence_gap_fractal` 或新增细分码 | `test_multiple_gap_candidates_switch_priority_deterministically` |
-| R2 | 先弱同向、再弱反向、再同向强突破（多轮弱信号穿插） | 已覆盖部分路径，仍有分支空白 | 明确多轮序列的判决顺序与终止条件，避免同型样本出现不同结论 | `feature_sequence_gap_fractal_delayed_true` | `test_gap_candidate_weak_reverse_then_late_strong_same_dir_confirms_break` |
+| R2 | 先弱同向、再弱反向、再同向强突破（多轮弱信号穿插） | practical 捷径已覆盖；theory 须等第二特征序列完整分型（S06） | 明确多轮序列的判决顺序与终止条件，避免同型样本出现不同结论 | practical：`feature_sequence_gap_fractal_delayed_true`；theory：严格分型或 pending | `test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence` |
 | R3 | 先出现可判 False 信号，后续又出现可判 True 信号（冲突） | 已固定为“先破起点优先” | 一旦缺口再分辨先触发 False（先破第一笔起点），当前线段后续不再接受 gap 候选 True 翻案，改由后续常规终结规则确认 | `reverse_break`（优先）或后续常规终结码 | `test_gap_false_outcome_has_priority_over_late_true_candidate` |
 | R4 | 候选跨段边界，后续三笔同时可作为旧段再分辨与新段起段种子 | 主路径已防吞并，但边界口径散落 | 统一边界裁剪规则：旧段判决窗口与新段起段窗口互斥 | `feature_sequence_gap_fractal` + 新段正常起段 | `test_next_segment_waits_for_fresh_three_bi_seed_after_break` |
 | R5 | 特征序列在包含合并后，候选索引与原始索引错位 | 已有稳定性基线 | 固化“候选索引映射不回退”规则，明确映射优先级 | `feature_sequence_gap_fractal` | `test_gap_candidate_stays_stable_when_feature_sequence_is_merged` |
@@ -482,8 +479,8 @@ A/B 最小验证命令：
 状态：已落测试基线，见 `test_gap_fractal_then_break_first_bi_start_keeps_prior_segment`。
 3. 缺口分型后，先出现弱同向恢复但不破终点，再被反向破起点（应判延续）。
 状态：已落测试基线，见 `test_gap_candidate_weak_recovery_then_late_reverse_break_keeps_prior_segment`。
-4. 缺口分型后，先出现弱反向未破起点，再由同向强推进破终点（应判终结）。
-状态：已完成（pass），见 `test_gap_candidate_weak_reverse_then_late_strong_same_dir_confirms_break` 与 `test_delayed_true_path_emits_dedicated_stop_reason`。
+4. 缺口分型后，先出现弱反向未破起点，再由同向强推进破终点（practical 捷径判终结；theory S06 须等第二特征序列完整分型）。
+状态：practical 路径已锁定，见 `test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence` 与 `test_delayed_true_path_emits_dedicated_stop_reason`；theory 严格路径见 S06 反例测试。
 5. 同一候选转折点后出现多次来回，最终首次有效触发决定（防抖与首次有效优先）。
 状态：已先固化当前工程替代策略“后候选覆盖前候选”，见 `test_multiple_gap_candidates_switch_priority_deterministically`；后续若切到“首次有效优先”，需连同测试一起改口径。
 6. 缺口分型候选形成后，后续特征序列被包含合并改写（标准特征序列稳定性）。
@@ -508,21 +505,24 @@ A/B 最小验证命令：
 | 1 | 先破第一笔终点，旧段终结 | 已完成（pass） | `test_gap_fractal_then_break_first_bi_end_confirms_new_segment` |
 | 2 | 先破第一笔起点，旧段延续 | 已完成（pass） | `test_gap_fractal_then_break_first_bi_start_keeps_prior_segment` |
 | 3 | 弱同向恢复后再破起点（延续） | 已完成（pass） | `test_gap_candidate_weak_recovery_then_late_reverse_break_keeps_prior_segment` |
-| 4 | 弱反向后再强同向破终点（终结） | 已完成（pass） | `test_gap_candidate_weak_reverse_then_late_strong_same_dir_confirms_break`、`test_delayed_true_path_emits_dedicated_stop_reason` |
+| 4 | 弱反向后再强同向破终点（practical 捷径终结） | 已完成（pass） | `test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence`、`test_delayed_true_path_emits_dedicated_stop_reason` |
 | 5 | 候选切换优先级 | 已完成（pass） | `test_multiple_gap_candidates_switch_priority_deterministically` |
 | 6 | 包含合并后的候选稳定性 | 已完成（pass） | `test_gap_candidate_stays_stable_when_feature_sequence_is_merged` |
 | 7 | 不吞并下一段起段三笔 | 已完成（pass，主测试覆盖） | `test_next_segment_waits_for_fresh_three_bi_seed_after_break` |
 | 8 | 连续候选优先级替代规则 | 已并入第5条 | 同上 |
 
-### 8.4 第4条实现切入点（代码）
+### 8.4 第4条实现切入点（代码，practical 捷径历史记录）
 
-- 主函数：`src/chanlun/segment.py` 的 `_rediscriminate_gap_break(...)`
+> S06/S07 后：本节只描述 practical 的 71 课捷径近似；theory 缺口第二种情况由
+> `_second_feature_sequence_gap_break_detail()` 严格等待第二特征序列完整分型。
+
+- 主函数：`src/chanlun/segment.py` 的 `_rediscriminate_gap_break_detail_shortcut(...)`
 - 当前行为：一旦满足当前轮的“同向笔突破 first_end_extreme”，即立刻返回 `True`
 - 第4条目标：允许“弱反向/弱同向”先走一轮，再在后续轮次出现“同向强推进”时确认 `True`
 - 建议改法：
-	1. 在 `_rediscriminate_gap_break(...)` 内增加“至少经历一次弱轮次”的状态标记（不改外部接口）。
+	1. 在 `_rediscriminate_gap_break_detail_shortcut(...)` 内保留“至少经历一次弱轮次”的状态标记。
 	2. 仅当已进入弱轮次后再满足突破条件时返回 `True`，并保持先破起点返回 `False` 的优先级不变。
-	3. 落地后将第4条 `xfail` 转为正常断言，并复跑 `tests/test_segment.py`。
+	3. 该路径的结果不得升级为 theory 严格确认。
 
 建议测试文件：`tests/test_segment_rediscrimination_matrix.py`。
 
@@ -532,14 +532,15 @@ A/B 最小验证命令：
 避免“同图不同判”。`GapCandidateState` 取值与含义：
 
 - `NONE`：无缺口候选。
-- `CONFIRMED`：缺口再分辨为 `True`（后续同向先破第一笔终点）。
-- `INVALIDATED`：缺口再分辨为 `False`（后续反向先破第一笔起点），且未进入 defer。
+- `CONFIRMED`：缺口再分辨为 `True`（theory：第二特征序列完整反向分型成立；practical：捷径中后续同向先破第一笔终点）。
+- `INVALIDATED`：缺口再分辨为 `False`（反向笔先突破候选极值/第一笔起点），且未进入 defer。
 - `DEFERRED`：缺口再分辨为 `False`，但满足 `enable_gap_false_defer` 且候选恰为当前 cursor、后续笔数足够，延迟到下一轮再判。
 - `PENDING`：再分辨为 `None`（证据不足），暂不下结论。
 
 判决优先级（高 → 低）：
 
-1. **CONFIRMED**：立即按缺口分型终结，`stop_reason` 为 `feature_sequence_gap_fractal` 或
+1. **CONFIRMED**：立即按缺口分型终结，theory 为严格第二特征序列分型对应的
+   `feature_sequence_gap_fractal`；practical 捷径为 `feature_sequence_gap_fractal` 或
    `feature_sequence_gap_fractal_delayed_true`。唯一例外是 practical 下的 DOWN 段弱缺口延迟：
    当前同向笔未破 `last_same_extreme` 时暂缓确认，随后在 DOWN 分支由 `weak_down_rebound`
    （下一反向笔越过当前反向笔极值，`_reverse_confirms_gap_break`）按 `reverse_break` 兑现；

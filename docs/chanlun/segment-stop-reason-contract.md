@@ -27,11 +27,11 @@ tests: tests/test_segment_rediscrimination_matrix.py, tests/test_segment.py
 1. `theory_confirmed`
 - `feature_sequence_fractal`
 - `feature_sequence_gap_fractal`
-- `feature_sequence_gap_fractal_delayed_true`
 - `first_bi_break_then_third_extends`
 - `first_bi_break_then_contained_third_breaks_end`
 
 2. `fallback_confirmed`
+- `feature_sequence_gap_fractal_delayed_true`（仅 practical 71 课捷径近似产出，非严格 theory 分型确认）
 - `reverse_break`
 - `reverse_break_after_gap`（保留码，当前实现不产出，见“保留码说明”）
 
@@ -44,6 +44,8 @@ tests: tests/test_segment_rediscrimination_matrix.py, tests/test_segment.py
 
 4. `unknown`
 - 空集合（仅用于未知码或空值兜底）
+
+> 分类边界（S06/S07）：`feature_sequence_gap_fractal` 在 theory 只表示第二特征序列严格包含处理后出现完整反向分型；`feature_sequence_gap_fractal_delayed_true` 只由 practical 的 71 课捷径近似产出，因此归入 `fallback_confirmed`，不得当作严格理论确认消费。
 
 ## 保留码说明
 

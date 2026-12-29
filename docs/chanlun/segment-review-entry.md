@@ -23,7 +23,7 @@
 2. [../analysis/chanlun-line-segment-original-and-comparison.md](../analysis/chanlun-line-segment-original-and-comparison.md)
 3. `books/chanzhongshuochan_lessons/articles_md/lesson_062_教你炒股票62：分型、笔与线段.md`
 4. `books/chanzhongshuochan_lessons/articles_md/lesson_063_教你炒股票63：替各位理理基本概念.md`
-5. `books/chanzhongshuochan_lessons/articles_md/lesson_067_教你炒股票67：线段划分标准的再研究.md`
+5. `books/chanzhongshuochan_lessons/articles_md/lesson_067_教你炒股票67：线段的划分标准.md`
 6. `books/chanzhongshuochan_lessons/articles_md/lesson_071_教你炒股票71：线段划分标准的再分辨.md`
 7. `books/chanzhongshuochan_lessons/articles_md/lesson_078_教你炒股票78：继续说线段的划分.md`
 
@@ -78,8 +78,9 @@
 
 关注点：
 
-- 67 课第二种情况是否已与普通直接分型终结区分开。
-- 71 课 R1-R6 分支里哪些已经闭环，哪些仍是工程近似。
+- 67 课第二种情况是否已与普通直接分型终结区分开，且是否等待第二特征序列**完整反向分型**（不能只看分型左侧条件）。
+- 71 课「第一笔破坏前线段」特殊分支是否有明确前提，是否与缺口第二种情况严格拆分。
+- theory 严格路径与 practical 71 课捷径近似是否分层清楚（尤其 `feature_sequence_gap_fractal_delayed_true` 只应出现在 practical）。
 - 当前 gap/缺口场景是否会导致旧段误终结或误延续。
 
 建议先补的样例类型：
@@ -90,7 +91,7 @@
 
 当前可直接进入 review 的现成案例：
 
-1. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.6 节 `R6` 缺口再分辨延迟确认正例。
+1. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.6 节 `R6`：theory 严格等待 vs practical 捷径近似对照。
 2. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.7 节 “先破第一笔起点，候选撤销并延续旧段”反例。
 3. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.8 节 `SZ.000591 15m` 真实回归窗口。
 4. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.9 节 `HK.00700 15m` 真实回归窗口。

@@ -10,7 +10,7 @@ from .models import Bi, BiDirection, Segment, SegmentTailInterpretation
 STOP_REASON_LABELS = {
     "feature_sequence_fractal": "反向特征序列已形成无缺口分型，旧线段在该极值处终结",
     "feature_sequence_gap_fractal": "反向特征序列形成缺口分型，等待后续再分辨确认旧线段终结",
-    "feature_sequence_gap_fractal_delayed_true": "缺口分型经历至少一轮弱同向未突破后，由更晚一轮同向强推进确认终结",
+    "feature_sequence_gap_fractal_delayed_true": "practical 71课捷径：缺口分型经历至少一轮弱同向未突破后，由更晚一轮同向强推进确认终结",
     "first_bi_break_then_third_extends": "转折点第一笔破坏前线段，且第三笔破第一笔结束位置，前线段确认终结",
     "first_bi_break_then_contained_third_breaks_end": "转折点第一笔破坏前线段，第三笔被第一笔包含，后续先破第一笔结束位置，前线段确认终结",
     "reverse_break": "反向笔直接突破最近关键低/高点，旧线段立即确认终结",
@@ -36,7 +36,7 @@ class StopOutcomeCategory(str, Enum):
 STOP_REASON_CATEGORIES = {
     "feature_sequence_fractal": StopOutcomeCategory.THEORY_CONFIRMED,
     "feature_sequence_gap_fractal": StopOutcomeCategory.THEORY_CONFIRMED,
-    "feature_sequence_gap_fractal_delayed_true": StopOutcomeCategory.THEORY_CONFIRMED,
+    "feature_sequence_gap_fractal_delayed_true": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "first_bi_break_then_third_extends": StopOutcomeCategory.THEORY_CONFIRMED,
     "first_bi_break_then_contained_third_breaks_end": StopOutcomeCategory.THEORY_CONFIRMED,
     "reverse_break": StopOutcomeCategory.FALLBACK_CONFIRMED,
@@ -915,11 +915,16 @@ def _evaluate_gap_candidate_state(
     gap_candidate_idx: Optional[int],
     *,
     should_defer_after_local_gap_false: bool = False,
+    use_shortcut: bool = False,
 ) -> tuple[GapCandidateState, bool, Optional[int], Optional[int], Optional[str]]:
     if gap_candidate_idx is None:
         return GapCandidateState.NONE, False, None, None, None
 
-    pending_gap_outcome, is_delayed_true = _rediscriminate_gap_break_detail(bis, gap_candidate_idx)
+    pending_gap_outcome, is_delayed_true = _rediscriminate_gap_break_detail(
+        bis,
+        gap_candidate_idx,
+        use_shortcut=use_shortcut,
+    )
     if pending_gap_outcome is True:
         end_idx = gap_candidate_idx - 1
         break_idx = gap_candidate_idx
@@ -941,10 +946,13 @@ def _evaluate_gap_candidate_state(
 def _evaluate_pending_gap_candidate(
     bis: List[Bi],
     gap_candidate_idx: Optional[int],
+    *,
+    use_shortcut: bool = False,
 ) -> tuple[Optional[bool], bool, Optional[int], Optional[int], Optional[str]]:
     state, is_delayed_true, end_idx, break_idx, stop_reason = _evaluate_gap_candidate_state(
         bis,
         gap_candidate_idx,
+        use_shortcut=use_shortcut,
     )
     if state == GapCandidateState.CONFIRMED:
         return True, is_delayed_true, end_idx, break_idx, stop_reason
@@ -953,18 +961,85 @@ def _evaluate_pending_gap_candidate(
     return None, False, None, None, None
 
 
-def _rediscriminate_gap_break_detail(
+def _second_feature_sequence_gap_break_detail(
     bis: List[Bi],
     start_idx: int,
 ) -> tuple[Optional[bool], bool]:
-    """
-    缺口分型后的再分辨细节。
+    """67/78 课严格再分辨：等待第二特征序列包含处理后的反向分型。
 
-    Returns:
-        (outcome, is_delayed_true)
-        - outcome: True / False / None
-        - is_delayed_true: 仅当 outcome=True 且经历过至少一轮“弱同向未突破”时为 True
+    `start_idx` 是缺口分型对应的第一根反向笔（候选转折点之后的新段第一笔）。
+    第二特征序列由其后与候选新段反向的笔组成，整段按候选新段方向做包含处理；
+    不检查缺口，只等待三元素反向分型成立。
     """
+    if start_idx + 1 >= len(bis):
+        return None, False
+
+    first_bi = bis[start_idx]
+    candidate_direction = first_bi.direction
+    feature_direction = (
+        BiDirection.UP if candidate_direction == BiDirection.DOWN else BiDirection.DOWN
+    )
+    pivot_extreme = first_bi.high if candidate_direction == BiDirection.DOWN else first_bi.low
+    merge_trend_up = candidate_direction == BiDirection.UP
+    standard_sequence: List[_FeatureSequenceElement] = []
+
+    feature_idx = start_idx + 1
+    while feature_idx < len(bis):
+        feature_bi = bis[feature_idx]
+        if feature_bi.direction != feature_direction:
+            return None, False
+
+        if candidate_direction == BiDirection.DOWN:
+            if feature_bi.high > pivot_extreme:
+                return False, False
+        elif feature_bi.low < pivot_extreme:
+            return False, False
+
+        current = _FeatureSequenceElement(
+            high=feature_bi.high,
+            low=feature_bi.low,
+            source_indices=[feature_idx],
+            feature_sequence_id=start_idx,
+            belongs_to_new_segment=True,
+        )
+        if standard_sequence and _contains(standard_sequence[-1], current):
+            standard_sequence[-1] = _merge_feature_sequence_element(
+                standard_sequence[-1],
+                current,
+                trend_up=merge_trend_up,
+            )
+        else:
+            standard_sequence.append(current)
+
+        if len(standard_sequence) >= 3:
+            left, middle, right = standard_sequence[-3:]
+            if candidate_direction == BiDirection.DOWN:
+                is_fractal = (
+                    middle.high < left.high
+                    and middle.high < right.high
+                    and middle.low < left.low
+                    and middle.low < right.low
+                )
+            else:
+                is_fractal = (
+                    middle.high > left.high
+                    and middle.high > right.high
+                    and middle.low > left.low
+                    and middle.low > right.low
+                )
+            if is_fractal:
+                return True, False
+
+        feature_idx += 2
+
+    return None, False
+
+
+def _rediscriminate_gap_break_detail_shortcut(
+    bis: List[Bi],
+    start_idx: int,
+) -> tuple[Optional[bool], bool]:
+    """practical 工程近似：71 课同向第三笔先破第一笔终点，不等第二特征序列完整分型。"""
     if start_idx + 2 >= len(bis):
         return None, False
 
@@ -990,13 +1065,27 @@ def _rediscriminate_gap_break_detail(
             return None, False
 
         if _same_direction_extends(direction, same_dir_bi, first_end_extreme):
-            # 只有在已经经历过一次弱轮次后，后续的强同向推进才被视为延迟确认。
             return True, has_seen_weak_round
 
         has_seen_weak_round = True
         cursor += 2
 
     return None, False
+
+
+def _rediscriminate_gap_break_detail(
+    bis: List[Bi],
+    start_idx: int,
+    *,
+    use_shortcut: bool = False,
+) -> tuple[Optional[bool], bool]:
+    """缺口分型后的再分辨细节。
+
+    theory 使用 67/78 课第二特征序列严格分型；practical 可显式选择 71 课捷径工程近似。
+    """
+    if use_shortcut:
+        return _rediscriminate_gap_break_detail_shortcut(bis, start_idx)
+    return _second_feature_sequence_gap_break_detail(bis, start_idx)
 
 
 def _segment_extremes(
@@ -1216,6 +1305,7 @@ def _resolve_later_confirmed_seed(
     require_initial_progression: bool = False,
     enable_fallback_reverse_break: bool = True,
     enable_same_direction_fallback: bool = True,
+    strict_second_feature_sequence: bool = False,
 ) -> Optional[int]:
     """pending 段之后继续向右寻找第一个能形成「已确认」线段的种子。
 
@@ -1243,6 +1333,7 @@ def _resolve_later_confirmed_seed(
             enable_gap_false_defer=False,
             enable_fallback_reverse_break=enable_fallback_reverse_break,
             enable_same_direction_fallback=enable_same_direction_fallback,
+            strict_second_feature_sequence=strict_second_feature_sequence,
         )
         if probe is not None and probe[1]:
             return seed_start_idx
@@ -1269,10 +1360,13 @@ def _extend_segment(
     enable_gap_false_defer: bool = True,
     enable_fallback_reverse_break: bool = True,
     enable_same_direction_fallback: bool = True,
+    strict_second_feature_sequence: Optional[bool] = None,
     allow_weak_reextension: bool = True,
 ) -> Optional[Tuple[int, bool, Optional[int], str, Optional[int]]]:
     if start_idx + 2 >= len(bis):
         return None
+    if strict_second_feature_sequence is None:
+        strict_second_feature_sequence = not enable_fallback_reverse_break
 
     # 兼容旧调用：未显式传 require_initial_progression 时沿用 strict_segment_rules 语义。
     if require_initial_progression is None:
@@ -1468,6 +1562,7 @@ def _extend_segment(
                         bis,
                         pending_gap_break_idx,
                         should_defer_after_local_gap_false=should_defer_after_local_gap_false,
+                        use_shortcut=not strict_second_feature_sequence,
                     )
                 )
                 if gap_state == GapCandidateState.CONFIRMED:
@@ -1633,6 +1728,7 @@ def _extend_segment(
                                     bis,
                                     pending_gap_break_idx,
                                     should_defer_after_local_gap_false=False,
+                                    use_shortcut=not strict_second_feature_sequence,
                                 )
                             )
                             if gap_state == GapCandidateState.CONFIRMED:
@@ -1760,6 +1856,7 @@ def _extend_segment(
                                     bis,
                                     pending_gap_break_idx,
                                     should_defer_after_local_gap_false=False,
+                                    use_shortcut=not strict_second_feature_sequence,
                                 )
                             )
                             if gap_state == GapCandidateState.CONFIRMED:
@@ -1955,6 +2052,7 @@ def identify_segments(
             enable_gap_false_defer=enable_gap_false_defer,
             enable_fallback_reverse_break=enable_fallback_reverse_break,
             enable_same_direction_fallback=enable_same_direction_fallback,
+            strict_second_feature_sequence=not practical_mode,
             allow_weak_reextension=False,
         )
         if probe is None:
@@ -1973,6 +2071,7 @@ def identify_segments(
             enable_gap_false_defer=current_enable_gap_false_defer,
             enable_fallback_reverse_break=enable_fallback_reverse_break,
             enable_same_direction_fallback=enable_same_direction_fallback,
+            strict_second_feature_sequence=not practical_mode,
             allow_weak_reextension=bool(segments),
         )
         if result is None:
@@ -2047,6 +2146,7 @@ def identify_segments(
                 require_initial_progression=effective_require_initial_progression,
                 enable_fallback_reverse_break=enable_fallback_reverse_break,
                 enable_same_direction_fallback=enable_same_direction_fallback,
+                strict_second_feature_sequence=not practical_mode,
             )
             if recovery_start_idx is not None:
                 index = recovery_start_idx

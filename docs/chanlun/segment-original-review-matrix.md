@@ -12,7 +12,7 @@
 首轮聚焦线段最关键的原文与复盘材料：
 
 - 第62课：分型、笔、线段的关系。
-- 第63课：替代与确认边界对线段起止的影响。
+- 第63课：替各位理理基本概念（基本概念/级别梳理，不作为线段替代确认的直接定义出处）。
 - 第67课：线段划分标准与第一/第二种情况。
 - 第71课：线段划分标准的再分辨。
 - 第78课：继续说线段的划分（第二种情况第二特征序列的包含处理、A+B+C 合一）。
@@ -27,14 +27,14 @@
 | 课次 | 原文关键点（摘要） | 当前文档映射 | 判定 | 后续动作 |
 | --- | --- | --- | --- | --- |
 | 62 | 线段必须建立在笔的结构稳定性之上，不能脱离分型、笔的确认链。 | [segment-implementation-guide.md](segment-implementation-guide.md) 已明确线段仅基于确认笔生成。 | 基本一致 | 补“未确认尾笔不入段”的标准负例图。 |
-| 63 | 替代与确认会影响线段起段、延伸和终结，不能把候选状态误写成已确认结构。 | [segment-implementation-guide.md](segment-implementation-guide.md) 已区分确认线段与未确认尾段。 | 基本一致 | 已补“候选终结 vs 已确认终结”的对照模板，见 [segment-visual-example-library.md](segment-visual-example-library.md) 第 6 节；真实样本先看 `SZ.000651 30m` 的尾部待确认案例。 |
-| 67 | 起段三笔必须满足公共重叠；反向特征序列分型和第一/第二种情况是线段确认核心。 | [segment-implementation-guide.md](segment-implementation-guide.md) 已覆盖起段三笔公共重叠、直接分型终结、缺口第二种情况。 | 基本一致 | 已补“第一种情况/第二种情况/再分辨”并列模板，见 [segment-visual-example-library.md](segment-visual-example-library.md) 第 7 节；当前可先对照 `SZ.000591 15m` 与 `HK.00700 15m` 两个真实回归窗口。 |
-| 71 | 第一二元素存在缺口时，需通过再分辨决定旧段终结还是延续。 | [segment-implementation-guide.md](segment-implementation-guide.md) 已实现最小再分辨闭环，并在 [../analysis/chanlun-line-segment-original-and-comparison.md](../analysis/chanlun-line-segment-original-and-comparison.md) 留有背景分析。 | 工程近似但主路径已闭环 | 已补 R6 延迟确认正例与“先破起点撤销候选”反例，见 [segment-visual-example-library.md](segment-visual-example-library.md) 第 7 节；当前也可结合 `SZ.000591 15m` 与 `HK.00700 15m` 真实回归窗口检查 confirmed 段与未闭合尾段如何并存。 |
-| 78 | 第二种情况的第二特征序列分型判断必须严格按包含关系处理；缺口后 C 段未形成第二特征序列分型又直接新高/新低时，A+B+C 只能算一个线段。 | 当前再分辨主路径用 71 课“先破终点/先破起点”捷径（`_rediscriminate_gap_break_detail`），该捷径在判定上蕴含 67 课“第二特征序列分型”（分型“中元素越过左元素”的左条件与捷径“先破终点”几何等价，捷径为急切近似），因此 78 课的包含处理要求被隐含满足；`absorbed_segment_ids` 再吸收路径已与 78 课“A+B+C 合一”规则显式对齐（缺口候选失效 → 旧段延续吸收 B → 同方向 C 经 `_merge_segments_same_direction` 合流）。 | 一致（捷径蕴含分型判据） | 已补 78 课“A+B+C 合一”再吸收边界用例与等价关系锁定：`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`、`test_78_second_feature_sequence_left_condition_equals_shortcut`。 |
+| 63 | 基本概念梳理；线段必须在笔的稳定结构之上，不能把候选状态误写成已确认结构（该课不是线段替代/确认规则的主要原文出处）。 | [segment-implementation-guide.md](segment-implementation-guide.md) 已区分确认线段与未确认尾段。 | 仅作背景参考 | 已补“候选终结 vs 已确认终结”的对照模板，见 [segment-visual-example-library.md](segment-visual-example-library.md) 第 6 节；真实样本先看 `SZ.000651 30m` 的尾部待确认案例。 |
+| 67 | 起段三笔必须满足公共重叠；反向特征序列分型和第一/第二种情况是线段确认核心。 | [segment-spec.md](segment-spec.md) 与 [segment-implementation-guide.md](segment-implementation-guide.md) 已覆盖起段三笔公共重叠、直接分型终结、缺口第二种情况的严格第二特征序列流程。 | theory 基本一致；practical 有明确近似层 | 已补“第一种情况/第二种情况/再分辨”并列模板，见 [segment-visual-example-library.md](segment-visual-example-library.md) 第 7 节；当前可先对照 `SZ.000591 15m` 与 `HK.00700 15m` 两个真实回归窗口。 |
+| 71 | 在「转折点第一笔已破坏前线段」前提下：第一笔延伸出三笔且第三笔破第一笔结束位置 → 新段成立；若第三笔被第一笔包含，则按后续先破终点/先破起点决定新段或旧段延续。该规则有前提，不是所有缺口第二种情况的捷径。 | [segment-spec.md](segment-spec.md) §5.4 单列 71 课特殊分支；[segment-implementation-guide.md](segment-implementation-guide.md) 记录 theory 独立分支与 practical 捷径近似；背景分析见 [../analysis/chanlun-line-segment-original-and-comparison.md](../analysis/chanlun-line-segment-original-and-comparison.md)。 | theory 特殊分支已落地；practical 捷径为工程近似 | 已补 R6（theory pending / practical 延迟确认）与“先破起点撤销候选”反例，见 [segment-visual-example-library.md](segment-visual-example-library.md) 第 7 节；当前也可结合 `SZ.000591 15m` 与 `HK.00700 15m` 真实回归窗口检查 confirmed 段与未闭合尾段如何并存。 |
+| 78 | 第二种情况的第二特征序列分型判断必须严格按包含关系处理；缺口后 C 段未形成第二特征序列分型又直接新高/新低时，A+B+C 只能算一个线段。 | **theory**：`_second_feature_sequence_gap_break_detail()` 严格构造第二特征序列、整段包含处理并等待完整反向分型（不满足左侧条件不等于确认，见 S06 反例测试）；**practical**：保留 71 课捷径近似（`_rediscriminate_gap_break_detail_shortcut()`）并产出 `feature_sequence_gap_fractal_delayed_true`。A+B+C 当前仍由「缺口候选失效 → 旧段延续吸收 B → 同方向候选经 `_merge_segments_same_direction` 合流」近似承接，`_segment_advances_extreme` 不是完整 A/B/C 前提证明。 | theory 一致；practical 明确为近似；A+B+C 映射待真实窗口继续核对 | 已更新 S06 反例与流程分离用例：`test_78_second_feature_sequence_requires_complete_fractal_not_left_condition`、`test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence`；A+B+C metadata 用例仍为 `test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`。 |
 
 ## 3. 当前偏差与边界
 
-1. 当前实现已经稳定覆盖 67 课主路径和 71 课最小闭环，但并不等于 71 课完整严格实现。
+1. 当前实现已经覆盖 67 课第一/第二种情况的 theory 严格路径和 71 课第一笔破坏特殊分支，但并不等于 71 课所有细节均已实现；practical 仍保留 71 课捷径作为工程近似，须与 theory 分开看。
 2. `bootstrap_mode`、窗口截断和工程评分属于实现层稳定性策略，不属于原文线段定义本身。
 3. `stop_reason` 是工程消费契约，不应反向当作理论定义。
 
@@ -60,6 +60,6 @@
 
 - `books/chanzhongshuochan_lessons/articles_md/lesson_062_教你炒股票62：分型、笔与线段.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_063_教你炒股票63：替各位理理基本概念.md`
-- `books/chanzhongshuochan_lessons/articles_md/lesson_067_教你炒股票67：线段划分标准的再研究.md`
+- `books/chanzhongshuochan_lessons/articles_md/lesson_067_教你炒股票67：线段的划分标准.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_071_教你炒股票71：线段划分标准的再分辨.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_078_教你炒股票78：继续说线段的划分.md`

@@ -315,6 +315,8 @@ class TestIdentifySegments:
 
         注：S21 up 173-175 仍由 71 课复杂情形（第一笔 bi176 破坏前段、第三笔 bi178
         被 bi176 包含、bi188 先破 bi176 结束位）确认，本身不要求特征序列分型。
+        S06 后，down 段在 190 的旧缺口捷径确认不再适用于 theory，继续延伸到 196
+        新低并在窗口内保持 pending。
         """
         bis = [
             _bi(173, BiDirection.UP, 40.45, 39.61),
@@ -350,21 +352,19 @@ class TestIdentifySegments:
             strict_segment_rules=True,
         )
 
-        assert len(theory) >= 3
-        prior, following, next_up = theory[:3]
+        assert len(theory) >= 2
+        prior, following = theory[:2]
         assert prior.direction == BiDirection.UP
         assert (prior.start_bi_id, prior.end_bi_id) == (173, 175)
         assert prior.stop_reason == "first_bi_break_then_contained_third_breaks_end"
 
+        # S06 严格第二特征序列口径下，191 起的反弹序列只有两根未成完整顶分型的
+        # 下笔（且被包含合并），不能按 71 课捷径确认 190 低点；down 段继续延伸到
+        # 196 新低，窗口内保持 pending。
         assert following.direction == BiDirection.DOWN
-        assert (following.start_bi_id, following.end_bi_id) == (176, 190)
-        assert following.is_confirmed is True
-        assert following.stop_reason == "feature_sequence_gap_fractal"
-        assert following.break_bi_id == 191
-        assert following.end_price == pytest.approx(39.69)
-
-        assert next_up.direction == BiDirection.UP
-        assert (next_up.start_bi_id, next_up.end_bi_id) == (191, 193)
+        assert (following.start_bi_id, following.end_bi_id) == (176, 196)
+        assert following.is_confirmed is False
+        assert following.stop_reason == "exhausted_confirmed_bis"
         assert not any(s.start_bi_id == 179 for s in theory)
 
     def test_theory_contained_seed_not_ended_early_as_pending_before_establishing_bi(self):

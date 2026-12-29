@@ -38,7 +38,12 @@ def test_lesson_boundary_fixtures_are_stable_across_modes(case, mode: str) -> No
         else case.expected_first_stop_reason
     )
     assert first.stop_reason == expected_reason
-    assert first.is_confirmed is case.expected_first_confirmed
+    expected_confirmed = (
+        case.expected_first_confirmed_practical
+        if mode == "practical" and case.expected_first_confirmed_practical is not None
+        else case.expected_first_confirmed
+    )
+    assert first.is_confirmed is expected_confirmed
 
     for segment in segments:
         category = classify_stop_reason(segment.stop_reason)

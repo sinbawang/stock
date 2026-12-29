@@ -16,7 +16,7 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 
 ## 1. 当前定位
 
-- 理论成熟度：中高（67 课主路径稳定，71 课完整再分辨仍待收敛）。
+- 理论成熟度：中高（67 课第一种情况、第二种情况两特征序列严格口径已明确；71 课第一笔破坏前线段作为独立特殊分支保留；practical 工程近似与 theory 分层记录）。
 - 实然状态（完成度 / 收敛进度）见 [segment-tasks.md](segment-tasks.md) 与 diff-matrix；本文件只保留理论口径。
 
 ## 2. 输入口径
@@ -49,11 +49,18 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 
 ## 5. 终结定义
 
-线段终结优先级：先看反向特征序列是否形成可直接确认的顶/底分型；未形成时才退回「反向笔破坏最近关键低/高点」的判定。
+严格理论下，线段终结由反向特征序列的分型确认（67 课）：
 
-### 5.1 直接特征序列分型终结
+- **第一种情况**：标准反向特征序列形成顶/底分型，且第一、第二元素无缺口 → 分型成立即确认线段在该极值处终结。
+- **第二种情况**：第一、第二元素存在缺口 → 不得立即确认；必须从候选极值点开始构造反向走势的**第二特征序列**，整段严格做包含处理，等待该序列出现反向分型后才确认旧线段终结。
 
-反向特征序列先按非包含思路标准化（只处理同一条反向序列内部包含，相邻特征元素按序列方向合并），再判断分型：
+71 课「转折点第一笔破坏前线段」是带有明确前提的独立特殊分支（见 §5.4），只适用于该前提，不能扩大为所有缺口第二种情况的普遍捷径。
+
+`reverse_break` 等反向笔破坏判定属于 practical 工程兜底（`fallback_confirmed`），不属于严格理论终结定义（见 §5.3）。
+
+### 5.1 直接特征序列分型终结（第一种情况）
+
+反向特征序列先按非包含思路标准化（只处理同一条反向序列内部包含；合并方向跟随**所属线段方向**：向上线段取高高、向下线段取低低），再判断分型：
 
 - 向上线段：抽取段内向下笔为反向特征序列；连续三个反向元素形成顶分型且前两元素无缺口，则线段在该顶分型高点处终结。
 - 向下线段：抽取段内向上笔为反向特征序列；连续三个反向元素形成底分型且前两元素无缺口，则线段在该底分型低点处终结。
@@ -67,46 +74,45 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 > bi106(5.16~5.70)/bi108(4.96~6.32)/bi110(5.66~6.50) 中 bi106 被 bi108 包含，
 > 无底分型，故不切出 04-30 转折；practical 的 `reverse_break` 切分不作为 theory 基线。
 
-### 5.2 缺口第二种情况（71 课再分辨）
+### 5.2 缺口第二种情况（67、78 课第二特征序列严格确认）
 
-若反向特征序列分型的第一、第二元素之间存在缺口，不立刻终结旧线段：
+若标准反向特征序列分型的第一、第二元素之间存在缺口，不立刻终结旧线段：
 
-- 将该分型对应的反向笔记为**待确认转折点**，并视为新序列第一笔；
-- 若后续同向第三笔**先破第一笔终点**，则确认新线段成立，旧线段在原分型极值处终结（`feature_sequence_gap_fractal`）；
-- 若后续反向笔**先破第一笔起点**，则视为旧线段延续，撤销该候选分界点；
-- 若先经历至少一轮「弱同向未突破」，再由更晚一轮同向强推进确认终结，则记为 `feature_sequence_gap_fractal_delayed_true`。
+1. 候选极值点为该分型对应的转折点（向上线段取顶、向下线段取底）；
+2. 从该极值点开始的第一笔反向笔当作反向走势第一笔，构造该反向走势的**第二特征序列**；
+3. 第二特征序列**整段严格按包含关系处理**（属于假设分界点之后的同一特征序列，不适用「跨界不并」；合并方向跟随假设反向走势：原向上段对应下跌走势取低低，原向下段对应上涨走势取高高）；
+4. 等待第二特征序列出现**反向分型**（原向上段顶对应第二序列底分型；原向下段底对应第二序列顶分型）。第二特征序列的分型**不再区分第一、第二种情况**，不要求再次检查缺口；
+5. 成立才确认旧线段在原分型极值处终结（`feature_sequence_gap_fractal`）；未形成完整分型前保持 pending。
 
-> 78 课补充（两种情况的第二特征序列）：
+若候选极值点被后续反向笔有效穿越（原向上段创新高 / 原向下段创新低），说明旧线段仍在延续，撤销该候选分界点（具体延续到何处由后续笔与段链规则决定）。
 
-> 1. **分型左条件 ⟺ 捷径「先破终点」**：67课第二种情况要求「从该分型极值点开始的
->    反向笔序列的特征序列出现分型」。对该第二特征序列，分型的「中元素越过左元素」
->    左条件与 71课捷径「同向第三笔先破第一笔终点」在几何上严格等价——中元素低/高点
->    恰等于同向第三笔的终点，左元素低/高点恰等于缺口 pivot 的终点。因此捷径在左条件
->    处即确认，**早于**完整分型（完整分型还需「中元素越过右元素」），属急切近似而非
->    漏判；78课「严格按包含关系处理」的要求被捷径蕴含，无需在同一窗口内再判一次。
->    等价关系由 `test_78_second_feature_sequence_left_condition_equals_shortcut` 锁定。
-> 2. **A+B+C 合一**：78课「线段 C 未成第二特征序列分型又直接新高/新低 → A+B+C 只算
->    一个线段」对应「缺口候选失效（先破第一笔起点）→ 旧段延续吸收 B」+「后续同方向
->    线段经 `_merge_segments_same_direction` 合流」，以 `is_reclaimed=True` 与
->    `absorbed_segment_ids` 记录吸收身份，由 `test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata` 锁定。
-> 3. **退化挂起**：若缺口后价格被夹在 `[pivot 低点, pivot 高点]` 内且无任何一笔越界，
->    则捷径与第二特征序列分型都无法形成（pivot 包含后续所有反向笔，特征序列被合并为
->    单元素），此时 `_rediscriminate_gap_break_detail` 返回 `None`（pending）是理论上
->    的正确行为，非缺陷。
+> **不得提前确认（S06）**：
+> - 「同向第三笔先破第一笔终点」或分型的「左侧条件」不等于完整分型。完整分型必须由三个相邻标准特征元素构成，且中间元素的高/低点同时越过左右两侧元素。
+> - 反例：第二特征序列 E₁=[100,120]、E₂=[90,110] 已满足中元素低/高点均低于左元素；若 E₃=[95,115] 则底分型成立，若 E₃=[80,100] 则底分型不成立。仅按左条件确认会把后者误判为旧段终结。
+> - 71 课「先破终点」捷径仅可作为 practical 工程近似单列实现，不得写成 theory 的等价替代，也不能声称其「蕴含」78 课包含处理。
 
-> `feature_sequence_gap_fractal_delayed_true` 的「弱同向轮次」为工程扩展，非原文定义。
+> **78 课 A+B+C 合一（精确前提）**：当线段 B 对 A 属于第二种情况，而线段 C 没有形成第二特征序列分型又直接新高/新低时，A、B、C 只能合起来算一个线段。不能把「任意同向候选推进前段极值」都泛化为该规则。
 
-### 5.3 反向笔破坏关键点
+> `feature_sequence_gap_fractal_delayed_true` 的「弱同向轮次后延迟确认」属于 practical 工程扩展，非原文定义；theory 不应产出该码。
+
+### 5.3 反向笔破坏关键点（practical 工程兜底，非理论终结）
+
+以下为 practical 模式允许使用的工程兜底判定；`reverse_break` 分类为 `fallback_confirmed`，不能作为 theory 确认：
 
 - **直接破坏**：反向下/上笔跌破/突破当前线段最近关键低/高点，线段立即终结（`reverse_break`）。
 - **震荡未破坏后二次确认**：反向笔未破坏关键点时旧段暂不终结；若后续同向笔未创新高/新低，且再下一根反向笔突破最近关键低/高点，则确认旧线段被破坏，当前实现输出为 `reverse_break`（`break_idx` 指向突破反向笔）。契约中的 `reverse_break_after_gap` 为**保留码，当前实现不产出**（见 [segment-stop-reason-contract.md](segment-stop-reason-contract.md)）。
-- **弱缺口延迟（DOWN-only 工程启发式）**：practical 模式下，DOWN 段的缺口分型再分辨通过但当前同向笔未破 `last_same_extreme` 时暂缓确认，随后由下一根反向笔越过当前反向笔极值（`_reverse_confirms_gap_break`）时按 `reverse_break` 确认；UP 段无对称的 `weak_up_rebound` 延迟，缺口确认即按 `feature_sequence_gap_fractal` 终结。详见 [segment-implementation-guide.md](segment-implementation-guide.md) §8.5。
+- **弱缺口延迟（DOWN-only 工程启发式）**：practical 模式下，DOWN 段的缺口捷径再分辨通过但当前同向笔未破 `last_same_extreme` 时暂缓确认，随后由下一根反向笔越过当前反向笔极值（`_reverse_confirms_gap_break`）时按 `reverse_break` 确认；UP 段无对称的 `weak_up_rebound` 延迟。详见 [segment-implementation-guide.md](segment-implementation-guide.md) §8.5。
 
-一旦发生有效破坏，前一线段标记 `is_confirmed=True`。
+practical 模式下发生有效破坏时，前一线段标记 `is_confirmed=True`。
 
-### 5.4 第一笔破坏前线段（71课第一种情况）
+### 5.4 第一笔破坏前线段（71 课特殊分支）
 
-从转折点开始，第一笔反向笔就破坏前线段，且该笔延伸出三笔后第三笔破第一笔结束位置 → 新线段一定形成、前线段一定结束。
+**前提**：从转折点开始，第一笔反向笔已经破坏前线段。只有满足该前提，才进入本分支的后续判定：
+
+- 若该笔延伸出三笔后，第三笔破第一笔结束位置 → 新线段一定形成、前线段一定结束；
+- 若第三笔完全落在第一笔范围内，则等待方向选择：后续先破第一笔结束位置 → 新线段成立、旧线段结束；先破第一笔开始位置 → 旧线段延续。
+
+该规则**不是** 67 课缺口第二种情况的一般替代路径；不存在「第一笔已破坏前线段」前提时，必须回到 §5.2 的第二特征序列严格分型流程。
 
 - 状态码：`first_bi_break_then_third_extends`（`theory_confirmed`）。
 - 判定入口：`_first_bi_breaks_prior_segment_and_third_extends()`，theory 模式在**每个转折轮次**检测（不限于 seed 后的首轮）：reclaim 把段尾推进到新极值后，新极值后的第一根反向笔同样是 71 课「转折点第一笔」；2026-12-20 修复了旧实现只检测首轮导致 reclaim 后漏判、段尾被缺口分型错定的缺陷。
@@ -135,9 +141,9 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 - 线段链必须**首尾相接**：下一段的第一笔 = 上一段结束笔的**紧邻下一笔**（共享转折点）。
 - 线段链必须**方向交替**：相邻两段方向相反；同向相邻段不是合法链。
 - 上一段停驻后，若紧邻的笔还不能满足 §3 起段条件（方向未成立 / 三笔不成型），尾部处于
-  **待定过渡态**：此时不得跳过它去更晚的笔起段。只有一种例外——更晚的同向候选**继续推进**
-  前段的同向极值（up 段新高 / down 段新低），此时按 78 课「A+B+C 合一」把过渡笔并入前段
-  （旧段延续），而不是新增一段。
+  **待定过渡态**：此时不得跳过它去更晚的笔起段。只有当后一段 B 对前一段 A 构成第二种情况候选，
+  且后续 C 未形成第二特征序列分型又直接新高/新低时，才按 78 课「A+B+C 合一」把过渡笔并入前段
+  （旧段延续），而不是新增一段；不得把任意的同向候选推进都直接视为该规则成立。
 - 推论：图上不存在「线段 — 孤立笔 — 线段」的空档；同向候选若未推进前段极值，只能保持
   「上一段仍为最后一段 + 尾部待定」，不能输出为新段。
 - 段方向必须与起止价一致：向下段 `end_price < start_price`，向上段 `end_price > start_price`；
@@ -146,8 +152,12 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 
 ## 7. theory / practical 双模式
 
-- **theory**：只认严格几何终结（`feature_sequence_*` 系列），不把 fallback 反向破坏当确认。
-- **practical**：允许消费 fallback 确认（当前实际产出为 `reverse_break`；`reverse_break_after_gap` 为保留码，当前不产出）。
+- **theory**：只认原文可严格确认的终结：
+  - `feature_sequence_fractal`（第一种情况直接分型）；
+  - `feature_sequence_gap_fractal`（第二种情况：第二特征序列严格包含处理后出现反向分型）；
+  - `first_bi_break_then_third_extends` / `first_bi_break_then_contained_third_breaks_end`（71 课第一笔破坏前线段特殊分支）。
+  不把 `reverse_break` 等 fallback 反向破坏当确认，也不使用 71 课捷径冒充缺口第二种情况。
+- **practical**：允许消费 fallback 确认（当前实际产出为 `reverse_break`；`reverse_break_after_gap` 为保留码，当前不产出），并在缺口第二种情况保留 71 课「先破终点/先破起点」捷径的工程近似（可产出 `feature_sequence_gap_fractal_delayed_true`）。该近似与 theory 严格流程分离，不能反向覆盖 theory 口径。
 
 消费语义与状态码分类见 [segment-stop-reason-contract.md](segment-stop-reason-contract.md)。
 

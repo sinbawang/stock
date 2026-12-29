@@ -34,7 +34,6 @@ from chanlun.segment import (
     _rediscriminate_gap_break,
     _rediscriminate_gap_break_detail,
     _replace_gap_candidate,
-    _same_direction_extends,
 )
 
 
@@ -92,7 +91,7 @@ R_CASES = [
             _bi(8, BiDirection.UP, 116, 109),
         ],
         "expected": {
-            "theory": {"stop_reason": "feature_sequence_gap_fractal", "is_confirmed": True},
+            "theory": {"stop_reason": "exhausted_confirmed_bis", "is_confirmed": False},
             "practical": {"stop_reason": "feature_sequence_gap_fractal", "is_confirmed": True},
         },
     },
@@ -157,7 +156,7 @@ R_CASES = [
             _bi(8, BiDirection.UP, 116.0, 109.0),
         ],
         "expected": {
-            "theory": {"stop_reason": "feature_sequence_gap_fractal_delayed_true", "is_confirmed": True},
+            "theory": {"stop_reason": "exhausted_confirmed_bis", "is_confirmed": False},
             "practical": {"stop_reason": "feature_sequence_gap_fractal_delayed_true", "is_confirmed": True},
         },
     },
@@ -320,8 +319,8 @@ def test_gap_candidate_weak_recovery_then_late_reverse_break_keeps_prior_segment
     assert full[0].is_confirmed is True
 
 
-def test_gap_candidate_weak_reverse_then_late_strong_same_dir_confirms_break() -> None:
-    """矩阵第4条：先弱反向未破起点，再由同向强推进破终点，延迟判决应为 True。"""
+def test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence() -> None:
+    """S07：71 课“先破终点”捷径单列为 practical 工程近似，不冒充 67/78 严格分型。"""
     bis = [
         _bi(0, BiDirection.UP, 120, 100),
         _bi(1, BiDirection.DOWN, 108, 104),
@@ -334,19 +333,15 @@ def test_gap_candidate_weak_reverse_then_late_strong_same_dir_confirms_break() -
         _bi(8, BiDirection.UP, 116.0, 109.0),
     ]
 
-    # 候选起点取 gap 分型对应的第一笔（这里固定为 index=3）。
-    # 前缀不足一轮确认链时，应先返回 None。
-    assert _rediscriminate_gap_break(bis[:6], 3) is None
-    # 增加后续一轮后，应触发“同向强推进破终点”的 True 判决。
-    assert _rediscriminate_gap_break(bis[:8], 3) is True
+    assert _rediscriminate_gap_break(bis[:8], 3) is None
 
-    outcome_short, delayed_short = _rediscriminate_gap_break_detail(bis[:6], 3)
-    assert outcome_short is None
-    assert delayed_short is False
-
-    outcome_long, delayed_long = _rediscriminate_gap_break_detail(bis[:8], 3)
-    assert outcome_long is True
-    assert delayed_long is True
+    outcome_shortcut, delayed_shortcut = _rediscriminate_gap_break_detail(
+        bis[:8],
+        3,
+        use_shortcut=True,
+    )
+    assert outcome_shortcut is True
+    assert delayed_shortcut is True
 
 
 def test_late_reverse_break_starts_next_segment_at_confirming_bi() -> None:
@@ -395,13 +390,21 @@ def test_immediate_strong_break_is_not_treated_as_delayed_true() -> None:
         _bi(7, BiDirection.DOWN, 111.0, 108.3),
     ]
 
-    outcome, delayed = _rediscriminate_gap_break_detail(immediate_bis, 3)
+    outcome, delayed = _rediscriminate_gap_break_detail(immediate_bis, 3, use_shortcut=True)
     assert outcome is True
     assert delayed is False
 
-    outcome_with_weak_round, delayed_with_weak_round = _rediscriminate_gap_break_detail(delayed_bis, 3)
+    outcome_with_weak_round, delayed_with_weak_round = _rediscriminate_gap_break_detail(
+        delayed_bis,
+        3,
+        use_shortcut=True,
+    )
     assert outcome_with_weak_round is True
     assert delayed_with_weak_round is True
+
+    strict_outcome, strict_delayed = _rediscriminate_gap_break_detail(immediate_bis, 3)
+    assert strict_outcome is None
+    assert strict_delayed is False
 
 
 def test_multiple_weak_rounds_still_emit_delayed_true() -> None:
@@ -417,7 +420,7 @@ def test_multiple_weak_rounds_still_emit_delayed_true() -> None:
         _bi(7, BiDirection.DOWN, 110.8, 108.7),
     ]
 
-    outcome, delayed = _rediscriminate_gap_break_detail(bis, 3)
+    outcome, delayed = _rediscriminate_gap_break_detail(bis, 3, use_shortcut=True)
     assert outcome is True
     assert delayed is True
 
@@ -531,17 +534,12 @@ def test_gap_false_outcome_has_priority_over_late_true_candidate() -> None:
     assert result[0].is_confirmed is True
 
 
-def test_theory_mode_confirms_down_gap_fractal_without_weak_down_deferral() -> None:
-    """06088 5m S8 案例（合成复现）：down 段缺口底分型再分辨通过，不应被弱 down 笔延迟。
+def test_theory_gap_requires_second_feature_fractal_while_practical_keeps_shortcut() -> None:
+    """S06：theory 必须等第二特征序列完整分型；practical 才保留 71 课捷径近似。
 
-    场景：down 段的 up 笔特征序列在 bi3 出现缺口，bi5 包含 bi3，bi7 向上越过 bi5
-    （再分辨通过），但 bi6 是同向弱 down 笔（未破前低）。严格理论此时应确认 down 段；
-    `should_defer_down_weak_gap` 是防过早终结的工程启发式，只应在 practical 生效。
-
-    注：当前夹具实际走的是 gap defer -> INVALIDATED -> `hits_non_extending_same_direction_pair`
-    -> `reverse_break` 路径（两方向对称）；真正命中 `should_defer_down_weak_gap` /
-    `weak_down_rebound` 的 DOWN-only 引脚见
-    `test_weak_down_rebound_after_gap_confirms_reverse_break_only_for_down_direction`。
+    06088 5m S8 合成夹具中，第二特征序列（up 笔）经严格包含处理后尚未形成完整
+    顶分型，因此 theory 不能按“先破终点”提前确认；practical 仍按工程捷径给出
+    gap 再分辨 / reverse_break 结果。
     """
     bis = [
         _bi(0, BiDirection.DOWN, 6.330, 5.890),
@@ -562,8 +560,8 @@ def test_theory_mode_confirms_down_gap_fractal_without_weak_down_deferral() -> N
 
     theory = identify_segments(bis, termination_mode="theory")
     assert theory[0].direction == BiDirection.DOWN
-    assert theory[0].is_confirmed is True
-    assert theory[0].stop_reason == "feature_sequence_gap_fractal"
+    assert theory[0].is_confirmed is False
+    assert theory[0].stop_reason == "exhausted_confirmed_bis"
 
     practical = identify_segments(bis, termination_mode="practical")
     assert practical[0].direction == BiDirection.DOWN
@@ -571,19 +569,14 @@ def test_theory_mode_confirms_down_gap_fractal_without_weak_down_deferral() -> N
     assert practical[0].stop_reason == "reverse_break"
 
 
-def test_weak_down_rebound_after_gap_confirms_reverse_break_only_for_down_direction() -> None:
-    """引脚：post-gap 弱反弹（weak_down_rebound）确认路径当前仅 DOWN 方向存在。
+def test_weak_down_rebound_after_gap_is_practical_only_while_theory_waits_for_fractal() -> None:
+    """S06/S07：短序列第二特征序列不足时 theory 不确认；practical 保留 DOWN 弱反弹路径。
 
     价格镜像对称夹具：
-    - DOWN 段：缺口分型再分辨为 True 后，因弱 down 笔（bi4）未破前低而暂缓确认；
-      随后下一根 up 笔（bi5）越过当前 up 笔（bi3）高点（`_reverse_confirms_gap_break`），
-      practical 模式按 `reverse_break` 确认（strict 锚定 end=cursor-1、break=next_reverse_bi）。
-      此路径不要求 `allow_fallback_reverse_break`（首轮 transition PENDING 时也为 False）。
-    - 镜像 UP 段：没有 weak_up_rebound 对称路径，缺口确认即按
-      `feature_sequence_gap_fractal` 终结（break=缺口候选笔 bi3）。
-
-    该不对称属当前有意的 DOWN 工程启发式；若未来补 UP 镜像或收窄 DOWN 行为，
-    本测试会失败并提示同步更新 docs/chanlun/segment-spec.md §5.3 与 segment-implementation-guide.md。
+    - theory：缺口候选后的第二特征序列只有一根反向特征元素，完整反向分型未形成，
+      DOWN/UP 均保持 pending，不得按 71 课捷径提前确认；
+    - practical：DOWN 段经弱 down 笔后的反向扩张按 `reverse_break` 确认；
+      镜像 UP 段按 `feature_sequence_gap_fractal` 确认。该不对称仍属工程启发式。
     """
     down_bis = [
         _bi(0, BiDirection.DOWN, 110, 100),
@@ -606,10 +599,9 @@ def test_weak_down_rebound_after_gap_confirms_reverse_break_only_for_down_direct
 
     down_theory = identify_segments(down_bis, termination_mode="theory")
     assert down_theory[0].direction == BiDirection.DOWN
-    assert down_theory[0].is_confirmed is True
-    assert down_theory[0].stop_reason == "feature_sequence_gap_fractal"
+    assert down_theory[0].is_confirmed is False
+    assert down_theory[0].stop_reason == "exhausted_confirmed_bis"
     assert down_theory[0].end_bi_id == 2
-    assert down_theory[0].break_bi_id == 3
 
     down_practical = identify_segments(down_bis, termination_mode="practical")
     assert down_practical[0].direction == BiDirection.DOWN
@@ -620,8 +612,9 @@ def test_weak_down_rebound_after_gap_confirms_reverse_break_only_for_down_direct
 
     up_theory = identify_segments(up_bis, termination_mode="theory")
     assert up_theory[0].direction == BiDirection.UP
-    assert up_theory[0].stop_reason == "feature_sequence_gap_fractal"
-    assert up_theory[0].break_bi_id == 3
+    assert up_theory[0].is_confirmed is False
+    assert up_theory[0].stop_reason == "exhausted_confirmed_bis"
+    assert up_theory[0].end_bi_id == 2
 
     up_practical = identify_segments(up_bis, termination_mode="practical")
     assert up_practical[0].direction == BiDirection.UP
@@ -674,11 +667,12 @@ def test_theory_mode_looks_ahead_two_reverse_bis_for_stalled_down_gap_fractal() 
     assert practical[0].stop_reason == "reverse_break"
 
 
-def test_theory_mode_looks_ahead_three_reverse_bis_for_stalled_down_gap_fractal() -> None:
-    """06088 5m S5（对称 down 版）：停扫后缺口底分型右元素在第三根反向笔。
+def test_theory_does_not_confirm_stalled_gap_without_strict_second_feature_fractal() -> None:
+    """S06：停扫窗口中第二特征序列尚未形成完整分型时，theory 保持 pending。
 
-    相比 S10 案例，中间元素再多包含一根反向笔（bi13），使分型右元素推迟到
-    停扫点之后的第三根反向笔（bi15），验证弱同向笔分支的有界前视深度 >= 3。
+    本夹具继承自旧 71 课捷径前视用例；按 67/78 严格口径，第二特征序列经包含
+    处理后仍无反向分型，不能因更晚同向笔越过前低而提前确认。practical 保留
+    旧捷径行为作为工程近似。
     """
     bis = [
         _bi(0, BiDirection.DOWN, 6.155, 5.800),
@@ -703,8 +697,8 @@ def test_theory_mode_looks_ahead_three_reverse_bis_for_stalled_down_gap_fractal(
 
     theory = identify_segments(bis, termination_mode="theory")
     assert theory[0].direction == BiDirection.DOWN
-    assert theory[0].is_confirmed is True
-    assert theory[0].stop_reason == "feature_sequence_gap_fractal"
+    assert theory[0].is_confirmed is False
+    assert theory[0].stop_reason == "exhausted_confirmed_bis"
 
     practical = identify_segments(bis, termination_mode="practical")
     assert practical[0].direction == BiDirection.DOWN
@@ -784,11 +778,11 @@ def test_stop_reason_category_buckets_match_expected_semantics() -> None:
     assert contract[StopOutcomeCategory.THEORY_CONFIRMED.value] == (
         "feature_sequence_fractal",
         "feature_sequence_gap_fractal",
-        "feature_sequence_gap_fractal_delayed_true",
         "first_bi_break_then_third_extends",
         "first_bi_break_then_contained_third_breaks_end",
     )
     assert contract[StopOutcomeCategory.FALLBACK_CONFIRMED.value] == (
+        "feature_sequence_gap_fractal_delayed_true",
         "reverse_break",
         "reverse_break_after_gap",
     )
@@ -856,40 +850,35 @@ def test_summarize_stop_reason_outcome_returns_caller_friendly_summary() -> None
     }
 
 
-def test_78_second_feature_sequence_left_condition_equals_shortcut() -> None:
-    """78课：第二特征序列分型左条件与 71课「先破终点」捷径在几何上等价。
+def test_78_second_feature_sequence_requires_complete_fractal_not_left_condition() -> None:
+    """S06：第二特征序列仅满足分型左条件不等于完整分型，theory 不得提前确认。
 
-    67课第二种情况（down 段缺口底分型）要求「从该分型最低点开始的向上一笔
-    开始的序列的特征序列出现顶分型」。对该第二特征序列（缺口 pivot 之后与
-    pivot 反向的笔序列），分型的「中元素越过左元素」左条件，在几何上等价于
-    71课捷径的「同向第三笔先破第一笔终点」。本测试锁住该等价关系，防止捷径
-    与分型判据静默脱节（78课包含处理要求因此被捷径蕴含）。
+    反例来自 S06：E1=[100,120]、E2=[90,110] 已满足中元素低/高均低于左元素，
+    但 E3 决定完整底分型是否成立：
+    - E3=[95,115] → 底分型成立，严格确认；
+    - E3=[80,100] → 连续向下，底分型不成立，继续等待。
+    71 课“先破终点”捷径对后者会提前判 True，因此只能保留在 practical 层。
     """
-    bis = [
-        _bi(8, BiDirection.DOWN, 112, 109),    # 缺口顶分型 pivot（DOWN，终点低点 109）
-        _bi(9, BiDirection.UP, 110, 109),      # 第二特征序列第一元素（UP，低点=pivot 低点）
-        _bi(10, BiDirection.DOWN, 110, 106.0),  # 同向第三笔：先破 pivot 终点（106 < 109）
-        _bi(11, BiDirection.UP, 108, 106.0),    # 第二特征序列第二元素（UP，低点=第三笔低点）
-    ]
-    pivot_idx = 0
-    first_bi = bis[pivot_idx]
-    direction = first_bi.direction  # DOWN
-    first_end_extreme = first_bi.low  # 109
+    def _case(e3_high: float, e3_low: float):
+        return [
+            _bi(0, BiDirection.DOWN, 130, 125),       # 缺口 pivot，新段第一笔
+            _bi(1, BiDirection.UP, 120, 100),         # E1
+            _bi(2, BiDirection.DOWN, 105, 95),
+            _bi(3, BiDirection.UP, 110, 90),          # E2
+            _bi(4, BiDirection.DOWN, 100, 85),
+            _bi(5, BiDirection.UP, e3_high, e3_low),  # E3
+        ]
 
-    # 捷径左条件：同向第三笔（bis[2]）破第一笔终点。
-    shortcut_confirms = _same_direction_extends(direction, bis[pivot_idx + 2], first_end_extreme)
+    assert _rediscriminate_gap_break_detail(_case(115, 95), 0) == (True, False)
+    assert _rediscriminate_gap_break_detail(_case(100, 80), 0) == (None, False)
 
-    # 第二特征序列左条件：中元素（第二根 UP 笔）低点越过左元素（第一根 UP 笔）低点。
-    left_up = bis[pivot_idx + 1]
-    middle_up = bis[pivot_idx + 3]
-    fractal_left_condition = middle_up.low < left_up.low
-
-    # 几何恒等：中元素低点 == 同向第三笔低点（第三笔终点即中元素起点）。
-    assert middle_up.low == bis[pivot_idx + 2].low
-    assert shortcut_confirms == fractal_left_condition
-
-    outcome, _delayed = _rediscriminate_gap_break_detail(bis, pivot_idx)
-    assert outcome == shortcut_confirms
+    # 同一反例上，71 课捷径只认分型左侧关系/先破终点，会误判为已确认。
+    outcome_shortcut, _delayed = _rediscriminate_gap_break_detail(
+        _case(100, 80),
+        0,
+        use_shortcut=True,
+    )
+    assert outcome_shortcut is True
 
 
 def test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata() -> None:
