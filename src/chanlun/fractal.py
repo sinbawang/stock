@@ -59,7 +59,8 @@ def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
                     price=curr_bar.high,
                     center_bar_idx=i,
                     high=curr_bar.high,
-                    low=curr_bar.low
+                    low=curr_bar.low,
+                    detected_ts=next_bar.ts_end,
                 )
             )
             fx_id += 1
@@ -74,7 +75,8 @@ def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
                     price=curr_bar.low,
                     center_bar_idx=i,
                     high=curr_bar.high,
-                    low=curr_bar.low
+                    low=curr_bar.low,
+                    detected_ts=next_bar.ts_end,
                 )
             )
             fx_id += 1
@@ -103,6 +105,9 @@ def filter_consecutive_fractals(fractals: List[Fractal]) -> List[Fractal]:
        - 后底严格更低时删除前底；前底 <= 后底时暂时保留；
        - 每次删除前一个同类型分型后，必须回退继续比较新形成的相邻同类分型，
          直到不再需要删除的稳定序列；相等价格暂时保留，阶段二取最早者。
+
+    R15 终止保证：单次调用内候选只会被保留或淘汰/替换（pop），被淘汰候选不会
+    重新加入；两处 while 回退均单调缩短列表，输出即稳定态（重复调用结果不变）。
 
     Args:
         fractals: 原始候选分型列表

@@ -618,3 +618,42 @@ class TestIdentifyBis:
             (1, 2, True),
         ]
 
+    def test_bi_detected_ts_uses_right_neighbor_completion_time(self):
+        """R17：笔尾 detected_ts 取笔尾分型右邻 K 线完成时间，不得退化为极值时间。"""
+        from datetime import timedelta
+
+        base = datetime(2024, 1, 1, 10, 0)
+        ranges = [
+            (14, 16),
+            (10, 12),
+            (14, 16),
+            (17, 19),
+            (19, 21),
+            (20, 22),
+            (18, 20),
+            (16, 18),
+        ]
+        normalized = [
+            NormalizedBar(
+                idx=i,
+                high=float(high),
+                low=float(low),
+                ts_start=base + timedelta(minutes=i),
+                ts_end=base + timedelta(minutes=i),
+                src_indices=[i],
+            )
+            for i, (low, high) in enumerate(ranges)
+        ]
+        fractals = [
+            Fractal(0, FractalType.BOTTOM, base + timedelta(minutes=1), 10.0, 1, 12.0, 10.0),
+            Fractal(1, FractalType.TOP, base + timedelta(minutes=5), 22.0, 5, 22.0, 20.0),
+        ]
+
+        result = identify_bis(fractals, normalized_bars=normalized)
+
+        assert len(result) == 1
+        assert result[0].end_ts == base + timedelta(minutes=5)
+        assert result[0].extreme_ts == base + timedelta(minutes=5)
+        assert result[0].detected_ts == base + timedelta(minutes=6)
+        assert result[0].detected_ts == normalized[6].ts_end
+

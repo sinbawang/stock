@@ -24,7 +24,11 @@ class BiDirection(str, Enum):
 
 @dataclass
 class Bar:
-    """单根 K 线，基础行情单位"""
+    """单根 K 线，基础行情单位。
+
+    时间约定（R17）：`ts` 统一表示该 K 线的完成/收盘时间；未完成 K 线不得进入
+    结构确认计算。增量/实时层需等待 K 线完成，或将未完成 K 线单独隔离。
+    """
     ts: datetime
     open: float
     high: float
@@ -79,6 +83,17 @@ class Fractal:
     center_bar_idx: int          # 中心标准化 K 线索引
     high: float                  # 分型中的最高价
     low: float                   # 分型中的最低价
+    # R17：右邻确认 K 线完成时间；未提供时回退极值时间。
+    detected_ts: Optional[datetime] = None
+
+    def __post_init__(self):
+        if self.detected_ts is None:
+            self.detected_ts = self.ts
+
+    @property
+    def extreme_ts(self) -> datetime:
+        """极值实际发生/可用时间（与旧字段 `ts` 等价）。"""
+        return self.ts
 
     def is_top(self) -> bool:
         return self.fx_type == FractalType.TOP
@@ -97,10 +112,12 @@ class Bi:
     - 至少间隔 1 根标准化 K 线
     - 涵盖的分型可能在末端被替换（浮筑）直到满足 §6.5 反向确认条件的反向结构出现
 
-    工程状态口径（base-structure-spec §7 / R07）：
+    工程状态口径（base-structure-spec §7 / R07 / R18）：
     - CANDIDATE：尚未满足全部成笔条件；
     - FORMED：首次满足全部成笔条件后的未确认状态；
     - EXTEND：FORMED 状态中的端点替换事件（不是独立状态）；
+    - INVALIDATE：FORMED 未确认对象被撤销（不再输出；不适用于 CONFIRMED）；
+    - REBASE：候选重组阶段重新建立候选起点（非持久状态，不直接输出笔）；
     - is_confirmed=True 为 CONFIRMED：已出现新形成的结构有效反向笔证据，终点冻结。
     """
     bi_id: int                   # 笔全局编号
@@ -114,8 +131,19 @@ class Bi:
     norm_bar_range: tuple        # (start_idx, end_idx) 标准化 K 线覆盖范围
     is_confirmed: bool = False   # 是否已出现新形成的结构有效反向笔证据（R07；不要求反向笔自身确认）
     # 确认本笔的**反向分型右侧确认 bar** 时间（= 本笔第一次可被下游结构使用的 K 线时刻）。
-    # 与 `end_ts`（笔尾分型中心时间）不同：确认必晚于笔尾；未确认时为 None。
+    # 与 `end_ts`（笔尾极值时间）不同：确认不得早于 end_ts / detected_ts；未确认时为 None。
     confirmed_ts: Optional[datetime] = None
+    # 笔尾分型最早可识别时间（右邻确认 K 线完成时间）；不早于 `end_ts`。
+    detected_ts: Optional[datetime] = None
+
+    def __post_init__(self):
+        if self.detected_ts is None:
+            self.detected_ts = self.end_ts
+
+    @property
+    def extreme_ts(self) -> datetime:
+        """笔尾极值实际发生时间（与旧字段 `end_ts` 等价）。"""
+        return self.end_ts
 
     def is_up(self) -> bool:
         return self.direction == BiDirection.UP

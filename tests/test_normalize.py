@@ -300,6 +300,80 @@ class TestNormalizeBars:
         assert normalized[0].direction == "down"
         assert normalized[0].src_indices == [0, 1, 2]
 
+    def test_r16_down_merge_equal_extremes_use_latest_source(self):
+        """R16：向下合并在高点/低点同价时同样取最新来源时间。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 9, 30), open=22, high=25, low=20, close=21),
+            Bar(ts=datetime(2024, 1, 1, 9, 31), open=18, high=20, low=15, close=16),
+            Bar(ts=datetime(2024, 1, 1, 9, 32), open=16, high=18, low=15, close=17),
+            Bar(ts=datetime(2024, 1, 1, 9, 33), open=16, high=17, low=15, close=16),
+        ]
+
+        normalized = normalize_bars(bars)
+        assert [(row.low, row.high) for row in normalized] == [(20, 25), (15, 17)]
+        assert normalized[-1].ts_high == datetime(2024, 1, 1, 9, 33)
+        assert normalized[-1].ts_low == datetime(2024, 1, 1, 9, 33)
+
+    def test_r16_up_merge_equal_low_uses_latest_source(self):
+        """R16：向上合并低点同价时同样取最新来源时间。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 9, 30), open=7, high=9, low=5, close=7),
+            Bar(ts=datetime(2024, 1, 1, 9, 31), open=15, high=20, low=10, close=15),
+            Bar(ts=datetime(2024, 1, 1, 9, 32), open=15, high=20, low=10, close=15),
+        ]
+
+        normalized = normalize_bars(bars)
+        assert [(row.low, row.high) for row in normalized] == [(5, 9), (10, 20)]
+        assert normalized[-1].ts_high == datetime(2024, 1, 1, 9, 32)
+        assert normalized[-1].ts_low == datetime(2024, 1, 1, 9, 32)
+
+    def test_r16_unknown_replay_equal_extremes_use_latest_source(self):
+        """R16：UNKNOWN 回溯路径的同价极值同样取最新来源时间。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 9, 30), open=12.5, high=15, low=10, close=12.5),
+            Bar(ts=datetime(2024, 1, 1, 9, 31), open=12.5, high=15, low=10, close=12.5),
+            Bar(ts=datetime(2024, 1, 1, 9, 32), open=12.5, high=15, low=10, close=12.5),
+            Bar(ts=datetime(2024, 1, 1, 9, 33), open=18, high=20, low=16, close=18),
+        ]
+
+        normalized = normalize_bars(bars)
+        assert [(row.low, row.high) for row in normalized] == [(10, 15), (16, 20)]
+        first = normalized[0]
+        assert first.direction == "up"
+        assert first.src_indices == [0, 1, 2]
+        assert first.ts_high == datetime(2024, 1, 1, 9, 32)
+        assert first.ts_low == datetime(2024, 1, 1, 9, 32)
+
+    def test_r16_unknown_outer_union_equal_extremes_use_latest_source(self):
+        """R16：数据结束仍为 UNKNOWN 的外包区间同价极值取最新来源时间。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 9, 30), open=12.5, high=15, low=10, close=12.5),
+            Bar(ts=datetime(2024, 1, 1, 9, 31), open=12.5, high=15, low=10, close=12.5),
+            Bar(ts=datetime(2024, 1, 1, 9, 32), open=12.5, high=15, low=10, close=12.5),
+        ]
+
+        normalized = normalize_bars(bars)
+        assert len(normalized) == 1
+        assert (normalized[0].low, normalized[0].high) == (10, 15)
+        assert normalized[0].direction is None
+        assert normalized[0].src_indices == [0, 1, 2]
+        assert normalized[0].ts_high == datetime(2024, 1, 1, 9, 32)
+        assert normalized[0].ts_low == datetime(2024, 1, 1, 9, 32)
+
+    def test_r16_final_pending_chain_equal_extremes_use_latest_source(self):
+        """R16：数据末尾方向已知的待定合并链同价极值取最新来源时间。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 9, 30), open=12.5, high=15, low=10, close=12.5),
+            Bar(ts=datetime(2024, 1, 1, 9, 31), open=18, high=20, low=16, close=18),
+            Bar(ts=datetime(2024, 1, 1, 9, 32), open=18.5, high=20, low=17, close=18.5),
+        ]
+
+        normalized = normalize_bars(bars)
+        assert [(row.low, row.high) for row in normalized] == [(10, 15), (17, 20)]
+        last = normalized[-1]
+        assert last.ts_high == datetime(2024, 1, 1, 9, 32)
+        assert last.ts_low == datetime(2024, 1, 1, 9, 32)
+
     def test_r05_unknown_backtracking_rechecks_inclusion_and_preserves_non_transitivity(self):
         """R05：UNKNOWN 回溯必须逐根重判包含，不得把暂存链一次性压成一根 K 线。"""
         bars = [

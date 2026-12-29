@@ -84,6 +84,21 @@ class TestIdentifyFractals:
             (FractalType.TOP, 1),
         ]
 
+    def test_r17_fractal_detected_ts_is_right_neighbor_completion_time(self):
+        """R17：底分型极值时间为中心K时间，最早可识别时间为右邻确认K完成时间。"""
+        bars = [
+            NormalizedBar(0, 16.0, 15.0, datetime(2024, 1, 1, 10, 9), datetime(2024, 1, 1, 10, 9), src_indices=[0]),
+            NormalizedBar(1, 12.0, 10.0, datetime(2024, 1, 1, 10, 10), datetime(2024, 1, 1, 10, 10), src_indices=[1]),
+            NormalizedBar(2, 16.0, 13.0, datetime(2024, 1, 1, 10, 11), datetime(2024, 1, 1, 10, 11), src_indices=[2]),
+        ]
+
+        fractals = identify_fractals(bars)
+        assert len(fractals) == 1
+        bottom = fractals[0]
+        assert bottom.extreme_ts == datetime(2024, 1, 1, 10, 10)
+        assert bottom.detected_ts == datetime(2024, 1, 1, 10, 11)
+        assert bottom.extreme_ts < bottom.detected_ts
+
 
 class TestFilterConsecutiveFractals:
     """分型去重测试"""

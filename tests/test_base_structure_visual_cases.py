@@ -1,4 +1,4 @@
-"""基础结构可验证案例 BS01–BS37（spec_id: SPEC.BASE_STRUCTURE.CORE）。
+"""基础结构可验证案例 BS01–BS45（spec_id: SPEC.BASE_STRUCTURE.CORE）。
 
 对应 docs/chanlun/base-structure-visual-example-library.md §6。
 每个案例按链路：原始 K 线 → 标准化 K 线 → 候选/有效分型 → 笔端点 → 最终笔 → 确认状态。
@@ -499,3 +499,168 @@ def test_bs37_window_conflict_keeps_extreme_observable_for_start_break():
     # 底8（K8）突破起点底10，必须撤销该候选并重新评估。
     assert len(identify_bis(filtered)) == 1
     assert identify_bis(filtered, normalized_bars=normalized) == []
+
+
+def test_bs38_r14_first_bi_bootstrap_does_not_cross_stronger_same_type_start():
+    """BS38 / R14：底10→顶15→底8→顶20 应输出底8→顶20，不得跨过底8输出底10→顶20。"""
+    fractals = [
+        _fx(0, FractalType.BOTTOM, 10.0, 2, low=10.0, high=11.0),
+        _fx(1, FractalType.TOP, 15.0, 5, low=14.0, high=15.0),
+        _fx(2, FractalType.BOTTOM, 8.0, 8, low=8.0, high=9.0),
+        _fx(3, FractalType.TOP, 20.0, 12, low=19.0, high=20.0),
+    ]
+    result = identify_bis(fractals)
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(2, 3)]
+    assert result[0].is_confirmed is False
+
+
+def test_bs38_r14_first_bi_bootstrap_resets_to_same_type_pairing_with_later_endpoint():
+    """BS38 / R14：更强同类型起点暂时不能与当前端点成笔、但可与后续端点成笔时，应重置为该起点。"""
+    fractals = [
+        _fx(0, FractalType.BOTTOM, 10.0, 2, low=10.0, high=11.0),
+        _fx(1, FractalType.TOP, 15.0, 5, low=14.0, high=15.0),
+        _fx(2, FractalType.BOTTOM, 8.0, 8, low=8.0, high=9.0),
+        _fx(3, FractalType.TOP, 20.0, 10, low=19.0, high=20.0),
+        _fx(4, FractalType.TOP, 25.0, 13, low=24.0, high=25.0),
+    ]
+    result = identify_bis(fractals)
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(2, 4)]
+
+
+def test_bs39_r15_candidate_recombination_no_readmission_and_idempotent():
+    """BS39 / R15：A/B 冲突淘汰 B 后 C 替换 A，被淘汰 B 不在本轮重新加入。"""
+    raw = [
+        _fx(0, FractalType.TOP, 20.0, 1, low=18.0, high=20.0),
+        _fx(1, FractalType.BOTTOM, 10.0, 3, low=10.0, high=12.0),
+        _fx(2, FractalType.TOP, 30.0, 5, low=28.0, high=30.0),
+    ]
+    first = filter_consecutive_fractals(raw)
+    assert [fx.fx_id for fx in first] == [2]
+    assert [fx.fx_id for fx in filter_consecutive_fractals(first)] == [2]
+    stable = first
+    for _ in range(5):
+        stable = filter_consecutive_fractals(stable)
+    assert [fx.fx_id for fx in stable] == [2]
+
+
+def test_bs40_r16_equal_extreme_timestamp_uses_latest_source_consistently():
+    """BS40 / R16：多根K线同价极值时，ts_high/ts_low 统一取最新来源时间。"""
+    bars = _bars([(5, 9), (10, 20), (12, 20), (13, 20)])
+    normalized = normalize_bars(bars)
+    assert [(row.low, row.high) for row in normalized] == [(5, 9), (13, 20)]
+    target = normalized[-1]
+    latest_ts = bars[-1].ts
+    assert target.ts_high == latest_ts
+    assert target.ts_low == latest_ts
+
+
+def test_bs41_r17_extreme_detected_confirmed_time_semantics():
+    """BS41 / R17：极值时间、最早可识别时间与确认时间分离且满足单调约束。"""
+    normalized = _nbars(
+        [
+            (10, 12),
+            (7, 9),
+            (11, 13),
+            (13, 15),
+            (15, 17),
+            (17, 19),
+            (16, 18),
+            (14, 16),
+            (12, 14),
+            (9, 11),
+            (12, 14),
+        ]
+    )
+    fractals = filter_consecutive_fractals(identify_fractals(normalized))
+    assert [(fx.fx_type, fx.center_bar_idx) for fx in fractals] == [
+        (FractalType.BOTTOM, 1),
+        (FractalType.TOP, 5),
+        (FractalType.BOTTOM, 9),
+    ]
+    bottom = fractals[-1]
+    assert bottom.extreme_ts == bottom.ts == BASE_TS + timedelta(minutes=9)
+    assert bottom.detected_ts == BASE_TS + timedelta(minutes=10)
+    assert bottom.extreme_ts <= bottom.detected_ts
+
+    result = identify_bis(fractals, normalized_bars=normalized)
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
+        (0, 1, True),
+        (1, 2, False),
+    ]
+    first, second = result
+    assert first.end_ts == BASE_TS + timedelta(minutes=5)
+    assert first.detected_ts == BASE_TS + timedelta(minutes=6)
+    assert first.confirmed_ts == BASE_TS + timedelta(minutes=10)
+    assert first.end_ts <= first.detected_ts <= first.confirmed_ts
+    assert first.confirmed_ts != bottom.extreme_ts
+    assert first.confirmed_ts == bottom.detected_ts
+    assert second.end_ts == BASE_TS + timedelta(minutes=9)
+    assert second.detected_ts == BASE_TS + timedelta(minutes=10)
+    assert second.confirmed_ts is None
+
+
+def test_bs42_r16_consecutive_equal_high_inclusion_ts_high_unique():
+    """BS42 / R16：连续等高包含合并后 ts_high 取最新来源且唯一。"""
+    bars = _bars([(5, 9), (10, 20), (12, 20), (13, 20)])
+    normalized = normalize_bars(bars)
+    assert [(row.low, row.high) for row in normalized] == [(5, 9), (13, 20)]
+    assert normalized[-1].ts_high == bars[-1].ts
+
+
+def test_bs43_r16_consecutive_equal_low_inclusion_ts_low_unique():
+    """BS43 / R16：连续等低包含合并后 ts_low 取最新来源且唯一。"""
+    bars = _bars([(20, 25), (15, 20), (15, 18), (15, 17)])
+    normalized = normalize_bars(bars)
+    assert [(row.low, row.high) for row in normalized] == [(20, 25), (15, 17)]
+    assert normalized[-1].ts_low == bars[-1].ts
+
+
+def test_bs44_r17_confirmed_ts_uses_confirmation_fractal_detection_time():
+    """BS44 / R17：确认分型中心与识别时间不同时，confirmed_ts 不得提前。"""
+    normalized = _nbars(
+        [
+            (15, 18),
+            (10, 12),
+            (15, 18),
+            (18, 20),
+            (20, 22),
+            (22, 25),
+            (19, 21),
+            (18, 20),
+            (16, 18),
+            (10, 12),
+            (13, 16),
+        ]
+    )
+    fractals = filter_consecutive_fractals(identify_fractals(normalized))
+    assert [(fx.fx_type, fx.center_bar_idx) for fx in fractals] == [
+        (FractalType.BOTTOM, 1),
+        (FractalType.TOP, 5),
+        (FractalType.BOTTOM, 9),
+    ]
+    bottom = fractals[-1]
+    assert bottom.extreme_ts == BASE_TS + timedelta(minutes=9)
+    assert bottom.detected_ts == BASE_TS + timedelta(minutes=10)
+
+    result = identify_bis(fractals, normalized_bars=normalized)
+    first = result[0]
+    assert first.is_confirmed is True
+    assert first.confirmed_ts == bottom.detected_ts
+    assert first.confirmed_ts != bottom.extreme_ts
+    assert first.extreme_ts <= first.detected_ts <= first.confirmed_ts
+
+
+def test_bs45_r18_formed_unconfirmed_bi_invalidated_and_rebased():
+    """BS45 / R18：已成立未确认笔起点被突破后 INVALIDATE 并 REBASE 新起点。"""
+    fractals = [
+        _fx(0, FractalType.BOTTOM, 10.0, 2, low=10.0, high=11.0),
+        _fx(1, FractalType.TOP, 20.0, 6, low=19.0, high=20.0),
+        _fx(2, FractalType.BOTTOM, 8.0, 9, low=8.0, high=9.0),
+        _fx(3, FractalType.TOP, 25.0, 13, low=24.0, high=25.0),
+    ]
+
+    result = identify_bis(fractals)
+
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(2, 3)]
+    assert all(bi.start_fx_id != 0 for bi in result)
+    assert result[0].is_confirmed is False

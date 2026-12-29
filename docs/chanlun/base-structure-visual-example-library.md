@@ -377,6 +377,41 @@ R07 补充：用于冻结上一笔的反向证据必须是新形成的结构有�
 - 但 K8 的低点 8 已跌破起点底10：窗口冲突不排除它作为内部极值证据，§6.10 的突破检查必须覆盖全部标准 K 线。
 - 本项目按 R13 主口径撤销 `底10→顶25` 候选并重评；被排除的底C 不自动恢复成笔资格，无其他可用起点时尾段挂起、不输出该错误笔。
 
+### 3.8 首笔建立与候选循环（R14 / R15）
+
+R14 首笔 Bootstrap 示例：`底10(中心2) → 顶15(中心5) → 底8(中心8) → 顶20(中心12)`。`A→B` 间距3不满足，`B→C` 间距3不满足，`C→D` 间距4满足；C 是比 A 更强的同类型可行候选，正确输出 `C→D`，不得跨过 C 输出 `A→D`。若 C 暂时不能与当前 D 成笔、但能与后续合法异类端点 E 成笔，应重置为 C 并输出 `C→E`，不得回退输出跨越 C 的 `A→…`。首笔建立必须独立于已有未结束笔后的尾笔递归规则。
+
+R15 候选循环示例：`A → B → C`，第一次 A/B 窗口冲突排除 B，第二次 C 同类型替换 A；被淘汰的 B 本轮永久退出 `endpoint_eligible`，不得重新加入成笔端点候选（其价格极值仍按 R13 / §6.10.1 作为 `extreme_observable` 保留；从原始候选发起的下一次全量重算重新判定，且结果幂等为 C）。
+
+- 稳定态：相邻两轮处理后，候选端点索引、类型、资格与冻结边界均相同，且不存在待执行重组操作。
+- 前进量：每轮至少满足扫描位置前进、可参与配对候选数量减少、已拒绝/替换集合增加、冻结边界前进之一。
+- 无前进量（无变化）时不得继续回退重组，结束当前轮并等待更多数据，避免“排除 → 重组 → 恢复 → 再排除”振荡。
+
+### 3.10 状态机撤销与重置（R18）
+
+```text
+CANDIDATE --FORM--> FORMED --CONFIRM--> CONFIRMED
+                       |-- EXTEND --> FORMED
+                       +-- INVALIDATE --> 撤销当前未确认对象
+候选重组阶段 --REBASE--> 重新建立候选起点
+```
+
+`INVALIDATE` 仅作用于 `FORMED` 未确认对象，不撤销 `CONFIRMED` 笔；`REBASE` 属于候选重组阶段，不直接输出笔。两者仍遵守 R12 冻结锚点约束：已确认前缀不得改写，无法与冻结终点连续连接的尾段挂起（§6.11）。
+
+### 3.9 同价极值来源与时间语义（R16 / R17）
+
+R16 示例：`K0=[5,9]@09:30`、`K1=[10,20]@09:31`、`K2=[12,20]@09:32`、`K3=[13,20]@09:33` 向上合并为 `[13,20]`；`max()`/`min()` 无法解决同价来源并列，本项目统一取**最新来源**：`ts_high=09:33`（最高价 20 来自 K1/K2/K3，取最新 K3）、`ts_low=09:33`。等价不变量：`ts_high` / `ts_low` 取 `src_indices` 中达到最终极值的最新原始 K 线时间；普通包含、UNKNOWN 回溯、外包区间、数据尾待定合并链以及全量 / 增量 / 重放必须使用同一口径。
+
+R17 时间语义：`K9=[15,18]@10:09`、`K10=[10,12]@10:10`、`K11=[13,16]@10:11`；K10 为底分型中心，`extreme_ts=10:10`（`K10.ts_low`），但 10:10 时 K11 尚未出现，故 `detected_ts=10:11`。若该底分型用于确认上一笔，`confirmed_ts` 取确认分型右邻 K 线完成时间，不得简单等于 `K10.ts_low=10:10`；否则回放会提前获得未来才可确定的信息。
+
+| 字段 | 含义 |
+| --- | --- |
+| `extreme_ts` | 极值实际发生时间 |
+| `detected_ts` | 结构首次可识别时间（右邻确认K完成） |
+| `confirmed_ts` | 满足全部确认条件时间 |
+
+约束：`extreme_ts <= detected_ts <= confirmed_ts`；原始 `Bar.ts` 统一表示 K 线完成/收盘时间，未完成 K 线不得参与确认。
+
 ## 4. 基础结构误差传播示例
 
 场景目标：演示底层结构错误如何传染到上层。
@@ -419,7 +454,7 @@ flowchart TD
 - 是否已确认：是 | 否
 - 最终解释：
 
-## 6. 可验证案例清单（BS01–BS37）
+## 6. 可验证案例清单（BS01–BS45）
 
 > 本节案例已落为可执行单测：`tests/test_base_structure_visual_cases.py`。
 > 每个案例统一按以下链路记录与验证：
@@ -479,12 +514,21 @@ flowchart TD
 | BS35 | 多次尾笔延伸后出现有效反向结构 | 状态转换 / 确认时间 | 多次 `EXTEND` 后确认，`confirmed_ts` 落在有效反向结构处 | `test_bs35_repeated_tail_extension_then_valid_reverse_structure` |
 | BS36 | 冻结前缀后尾笔撤销（R12） | 确认 / 冻结 / 连续性 | 保留 `A→B CONFIRMED`，撤销未确认 `B→C`，不改写冻结终点 B，不输出不连续 `D→E` 尾段 | `test_bs36_frozen_prefix_tail_revocation_keeps_continuity` |
 | BS37 | 窗口冲突后关键极值仍参与突破检查（R13） | 极值观察 / 起点突破 | 底8虽被窗口冲突排除端点资格，仍作为全标准K线极值证据触发起点突破，撤销错误 `底10→顶25` 候选 | `test_bs37_window_conflict_keeps_extreme_observable_for_start_break` |
+| BS38 | 第一笔起点 Bootstrap（R14） | 首笔建立 | `底10→顶15→底8→顶20` 输出 `底8→顶20`，不得跨越更强底8输出 `底10→顶20`；更强底8仅能与后续端点成笔时输出 `底8→顶25` | `test_bs38_r14_first_bi_bootstrap_does_not_cross_stronger_same_type_start`、`test_bs38_r14_first_bi_bootstrap_resets_to_same_type_pairing_with_later_endpoint` |
+| BS39 | 候选重组淘汰不重入（R15） | 候选循环 / 终止 | A/B 冲突淘汰 B 后 C 替换 A，B 不重新加入且过滤幂等稳定 | `test_bs39_r15_candidate_recombination_no_readmission_and_idempotent` |
+| BS40 | 同价极值来源时间（R16） | 标准化 / 时间 | 多根 K 线同价极值时 `ts_high` / `ts_low` 统一取最新来源时间（普通包含 / UNKNOWN 回溯 / 外包区间 / 数据尾待定链一致） | `test_bs40_r16_equal_extreme_timestamp_uses_latest_source_consistently`、`tests/test_normalize.py` R16 路径用例 |
+| BS41 | 极值/识别/确认时间语义（R17） | 时间语义 / 确认 | `extreme_ts <= detected_ts <= confirmed_ts`，底分型确认时间不得等于中心极值时间 | `test_bs41_r17_extreme_detected_confirmed_time_semantics` |
+| BS42 | 连续等高包含（R16） | 标准化 / 来源时间 | 连续等高合并后 `ts_high` 取最新来源且唯一 | `test_bs42_r16_consecutive_equal_high_inclusion_ts_high_unique` |
+| BS43 | 连续等低包含（R16） | 标准化 / 来源时间 | 连续等低合并后 `ts_low` 取最新来源且唯一 | `test_bs43_r16_consecutive_equal_low_inclusion_ts_low_unique` |
+| BS44 | 反向分型中心与识别时间不同（R17） | 时间语义 / 确认 | 确认分型中心极值时间与右邻识别时间不同，`confirmed_ts` 取右邻完成时间且不得提前 | `test_bs44_r17_confirmed_ts_uses_confirmation_fractal_detection_time` |
+| BS45 | 已成立未确认笔被撤销（R18） | 状态撤销 / 重置 | `FORMED` 未确认笔起点被突破后 `INVALIDATE`，不保留旧候选；`REBASE` 到新起点后输出合法笔 | `test_bs45_r18_formed_unconfirmed_bi_invalidated_and_rebased` |
 
 说明：
 
-- 负例（BS10 / BS11 / BS13 / BS21 / BS23 等）通过断言 `identify_bis` 返回空列表验证。
-- 状态类案例（BS04 / BS18 / BS19 / BS31 / BS35）同时断言 `direction` / `is_confirmed` / `confirmed_ts`。
+- 负例（BS10 / BS11 / BS13 / BS21 / BS23 / BS37 等）通过断言 `identify_bis` 返回空列表验证。
+- 状态类案例（BS04 / BS18 / BS19 / BS31 / BS35 / BS41 / BS44 / BS45）同时断言 `direction` / `is_confirmed` / `confirmed_ts` / `detected_ts`。
 - 清单中的输入与断言可在 `tests/test_base_structure_visual_cases.py` 逐项复现，便于人工复核与算法回归。
+- 全局结构不变量（INV01–INV16）见 `base-structure-spec.md` §10 与 `tests/test_base_structure_invariants.py`。
 
 ## 7. 配套文档跳转
 

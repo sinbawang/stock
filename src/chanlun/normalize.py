@@ -117,15 +117,16 @@ def _resolve_pending_chain(pending_bars: List[Bar], direction: Optional[str]) ->
         temp_bar = _build_temp_bar(current_high, current_low, current_ts_end)
         merged_high, merged_low = merge_bars(temp_bar, bar, direction)
 
+        # R16：同价极值统一取最新来源时间，全量/增量/重放保持同口径。
         if direction == "up":
-            if bar.high > current_high:
+            if bar.high >= current_high:
                 current_ts_high = bar.ts
             if bar.low >= current_low:
                 current_ts_low = bar.ts
         else:
             if bar.high <= current_high:
                 current_ts_high = bar.ts
-            if bar.low < current_low:
+            if bar.low <= current_low:
                 current_ts_low = bar.ts
 
         current_high = merged_high
@@ -172,8 +173,9 @@ def _replay_pending_chain(
         temp_bar = _build_temp_bar(comp_high, comp_low, comp_ts_end)
         if has_inclusion(temp_bar, bar) or has_inclusion(bar, temp_bar):
             h, l = merge_bars(temp_bar, bar, direction)
+            # R16：同价极值统一取最新来源时间。
             if direction == "up":
-                if bar.high > comp_high:
+                if bar.high >= comp_high:
                     comp_ts_high = bar.ts
                 if bar.low >= comp_low:
                     comp_ts_low = bar.ts
@@ -332,18 +334,21 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
             effective_direction = _fallback_direction(normalized, current_direction)
 
             if effective_direction is None:
+                prev_high, prev_low = current_high, current_low
                 current_high, current_low = _outer_union(temp_bar, bar)
                 current_ts_end = bar.ts
-                if bar.high >= current_high:
+                # R16：外包区间同价极值统一取最新来源。
+                if bar.high >= prev_high:
                     current_ts_high = bar.ts
-                if bar.low <= current_low:
+                if bar.low <= prev_low:
                     current_ts_low = bar.ts
                 continue
 
             h, l = merge_bars(temp_bar, bar, effective_direction)
 
+            # R16：同价极值统一取最新来源时间。
             if effective_direction == "up":
-                if bar.high > current_high:
+                if bar.high >= current_high:
                     current_ts_high = bar.ts
                 if bar.low >= current_low:
                     current_ts_low = bar.ts

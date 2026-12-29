@@ -214,20 +214,61 @@ def _is_structurally_valid_pen_pair(
     )
 
 
+def _has_later_valid_opposite(
+    fractals: List[Fractal],
+    start_idx: int,
+    start_fx: Fractal,
+    normalized_bars: Optional[List[NormalizedBar]],
+) -> bool:
+    """R14：判断更强同类型候选能否与当前之后的合法异类端点构成结构有效笔。"""
+    for k in range(start_idx + 1, len(fractals)):
+        candidate = fractals[k]
+        if candidate.fx_type == start_fx.fx_type:
+            continue
+        if _is_structurally_valid_pen_pair(start_fx, candidate, normalized_bars):
+            return True
+    return False
+
+
 def _find_first_opposite(
     fractals: List[Fractal],
     start_idx: int,
     start_fx: Fractal,
     normalized_bars: Optional[List[NormalizedBar]],
-) -> int:
-    """从 start_idx 之后寻找第一个满足成笔约束的反向分型索引。"""
+    *,
+    bootstrap_first_pen: bool = False,
+) -> tuple[int, bool]:
+    """寻找首个合法反向端点；返回 `(end_idx, start_superseded)`。
+
+    R14 首笔建立：在首个合法异类端点出现前，若出现同类型更强分型，且该更强
+    分型能与当前或后续合法异类端点构成结构有效笔，则当前起点被超越，必须以
+    更强极值重新作为首笔起点，不得跨越它输出旧起点的笔。
+    """
+    stronger_same_types: List[Fractal] = []
     j = start_idx + 1
     while j < len(fractals):
         fx = fractals[j]
+        if fx.fx_type == start_fx.fx_type:
+            if _is_more_extreme(start_fx, fx):
+                stronger_same_types.append(fx)
+            j += 1
+            continue
         if _is_structurally_valid_pen_pair(start_fx, fx, normalized_bars):
-            return j
+            if stronger_same_types:
+                if not bootstrap_first_pen:
+                    return -1, True
+                can_supersede = any(
+                    _is_structurally_valid_pen_pair(stronger, fx, normalized_bars)
+                    or _has_later_valid_opposite(
+                        fractals, j, stronger, normalized_bars
+                    )
+                    for stronger in stronger_same_types
+                )
+                if can_supersede:
+                    return -1, True
+            return j, False
         j += 1
-    return -1
+    return -1, False
 
 
 def _fractal_matches_normalized_bars(
@@ -306,7 +347,7 @@ def _fractal_confirmed_ts(
         right_idx = fx.center_bar_idx + 1
         if 0 <= right_idx < len(normalized_bars):
             return normalized_bars[right_idx].ts_end
-    return fx.ts
+    return fx.detected_ts or fx.ts
 
 
 def _extend_until_reversal(
@@ -452,8 +493,18 @@ def _identify_bis_from_start(
             i += 1
             continue
 
-        end_idx = _find_first_opposite(fractals, i, start_fx, normalized_bars)
+        end_idx, start_superseded = _find_first_opposite(
+            fractals,
+            i,
+            start_fx,
+            normalized_bars,
+            bootstrap_first_pen=(bi_id == 0),
+        )
         if end_idx < 0:
+            if start_superseded and bi_id > 0:
+                # R12 / R14：已有冻结前缀时，冻结终点不得被更强同类型起点替换；
+                # 尾段挂起，禁止跳过分型输出断链笔。
+                break
             i += 1
             continue
 
@@ -465,12 +516,16 @@ def _identify_bis_from_start(
             pending_reverse_mode,
         )
         if invalid_start:
-            # §6.10 / §6.11：当前候选起点被反向极值突破。
-            # 尚未形成已确认前缀时，退出本次评估并由 bootstrap 重评起点；
+            # §6.10 / §6.11 / R14：当前候选起点被反向极值突破。
+            # 尚未形成首笔时立即重置起点，继续向后重评候选；
             # 已有已确认前缀时，其终点已冻结，不能替换为突破极值，也不能输出
             # 与该冻结终点断开的不连续尾段，因此直接保留前缀并挂起尾段。
+            if bi_id == 0:
+                i += 1
+                continue
             break
         end_fx = fractals[end_idx]
+        detected_ts = _fractal_confirmed_ts(end_fx, normalized_bars)
         confirmed_ts = (
             _fractal_confirmed_ts(fractals[confirm_idx], normalized_bars)
             if is_confirmed and confirm_idx is not None
@@ -494,6 +549,7 @@ def _identify_bis_from_start(
             low=min(start_fx.low, end_fx.low),
             norm_bar_range=(start_fx.center_bar_idx, end_fx.center_bar_idx),
             is_confirmed=is_confirmed,
+            detected_ts=detected_ts,
             confirmed_ts=confirmed_ts,
         )
 
