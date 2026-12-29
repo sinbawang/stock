@@ -571,9 +571,17 @@ class TestIdentifyBis:
             Fractal(5, FractalType.BOTTOM, datetime(2024, 1, 6), 4.0, 12, 5.0, 4.0),
         ]
 
-        default_result = identify_bis(fractals)
-        effective_only_result = identify_bis(fractals, pending_reverse_mode="effective_only")
-        any_result = identify_bis(fractals, pending_reverse_mode="any")
+        default_result = identify_bis(fractals, strict_frozen_anchor=True)
+        effective_only_result = identify_bis(
+            fractals,
+            pending_reverse_mode="effective_only",
+            strict_frozen_anchor=True,
+        )
+        any_result = identify_bis(
+            fractals,
+            pending_reverse_mode="any",
+            strict_frozen_anchor=True,
+        )
 
         # R04：后续底5跌破未确认尾笔起点底1，尾笔撤销；首笔仍由顶4确认。
         assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in default_result] == [
@@ -600,9 +608,17 @@ class TestIdentifyBis:
             Fractal(6, FractalType.BOTTOM, datetime(2024, 1, 7), 4.0, 16, 5.0, 4.0),
         ]
 
-        default_result = identify_bis(fractals)
-        any_result = identify_bis(fractals, pending_reverse_mode="any")
-        mixed_result = identify_bis(fractals, pending_reverse_mode="tail_mixed")
+        default_result = identify_bis(fractals, strict_frozen_anchor=True)
+        any_result = identify_bis(
+            fractals,
+            pending_reverse_mode="any",
+            strict_frozen_anchor=True,
+        )
+        mixed_result = identify_bis(
+            fractals,
+            pending_reverse_mode="tail_mixed",
+            strict_frozen_anchor=True,
+        )
 
         # R04：底6跌破尾笔2起点底2，未确认尾笔撤销；已确认前缀 (0,1)/(1,2) 保留。
         assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in default_result] == [
@@ -686,8 +702,16 @@ class TestIdentifyBis:
             for fx_id, fx_type, price, center in specs
         ]
 
-        offline = identify_bis(fractals, bootstrap_mode="offline")
-        realtime = identify_bis(fractals, bootstrap_mode="realtime")
+        offline = identify_bis(
+            fractals,
+            bootstrap_mode="offline",
+            strict_frozen_anchor=True,
+        )
+        realtime = identify_bis(
+            fractals,
+            bootstrap_mode="realtime",
+            strict_frozen_anchor=True,
+        )
 
         assert [(bi.start_fx_id, bi.end_fx_id) for bi in offline] == [
             (3, 4),

@@ -446,7 +446,11 @@ def test_bs36_frozen_prefix_tail_revocation_keeps_continuity():
         _fx(4, FractalType.TOP, 25.0, 17, low=24.0, high=25.0, minute=17),
     ]
     for mode in ("effective_only", "any", "tail_mixed"):
-        result = identify_bis(fractals, pending_reverse_mode=mode)
+        result = identify_bis(
+            fractals,
+            pending_reverse_mode=mode,
+            strict_frozen_anchor=True,
+        )
         assert [
             (bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result
         ] == [(0, 1, True)]
@@ -680,25 +684,25 @@ def test_bs46_r20_frozen_anchor_break_recovers_by_structure_restart():
         _fx(8, FractalType.TOP, 40.0, 33, low=39.0, high=40.0),
     ]
 
-    prefix = identify_bis(fractals[:5])
+    prefix = identify_bis(fractals[:5], strict_frozen_anchor=True)
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in prefix] == [
         (0, 1, True),
     ]
 
     # R26 方案 B：D→E 仅 FORMED（未确认）时尚未触发重启。
-    only_de = identify_bis(fractals[:5])
+    only_de = identify_bis(fractals[:5], strict_frozen_anchor=True)
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in only_de] == [
         (0, 1, True),
     ]
 
     # D→E→F 出现后 D→E 被确认，达到方案 B 触发条件，结构重启。
-    restarted = identify_bis(fractals[:6])
+    restarted = identify_bis(fractals[:6], strict_frozen_anchor=True)
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in restarted] == [
         (3, 4, True),
         (4, 5, False),
     ]
 
-    result = identify_bis(fractals)
+    result = identify_bis(fractals, strict_frozen_anchor=True)
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
         (3, 4, True),
         (4, 5, True),
@@ -797,13 +801,13 @@ def test_bs49_r24_confirmed_bi_evidence_replayable_after_reverse_bi_invalidation
         _fx(4, FractalType.TOP, 25.0, 17, low=24.0, high=25.0, minute=17),
     ]
 
-    current = identify_bis(fractals)
+    current = identify_bis(fractals, strict_frozen_anchor=True)
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in current] == [
         (0, 1, True),
     ]
     assert all(bi.start_fx_id != 1 for bi in current)
 
-    history_prefix = identify_bis(fractals[:3])
+    history_prefix = identify_bis(fractals[:3], strict_frozen_anchor=True)
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in history_prefix] == [
         (0, 1, True),
         (1, 2, False),
@@ -826,8 +830,16 @@ def test_bs50_r22_bootstrap_modes_keep_historical_start_stable():
         _fx(8, FractalType.TOP, 40.0, 33, low=39.0, high=40.0),
     ]
 
-    offline = identify_bis(fractals, bootstrap_mode="offline")
-    realtime = identify_bis(fractals, bootstrap_mode="realtime")
+    offline = identify_bis(
+        fractals,
+        bootstrap_mode="offline",
+        strict_frozen_anchor=True,
+    )
+    realtime = identify_bis(
+        fractals,
+        bootstrap_mode="realtime",
+        strict_frozen_anchor=True,
+    )
 
     assert [(bi.start_fx_id, bi.end_fx_id) for bi in offline] == [
         (3, 4),

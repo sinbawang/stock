@@ -247,6 +247,8 @@ def _find_first_opposite(
     R14 首笔建立：在首个合法异类端点出现前，若出现同类型更强分型，且该更强
     分型能与当前或后续合法异类端点构成结构有效笔，则当前起点被超越，必须以
     更强极值重新作为首笔起点，不得跨越它输出旧起点的笔。
+    该“起点超越”仅用于首笔 Bootstrap；非首笔的起点冻结与突破撤销由
+    `_extend_until_reversal` / R12 处理，不能在此提前截断整段尾笔。
     """
     stronger_same_types: List[Fractal] = []
     j = start_idx + 1
@@ -258,9 +260,7 @@ def _find_first_opposite(
             j += 1
             continue
         if _is_structurally_valid_pen_pair(start_fx, fx, normalized_bars):
-            if stronger_same_types:
-                if not bootstrap_first_pen:
-                    return -1, True
+            if bootstrap_first_pen and stronger_same_types:
                 can_supersede = any(
                     _is_structurally_valid_pen_pair(stronger, fx, normalized_bars)
                     or _has_later_valid_opposite(
@@ -372,6 +372,7 @@ def _extend_until_reversal(
     start_fx: Fractal,
     normalized_bars: Optional[List[NormalizedBar]],
     pending_reverse_mode: PendingReverseMode,
+    check_start_break: bool = True,
 ) -> tuple[int, bool, int | None, bool]:
     """
     从候选终点 end_idx 开始，向后寻找：
@@ -396,7 +397,7 @@ def _extend_until_reversal(
 
     # §6.10 / R13：候选笔起点到候选终点之间任意标准 K 线突破起点极值，
     # 即撤销该候选起点；即使突破 K 线所属分型已被窗口冲突排除成笔端点资格。
-    if _bars_break_start_extreme(start_fx, best_fx.center_bar_idx, normalized_bars):
+    if check_start_break and _bars_break_start_extreme(start_fx, best_fx.center_bar_idx, normalized_bars):
         return best_idx, False, None, True
 
     k = end_idx + 1
@@ -404,7 +405,7 @@ def _extend_until_reversal(
         fx = fractals[k]
 
         if fx.fx_type == best_fx.fx_type:
-            if _bars_break_start_extreme(start_fx, fx.center_bar_idx, normalized_bars):
+            if check_start_break and _bars_break_start_extreme(start_fx, fx.center_bar_idx, normalized_bars):
                 return best_idx, False, None, True
             # §5.5：仅在后同类严格更极端时替换；相等时保留较早者（等价取舍取最早）。
             if _is_more_extreme(best_fx, fx):
@@ -416,6 +417,8 @@ def _extend_until_reversal(
             continue
 
         def _breaks_start_extreme(candidate_fx: Fractal) -> bool:
+            if not check_start_break:
+                return False
             # §6.10 / R13：反向极值突破起点极值（仅在反向端点不能成立为有效确认时撤销）。
             # 极值观察范围为当前起点至候选之间的全部标准 K 线，而非仅端点分型。
             if start_fx.fx_type == FractalType.BOTTOM:
@@ -493,6 +496,7 @@ def _identify_bis_from_start(
     normalized_bars: Optional[List[NormalizedBar]],
     pending_reverse_mode: Literal["any", "effective_only"],
     start_idx: int,
+    strict_frozen_anchor: bool = False,
 ) -> List[Bi]:
     """从指定分型索引开始识别笔。"""
     if start_idx >= len(fractals) - 1:
@@ -530,6 +534,7 @@ def _identify_bis_from_start(
             start_fx,
             normalized_bars,
             pending_reverse_mode,
+            check_start_break=(bi_id == 0 or strict_frozen_anchor),
         )
         if invalid_start:
             # §6.10 / §6.11 / R14：当前候选起点被反向极值突破。
@@ -588,6 +593,7 @@ def _identify_bis_core(
     pending_reverse_mode: Literal["any", "effective_only"],
     bootstrap_initial_start: bool = True,
     bootstrap_mode: BootstrapMode = BOOTSTRAP_MODE_OFFLINE,
+    strict_frozen_anchor: bool = False,
 ) -> List[Bi]:
     if len(fractals) < 2:
         return []
@@ -597,6 +603,7 @@ def _identify_bis_core(
         normalized_bars,
         pending_reverse_mode,
         start_idx=0,
+        strict_frozen_anchor=strict_frozen_anchor,
     )
 
     if (
@@ -614,6 +621,7 @@ def _identify_bis_core(
             normalized_bars,
             pending_reverse_mode,
             start_idx=candidate_start_idx,
+            strict_frozen_anchor=strict_frozen_anchor,
         )
         if _is_better_initial_bis(
             best_bis,
@@ -631,12 +639,14 @@ def _tail_mixed_bis(
     fractals: List[Fractal],
     normalized_bars: Optional[List[NormalizedBar]],
     bootstrap_mode: BootstrapMode = BOOTSTRAP_MODE_OFFLINE,
+    strict_frozen_anchor: bool = False,
 ) -> List[Bi]:
     base_bis = _identify_bis_core(
         fractals,
         normalized_bars,
         PENDING_REVERSE_MODE_ANY,
         bootstrap_mode=bootstrap_mode,
+        strict_frozen_anchor=strict_frozen_anchor,
     )
     if not base_bis or base_bis[-1].is_confirmed:
         return base_bis
@@ -655,6 +665,7 @@ def _tail_mixed_bis(
         PENDING_REVERSE_MODE_EFFECTIVE_ONLY,
         bootstrap_initial_start=False,
         bootstrap_mode=bootstrap_mode,
+        strict_frozen_anchor=strict_frozen_anchor,
     )
     if not suffix_bis:
         return base_bis
@@ -670,6 +681,7 @@ def identify_bis(
     normalized_bars: Optional[List[NormalizedBar]] = None,
     pending_reverse_mode: PendingReverseMode = PENDING_REVERSE_MODE_EFFECTIVE_ONLY,
     bootstrap_mode: BootstrapMode = BOOTSTRAP_MODE_OFFLINE,
+    strict_frozen_anchor: bool = False,
 ) -> List[Bi]:
     """
     识别笔。
@@ -681,12 +693,15 @@ def identify_bis(
     - 未确认反向极值突破起点极值时撤销当前候选并重评起点（§6.10）
     - 反向确认支持 any / effective_only / tail_mixed 三种模式（默认 effective_only）
     - Bootstrap 支持 offline（离线全序列评分）/ realtime（禁用离线评分，仅按可观测顺序选起点，R22）
+    - strict_frozen_anchor=False（默认）为连续理论划笔模式：非首笔起点被突破时不截断整段尾笔；
+      True 为 R12/R13 严格冻结锚点模式，尾段挂起并交由结构重启/历史轨处理
 
     Args:
         fractals: 已去重的分型列表
         normalized_bars: 标准化K线序列，用于成笔间隔判定
         pending_reverse_mode: 尾部反向确认模式
         bootstrap_mode: Bootstrap 起点选择模式（offline / realtime）
+        strict_frozen_anchor: 是否启用严格冻结锚点截断语义
 
     Returns:
         识别到的笔列表
@@ -701,13 +716,19 @@ def identify_bis(
         raise ValueError(f"Unsupported bootstrap_mode: {bootstrap_mode}")
 
     if pending_reverse_mode == PENDING_REVERSE_MODE_TAIL_MIXED:
-        return _tail_mixed_bis(fractals, normalized_bars, bootstrap_mode=bootstrap_mode)
+        return _tail_mixed_bis(
+            fractals,
+            normalized_bars,
+            bootstrap_mode=bootstrap_mode,
+            strict_frozen_anchor=strict_frozen_anchor,
+        )
 
     return _identify_bis_core(
         fractals,
         normalized_bars,
         pending_reverse_mode,
         bootstrap_mode=bootstrap_mode,
+        strict_frozen_anchor=strict_frozen_anchor,
     )
 
 
@@ -728,12 +749,14 @@ def identify_bi_structures(
         normalized_bars,
         pending_reverse_mode,
         bootstrap_mode=BOOTSTRAP_MODE_REALTIME,
+        strict_frozen_anchor=True,
     )
     offline_bis = identify_bis(
         fractals,
         normalized_bars,
         pending_reverse_mode,
         bootstrap_mode=BOOTSTRAP_MODE_OFFLINE,
+        strict_frozen_anchor=True,
     )
 
     if not realtime_bis:

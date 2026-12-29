@@ -209,10 +209,10 @@ def test_inv19_hung_tail_has_recovery_or_termination_condition() -> None:
         Fractal(8, FractalType.TOP, BASE_TS + timedelta(minutes=33), 40.0, 33, 40.0, 39.0),
     ]
 
-    hung_prefix = identify_bis(fractals[:5])
+    hung_prefix = identify_bis(fractals[:5], strict_frozen_anchor=True)
     assert [(bi.start_fx_id, bi.end_fx_id) for bi in hung_prefix] == [(0, 1)]
 
-    recovered = identify_bis(fractals)
+    recovered = identify_bis(fractals, strict_frozen_anchor=True)
     assert [(bi.start_fx_id, bi.end_fx_id) for bi in recovered] == [
         (3, 4),
         (4, 5),
