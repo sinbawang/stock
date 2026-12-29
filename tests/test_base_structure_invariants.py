@@ -1,4 +1,4 @@
-"""基础结构全局不变量（base-structure-spec §10 INV01–INV16）自动化校验。"""
+"""基础结构全局不变量（base-structure-spec §10 INV01–INV22）自动化校验。"""
 
 import random
 from datetime import datetime, timedelta
@@ -168,3 +168,58 @@ def test_inv12_confirmed_prefix_not_rewritten_by_ordinary_append() -> None:
     ]
     assert prefix_confirmed
     assert full_confirmed[: len(prefix_confirmed)] == prefix_confirmed
+
+
+def test_inv17_minimal_valid_bi_must_be_emitted() -> None:
+    up_fractals = [
+        Fractal(0, FractalType.BOTTOM, BASE_TS + timedelta(minutes=2), 10.0, 2, 11.0, 10.0),
+        Fractal(1, FractalType.TOP, BASE_TS + timedelta(minutes=6), 20.0, 6, 20.0, 19.0),
+    ]
+    down_fractals = [
+        Fractal(0, FractalType.TOP, BASE_TS + timedelta(minutes=2), 20.0, 2, 20.0, 19.0),
+        Fractal(1, FractalType.BOTTOM, BASE_TS + timedelta(minutes=6), 10.0, 6, 11.0, 10.0),
+    ]
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in identify_bis(up_fractals)] == [(0, 1)]
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in identify_bis(down_fractals)] == [(0, 1)]
+
+
+def test_inv18_valid_reverse_structure_must_advance_confirmation() -> None:
+    fractals = [
+        Fractal(0, FractalType.BOTTOM, BASE_TS + timedelta(minutes=2), 10.0, 2, 11.0, 10.0),
+        Fractal(1, FractalType.TOP, BASE_TS + timedelta(minutes=6), 20.0, 6, 20.0, 19.0),
+        Fractal(2, FractalType.BOTTOM, BASE_TS + timedelta(minutes=10), 15.0, 10, 16.0, 15.0),
+    ]
+    result = identify_bis(fractals)
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
+        (0, 1, True),
+        (1, 2, False),
+    ]
+
+
+def test_inv19_hung_tail_has_recovery_or_termination_condition() -> None:
+    fractals = [
+        Fractal(0, FractalType.TOP, BASE_TS + timedelta(minutes=2), 30.0, 2, 30.0, 28.0),
+        Fractal(1, FractalType.BOTTOM, BASE_TS + timedelta(minutes=6), 10.0, 6, 12.0, 10.0),
+        Fractal(2, FractalType.TOP, BASE_TS + timedelta(minutes=10), 20.0, 10, 20.0, 18.0),
+        Fractal(3, FractalType.BOTTOM, BASE_TS + timedelta(minutes=13), 8.0, 13, 9.0, 8.0),
+        Fractal(4, FractalType.TOP, BASE_TS + timedelta(minutes=17), 25.0, 17, 25.0, 24.0),
+        Fractal(5, FractalType.BOTTOM, BASE_TS + timedelta(minutes=21), 15.0, 21, 16.0, 15.0),
+        Fractal(6, FractalType.TOP, BASE_TS + timedelta(minutes=25), 35.0, 25, 35.0, 34.0),
+        Fractal(7, FractalType.BOTTOM, BASE_TS + timedelta(minutes=29), 18.0, 29, 19.0, 18.0),
+        Fractal(8, FractalType.TOP, BASE_TS + timedelta(minutes=33), 40.0, 33, 40.0, 39.0),
+    ]
+
+    hung_prefix = identify_bis(fractals[:5])
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in hung_prefix] == [(0, 1)]
+
+    recovered = identify_bis(fractals)
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in recovered] == [
+        (3, 4),
+        (4, 5),
+        (5, 6),
+        (6, 7),
+        (7, 8),
+    ]
+    assert all(
+        prev.end_fx_id == curr.start_fx_id for prev, curr in zip(recovered, recovered[1:])
+    )

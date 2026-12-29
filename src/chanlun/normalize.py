@@ -272,6 +272,7 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
     current_direction = None
     src_indices = [0]
     pending_bars = [bars[0]]
+    current_unknown_resolved_ts = None
 
     for i in range(1, len(bars)):
         bar = bars[i]
@@ -288,6 +289,7 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
             if inferred_direction is not None:
                 components = _replay_pending_chain(pending_bars, inferred_direction)
                 source_map = list(src_indices)
+                resolution_ts = bar.ts
                 for (
                     comp_high,
                     comp_low,
@@ -309,6 +311,7 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
                             ts_low=comp_ts_low,
                             src_indices=[source_map[j] for j in comp_local_src],
                             direction=comp_direction,
+                            unknown_resolved_ts=resolution_ts,
                         )
                     )
                 last = components[-1]
@@ -324,6 +327,7 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
                 ) = last
                 src_indices = [source_map[j] for j in last_local_src]
                 pending_bars = [bars[global_idx] for global_idx in src_indices]
+                current_unknown_resolved_ts = resolution_ts
                 temp_bar = _build_temp_bar(current_high, current_low, current_ts_end)
                 is_inclusion = has_inclusion(temp_bar, bar) or has_inclusion(bar, temp_bar)
 
@@ -374,7 +378,8 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
                     ts_high=current_ts_high,
                     ts_low=current_ts_low,
                     src_indices=src_indices.copy(),
-                    direction=current_direction
+                    direction=current_direction,
+                    unknown_resolved_ts=current_unknown_resolved_ts,
                 )
             )
 
@@ -389,6 +394,7 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
             current_ts_low = bar.ts
             src_indices = [i]
             pending_bars = [bar]
+            current_unknown_resolved_ts = None
 
     # 处理最后一根
     if current_direction is not None and len(pending_bars) > 1:
@@ -410,7 +416,8 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
             ts_high=current_ts_high,
             ts_low=current_ts_low,
             src_indices=src_indices,
-            direction=current_direction
+            direction=current_direction,
+            unknown_resolved_ts=current_unknown_resolved_ts,
         )
     )
 

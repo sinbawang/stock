@@ -655,5 +655,51 @@ class TestIdentifyBis:
         assert result[0].end_ts == base + timedelta(minutes=5)
         assert result[0].extreme_ts == base + timedelta(minutes=5)
         assert result[0].detected_ts == base + timedelta(minutes=6)
-        assert result[0].detected_ts == normalized[6].ts_end
+        assert result[0].detected_ts == normalized[6].ts_start
+
+    def test_r22_bootstrap_realtime_mode_disables_offline_scoring(self):
+        """R22：realtime 模式禁用离线多起点评分，不应用未来数据改写首笔起点。"""
+        from datetime import timedelta
+
+        base = datetime(2024, 1, 1, 10, 0)
+        specs = [
+            (0, FractalType.TOP, 30.0, 2),
+            (1, FractalType.BOTTOM, 10.0, 6),
+            (2, FractalType.TOP, 20.0, 10),
+            (3, FractalType.BOTTOM, 8.0, 13),
+            (4, FractalType.TOP, 25.0, 17),
+            (5, FractalType.BOTTOM, 15.0, 21),
+            (6, FractalType.TOP, 35.0, 25),
+            (7, FractalType.BOTTOM, 18.0, 29),
+            (8, FractalType.TOP, 40.0, 33),
+        ]
+        fractals = [
+            Fractal(
+                fx_id=fx_id,
+                fx_type=fx_type,
+                ts=base + timedelta(minutes=center),
+                price=price,
+                center_bar_idx=center,
+                high=price,
+                low=price,
+            )
+            for fx_id, fx_type, price, center in specs
+        ]
+
+        offline = identify_bis(fractals, bootstrap_mode="offline")
+        realtime = identify_bis(fractals, bootstrap_mode="realtime")
+
+        assert [(bi.start_fx_id, bi.end_fx_id) for bi in offline] == [
+            (3, 4),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 8),
+        ]
+        assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in realtime] == [
+            (0, 1, True),
+        ]
+
+        with pytest.raises(ValueError, match="Unsupported bootstrap_mode"):
+            identify_bis(fractals, bootstrap_mode="invalid")
 

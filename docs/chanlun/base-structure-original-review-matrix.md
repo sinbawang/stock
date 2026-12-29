@@ -81,6 +81,12 @@
 23. （已完成）按 R18 在 `base-structure-spec.md` §7.6 与实时设计文档 §1.1 补 `FORM / EXTEND / INVALIDATE / REBASE / CONFIRM` 事件语义及状态图；`INVALIDATE` 仅作用于 `FORMED` 未确认对象，`REBASE` 属候选重组阶段，并继续遵守 §6.11 冻结锚点约束（示例库 §3.10、BS45）。
 24. （已完成）按 R19 新增 §1.3 三层口径（原文明确规定 / 原文逻辑推导 / 项目工程约定）；复核矩阵明确 §5.6.1 删除后回退比较属于第 77 课分步筛选规则的数学化 / 算法化推导，不表述为原文规定具体程序迭代方法。
 25. （已完成）新增 §10 全局结构不变量 INV01–INV16，并落 `tests/test_base_structure_invariants.py` 对随机合法 K 线序列校验 INV01–INV11、INV13–INV16 及已确认前缀冻结确定性回归（INV12）。
+26. （已完成）按 R20 新增 §6.13 冻结锚点突破后的恢复契约：拒绝默认永久挂起与忽略突破极值，采用理论重算轨结构重启 + 历史发布轨不可重绘的双轨分离；同步实时设计 §6.1、示例库 BS46 回归。
+27. （已完成）按 R21 修正确认时间漂移：`detected_ts` / `confirmed_ts` 取右邻标准 K 线 `ts_start`（首个来源原始 K 线完成时间）而非可变的 `ts_end`；已确认笔 `confirmed_ts` 不得因后续普通包含合并改变（示例库 §3.9、BS47、`tests/test_base_structure_visual_cases.py`，`fractal.py` / `bi.py` 同步）。
+28. （已完成）按 R22 在 §6.12.1 明确 Bootstrap 评分截止位置、窗口上限、起点锁定时刻、确认后禁止重评分、全量重算重现方式，并拆分 `offline`（离线最优评分）与 `realtime`（禁用离线评分、锁定实时历史）模式；`identify_bis` 增加 `bootstrap_mode` 参数与 `tests/test_bi.py` R22 回归。
+29. （已完成）按 R23 增加 UNKNOWN 回溯因果时间约束：回溯产生的标准 K 线记录 `unknown_resolved_ts`，分型/笔 `detected_ts` / `confirmed_ts` 不得早于方向解析时间或必要前提处理完成时间（示例库 §3.9、BS48、`normalize.py` / `fractal.py` / `bi.py` 同步）。
+30. （已完成）按 R24 在实时设计 §9 与主规格 §7.7 明确当前有效笔序列 / 历史确认事件 / 历史撤销事件分离；已确认笔不因确认依据反向笔被 `INVALIDATE` 而回滚，确认依据可通过确定性历史前缀重放复核（示例库 BS49，`tests/test_base_structure_visual_cases.py`）。
+31. （已完成）按 R25 在 §10 补充 INV17–INV22 完备性与因果 / 历史复核不变量，明确不能只验证“已输出结构合法”而遗漏“应输出结构”；补 INV17–INV19 完备性测试及 BS50 / BS51 针对性回归（`tests/test_base_structure_invariants.py`、`tests/test_base_structure_visual_cases.py`）。
 
 ## 5. 参考课文文件
 

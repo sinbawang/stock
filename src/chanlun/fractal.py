@@ -22,6 +22,22 @@ def _dominates_for_bottom(curr: NormalizedBar, side: NormalizedBar) -> bool:
     return curr.high < side.high and curr.low < side.low
 
 
+def _causal_detected_ts(
+    prev_bar: NormalizedBar,
+    curr_bar: NormalizedBar,
+    next_bar: NormalizedBar,
+):
+    """R23：结构首次可识别时间不得早于所有必要输入证据的可用时间。"""
+    detected_ts = next_bar.ts_start
+    for bar in (prev_bar, curr_bar, next_bar):
+        if (
+            bar.unknown_resolved_ts is not None
+            and bar.unknown_resolved_ts > detected_ts
+        ):
+            detected_ts = bar.unknown_resolved_ts
+    return detected_ts
+
+
 def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
     """
     识别原始候选分型（§5.1 / §5.2）。
@@ -60,7 +76,7 @@ def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
                     center_bar_idx=i,
                     high=curr_bar.high,
                     low=curr_bar.low,
-                    detected_ts=next_bar.ts_end,
+                    detected_ts=_causal_detected_ts(prev_bar, curr_bar, next_bar),
                 )
             )
             fx_id += 1
@@ -76,7 +92,7 @@ def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
                     center_bar_idx=i,
                     high=curr_bar.high,
                     low=curr_bar.low,
-                    detected_ts=next_bar.ts_end,
+                    detected_ts=_causal_detected_ts(prev_bar, curr_bar, next_bar),
                 )
             )
             fx_id += 1

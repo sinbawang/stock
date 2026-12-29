@@ -387,6 +387,8 @@ R15 候选循环示例：`A → B → C`，第一次 A/B 窗口冲突排除 B，
 - 前进量：每轮至少满足扫描位置前进、可参与配对候选数量减少、已拒绝/替换集合增加、冻结边界前进之一。
 - 无前进量（无变化）时不得继续回退重组，结束当前轮并等待更多数据，避免“排除 → 重组 → 恢复 → 再排除”振荡。
 
+R22 Bootstrap 评分边界：§6.12 的头部多起点评分属于离线分析模式优化；严格实时模式禁用未来评分并在首笔确认时锁定起点，离线最优结果不得替代实时历史结果。代码通过 `identify_bis(..., bootstrap_mode="offline" | "realtime")` 区分；默认 `offline` 为离线理论重算，`realtime` 仅按可观测顺序选择起点。
+
 ### 3.10 状态机撤销与重置（R18）
 
 ```text
@@ -398,19 +400,28 @@ CANDIDATE --FORM--> FORMED --CONFIRM--> CONFIRMED
 
 `INVALIDATE` 仅作用于 `FORMED` 未确认对象，不撤销 `CONFIRMED` 笔；`REBASE` 属于候选重组阶段，不直接输出笔。两者仍遵守 R12 冻结锚点约束：已确认前缀不得改写，无法与冻结终点连续连接的尾段挂起（§6.11）。
 
-### 3.9 同价极值来源与时间语义（R16 / R17）
+### 3.11 冻结锚点突破后的恢复（R20）
+
+前缀 `A顶30(2) → B底10(6) → C顶20(10) → D底8(13) → E顶25(17)` 时，冻结锚点 B 被 D 突破，`B→C` 撤销、`D→E` 不与冻结前缀拼接，尾段挂起。
+继续追加 `F底15(21) → G顶35(25) → H底18(29) → I顶40(33)` 后，从底8起已形成多段合法笔：理论重算按 `base-structure-spec.md` §6.13 结构重启，活跃序列从 D 开始输出 `D→E→F→G→H→I`（不永久挂起，不跨越 D 输出 `底10→…`）；旧 `A→B` 保留在历史发布记录中，两者不拼接为连续笔。
+
+### 3.9 同价极值来源与时间语义（R16 / R17 / R21 / R23）
 
 R16 示例：`K0=[5,9]@09:30`、`K1=[10,20]@09:31`、`K2=[12,20]@09:32`、`K3=[13,20]@09:33` 向上合并为 `[13,20]`；`max()`/`min()` 无法解决同价来源并列，本项目统一取**最新来源**：`ts_high=09:33`（最高价 20 来自 K1/K2/K3，取最新 K3）、`ts_low=09:33`。等价不变量：`ts_high` / `ts_low` 取 `src_indices` 中达到最终极值的最新原始 K 线时间；普通包含、UNKNOWN 回溯、外包区间、数据尾待定合并链以及全量 / 增量 / 重放必须使用同一口径。
 
-R17 时间语义：`K9=[15,18]@10:09`、`K10=[10,12]@10:10`、`K11=[13,16]@10:11`；K10 为底分型中心，`extreme_ts=10:10`（`K10.ts_low`），但 10:10 时 K11 尚未出现，故 `detected_ts=10:11`。若该底分型用于确认上一笔，`confirmed_ts` 取确认分型右邻 K 线完成时间，不得简单等于 `K10.ts_low=10:10`；否则回放会提前获得未来才可确定的信息。
+R17 时间语义：`K9=[15,18]@10:09`、`K10=[10,12]@10:10`、`K11=[13,16]@10:11`；K10 为底分型中心，`extreme_ts=10:10`（`K10.ts_low`），但 10:10 时 K11 尚未出现，故 `detected_ts=10:11`（右邻 K 线 `ts_start`）。若该底分型用于确认上一笔，`confirmed_ts=10:11`，不得简单等于 `K10.ts_low=10:10`；否则回放会提前获得未来才可确定的信息。
+
+R21 漂移防护：追加 `K12=[14,15]@10:12` 后，K11 包含 K12 向上合并为 `[14,16]`，右邻标准 K 线 `ts_start=10:11`、`ts_end=10:12`；`detected_ts` / `confirmed_ts` 必须取 `ts_start` 并保持 10:11，不得因后续普通包含合并漂移到 10:12。
 
 | 字段 | 含义 |
 | --- | --- |
 | `extreme_ts` | 极值实际发生时间 |
-| `detected_ts` | 结构首次可识别时间（右邻确认K完成） |
-| `confirmed_ts` | 满足全部确认条件时间 |
+| `detected_ts` | 结构首次可识别时间（右邻标准 K 线 `ts_start`） |
+| `confirmed_ts` | 笔首次满足全部确认条件的可观测时间（确认分型右邻 `ts_start`，不随包含合并漂移） |
 
-约束：`extreme_ts <= detected_ts <= confirmed_ts`；原始 `Bar.ts` 统一表示 K 线完成/收盘时间，未完成 K 线不得参与确认。
+约束：`extreme_ts <= detected_ts <= confirmed_ts`；已确认笔 `confirmed_ts` 不得因后续普通包含合并改变；原始 `Bar.ts` 统一表示 K 线完成/收盘时间，未完成 K 线不得参与确认。
+
+R23 因果时间：`K1=[10,20]@09:31`、`K2=[12,18]@09:32`、`K3=[11,19]@09:33`、`K4=[13,19.5]@09:34`、`K5=[15,25]@09:35`。K5 出现后方向才解析向上并逐根回溯为 `[12,20]→[11,19]→[13,19.5]→[15,25]`，底分型中心 K3、右邻 K4；虽然右邻完成于 09:34，但方向解析完成于 09:35，故 `detected_ts=09:35`（≥ `unknown_resolved_ts`），不得提前为 09:34。
 
 ## 4. 基础结构误差传播示例
 
@@ -454,7 +465,7 @@ flowchart TD
 - 是否已确认：是 | 否
 - 最终解释：
 
-## 6. 可验证案例清单（BS01–BS45）
+## 6. 可验证案例清单（BS01–BS51）
 
 > 本节案例已落为可执行单测：`tests/test_base_structure_visual_cases.py`。
 > 每个案例统一按以下链路记录与验证：
@@ -522,6 +533,12 @@ flowchart TD
 | BS43 | 连续等低包含（R16） | 标准化 / 来源时间 | 连续等低合并后 `ts_low` 取最新来源且唯一 | `test_bs43_r16_consecutive_equal_low_inclusion_ts_low_unique` |
 | BS44 | 反向分型中心与识别时间不同（R17） | 时间语义 / 确认 | 确认分型中心极值时间与右邻识别时间不同，`confirmed_ts` 取右邻完成时间且不得提前 | `test_bs44_r17_confirmed_ts_uses_confirmation_fractal_detection_time` |
 | BS45 | 已成立未确认笔被撤销（R18） | 状态撤销 / 重置 | `FORMED` 未确认笔起点被突破后 `INVALIDATE`，不保留旧候选；`REBASE` 到新起点后输出合法笔 | `test_bs45_r18_formed_unconfirmed_bi_invalidated_and_rebased` |
+| BS46 | 冻结锚点突破后的恢复契约（R20） | 冻结 / 结构重启 | 前缀 `A→B` 保留时尾段挂起；后续形成 `D→E→F→G→H→I` 充分结构后，理论重算从突破极值 D 结构重启，不永久挂起、不跨越 D 输出旧锚点笔 | `test_bs46_r20_frozen_anchor_break_recovers_by_structure_restart` |
+| BS47 | 右邻包含合并后确认时间不漂移（R21） | 时间语义 / 增量一致 | K11 合并 K12 后 `ts_start=10:11`、`ts_end=10:12`；分型 `detected_ts` 与笔 `confirmed_ts` 保持 10:11，不漂移到 10:12 | `test_bs47_r21_detected_and_confirmed_ts_stable_after_right_bar_inclusion` |
+| BS48 | UNKNOWN 回溯因果时间（R23） | UNKNOWN / 时间语义 | K5 出现后方向才解析，回溯形成底分型 `detected_ts=09:35`，不得早于方向解析时间为 09:34 | `test_bs48_r23_unknown_replay_structures_not_visible_before_resolution` |
+| BS49 | 已撤销反向笔与历史确认依据（R24） | 确认事件 / 历史复核 | 当前序列仅保留 `A→B CONFIRMED`，但截止确认时点的前缀 `A,B,C` 重放仍复现 `B→C` 作为确认依据且 `confirmed_ts` 一致 | `test_bs49_r24_confirmed_bi_evidence_replayable_after_reverse_bi_invalidation` |
+| BS50 | Bootstrap 评分模式与历史起点稳定（R22） | Bootstrap / 模式隔离 | offline 模式可按全序列评分从 D 重启；realtime 模式禁用未来评分，保持历史首笔 `A→B` | `test_bs50_r22_bootstrap_modes_keep_historical_start_stable` |
+| BS51 | 连续无歧义合法顶底分型完备性（R25） | 完备性 / 非空输出 | 连续 6 个交替合法分型必须输出 5 笔连续笔序列，不得漏笔或提前停止 | `test_bs51_r25_unambiguous_alternating_fractals_emit_all_bis` |
 
 说明：
 

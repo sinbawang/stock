@@ -57,6 +57,9 @@ class NormalizedBar:
     ts_low: Optional[datetime] = None
     src_indices: List[int] = field(default_factory=list)  # 对应的原始 K 线索引列表
     direction: Optional[str] = None  # 处理方向："up"/"down"；None 表示初始 UNKNOWN
+    # R23：依赖 UNKNOWN 回溯产生的标准 K 线，记录方向首次解析（触发）时间；
+    # 后续分型/笔的可识别时间不得早于该时间。普通 K 线为 None。
+    unknown_resolved_ts: Optional[datetime] = None
 
     def __post_init__(self):
         if self.high < self.low:
@@ -83,7 +86,7 @@ class Fractal:
     center_bar_idx: int          # 中心标准化 K 线索引
     high: float                  # 分型中的最高价
     low: float                   # 分型中的最低价
-    # R17：右邻确认 K 线完成时间；未提供时回退极值时间。
+    # R17 / R21：右邻确认 K 线首个来源完成时间（ts_start）；未提供时回退极值时间。
     detected_ts: Optional[datetime] = None
 
     def __post_init__(self):
@@ -130,10 +133,10 @@ class Bi:
     low: float                   # 笔的最低价
     norm_bar_range: tuple        # (start_idx, end_idx) 标准化 K 线覆盖范围
     is_confirmed: bool = False   # 是否已出现新形成的结构有效反向笔证据（R07；不要求反向笔自身确认）
-    # 确认本笔的**反向分型右侧确认 bar** 时间（= 本笔第一次可被下游结构使用的 K 线时刻）。
+    # 确认本笔的**反向分型右侧确认 bar** 首次可观测时间（= 本笔第一次可被下游结构使用的 K 线时刻）。
     # 与 `end_ts`（笔尾极值时间）不同：确认不得早于 end_ts / detected_ts；未确认时为 None。
     confirmed_ts: Optional[datetime] = None
-    # 笔尾分型最早可识别时间（右邻确认 K 线完成时间）；不早于 `end_ts`。
+    # 笔尾分型最早可识别时间（右邻确认 K 线 ts_start）；不早于 `end_ts`，不因后续包含合并漂移。
     detected_ts: Optional[datetime] = None
 
     def __post_init__(self):

@@ -1,4 +1,4 @@
-"""基础结构可验证案例 BS01–BS45（spec_id: SPEC.BASE_STRUCTURE.CORE）。
+"""基础结构可验证案例 BS01–BS51（spec_id: SPEC.BASE_STRUCTURE.CORE）。
 
 对应 docs/chanlun/base-structure-visual-example-library.md §6。
 每个案例按链路：原始 K 线 → 标准化 K 线 → 候选/有效分型 → 笔端点 → 最终笔 → 确认状态。
@@ -664,3 +664,190 @@ def test_bs45_r18_formed_unconfirmed_bi_invalidated_and_rebased():
     assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(2, 3)]
     assert all(bi.start_fx_id != 0 for bi in result)
     assert result[0].is_confirmed is False
+
+
+def test_bs46_r20_frozen_anchor_break_recovers_by_structure_restart():
+    """BS46 / R20：冻结锚点被突破后，后续形成充分新结构时理论重算从突破极值结构重启。"""
+    fractals = [
+        _fx(0, FractalType.TOP, 30.0, 2, low=28.0, high=30.0),
+        _fx(1, FractalType.BOTTOM, 10.0, 6, low=10.0, high=12.0),
+        _fx(2, FractalType.TOP, 20.0, 10, low=18.0, high=20.0),
+        _fx(3, FractalType.BOTTOM, 8.0, 13, low=8.0, high=9.0),
+        _fx(4, FractalType.TOP, 25.0, 17, low=24.0, high=25.0),
+        _fx(5, FractalType.BOTTOM, 15.0, 21, low=15.0, high=16.0),
+        _fx(6, FractalType.TOP, 35.0, 25, low=34.0, high=35.0),
+        _fx(7, FractalType.BOTTOM, 18.0, 29, low=18.0, high=19.0),
+        _fx(8, FractalType.TOP, 40.0, 33, low=39.0, high=40.0),
+    ]
+
+    prefix = identify_bis(fractals[:5])
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in prefix] == [
+        (0, 1, True),
+    ]
+
+    result = identify_bis(fractals)
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
+        (3, 4, True),
+        (4, 5, True),
+        (5, 6, True),
+        (6, 7, True),
+        (7, 8, False),
+    ]
+    assert all(
+        prev.end_fx_id == curr.start_fx_id for prev, curr in zip(result, result[1:])
+    )
+    assert all(bi.start_fx_id != 0 for bi in result)
+
+
+def test_bs47_r21_detected_and_confirmed_ts_stable_after_right_bar_inclusion():
+    """BS47 / R21：右邻标准K线后续包含合并时，detected_ts / confirmed_ts 不得漂移。"""
+    ranges = [
+        (18, 20),
+        (16, 18),
+        (10, 12),
+        (16, 18),
+        (19, 21),
+        (21, 23),
+        (22, 25),
+        (20, 22),
+        (19, 21),
+        (18, 20),
+        (10, 12),
+        (13, 16),
+        (14, 15),
+    ]
+    expected_centers = [
+        (FractalType.BOTTOM, 2),
+        (FractalType.TOP, 6),
+        (FractalType.BOTTOM, 10),
+    ]
+
+    normalized_prefix = normalize_bars(_bars(ranges[:12]))
+    fractals_prefix = filter_consecutive_fractals(identify_fractals(normalized_prefix))
+    assert [(fx.fx_type, fx.center_bar_idx) for fx in fractals_prefix] == expected_centers
+    bottom_prefix = fractals_prefix[-1]
+    assert bottom_prefix.extreme_ts == BASE_TS + timedelta(minutes=10)
+    assert bottom_prefix.detected_ts == BASE_TS + timedelta(minutes=11)
+    result_prefix = identify_bis(fractals_prefix, normalized_bars=normalized_prefix)
+    assert result_prefix[0].is_confirmed is True
+    assert result_prefix[0].confirmed_ts == BASE_TS + timedelta(minutes=11)
+
+    normalized_full = normalize_bars(_bars(ranges))
+    assert [
+        (row.low, row.high, row.ts_start, row.ts_end) for row in normalized_full[-2:]
+    ] == [
+        (10, 12, BASE_TS + timedelta(minutes=10), BASE_TS + timedelta(minutes=10)),
+        (14, 16, BASE_TS + timedelta(minutes=11), BASE_TS + timedelta(minutes=12)),
+    ]
+    fractals_full = filter_consecutive_fractals(identify_fractals(normalized_full))
+    assert [(fx.fx_type, fx.center_bar_idx) for fx in fractals_full] == expected_centers
+    bottom_full = fractals_full[-1]
+    assert bottom_full.extreme_ts == BASE_TS + timedelta(minutes=10)
+    assert bottom_full.detected_ts == BASE_TS + timedelta(minutes=11)
+    result_full = identify_bis(fractals_full, normalized_bars=normalized_full)
+    assert result_full[0].is_confirmed is True
+    assert result_full[0].confirmed_ts == BASE_TS + timedelta(minutes=11)
+    assert result_full[0].confirmed_ts == result_prefix[0].confirmed_ts
+    assert result_full[0].detected_ts == result_prefix[0].detected_ts
+
+
+def test_bs48_r23_unknown_replay_structures_not_visible_before_resolution():
+    """BS48 / R23：UNKNOWN 回溯产生的分型首次可识别时间不得早于方向解析完成时间。"""
+    bars = _bars([(10, 20), (12, 18), (11, 19), (13, 19.5), (15, 25)])
+    normalized = normalize_bars(bars)
+    assert [(row.low, row.high) for row in normalized] == [
+        (12, 20),
+        (11, 19),
+        (13, 19.5),
+        (15, 25),
+    ]
+    assert all(row.unknown_resolved_ts == bars[-1].ts for row in normalized[:3])
+    assert normalized[-1].unknown_resolved_ts is None
+
+    fractals = identify_fractals(normalized)
+    assert [(fx.fx_type, fx.center_bar_idx) for fx in fractals] == [
+        (FractalType.BOTTOM, 1),
+    ]
+    bottom = fractals[0]
+    assert bottom.extreme_ts == bars[2].ts
+    assert bottom.detected_ts == bars[4].ts
+    assert bottom.detected_ts > bars[3].ts
+
+
+def test_bs49_r24_confirmed_bi_evidence_replayable_after_reverse_bi_invalidation():
+    """BS49 / R24：确认依据反向笔后续 INVALIDATE 后，历史前缀重放仍可复核原确认事件。"""
+    fractals = [
+        _fx(0, FractalType.TOP, 30.0, 2, low=28.0, high=30.0, minute=2),
+        _fx(1, FractalType.BOTTOM, 10.0, 6, low=10.0, high=12.0, minute=6),
+        _fx(2, FractalType.TOP, 20.0, 10, low=18.0, high=20.0, minute=10),
+        _fx(3, FractalType.BOTTOM, 8.0, 13, low=8.0, high=9.0, minute=13),
+        _fx(4, FractalType.TOP, 25.0, 17, low=24.0, high=25.0, minute=17),
+    ]
+
+    current = identify_bis(fractals)
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in current] == [
+        (0, 1, True),
+    ]
+    assert all(bi.start_fx_id != 1 for bi in current)
+
+    history_prefix = identify_bis(fractals[:3])
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in history_prefix] == [
+        (0, 1, True),
+        (1, 2, False),
+    ]
+    assert history_prefix[0].confirmed_ts == current[0].confirmed_ts
+    assert history_prefix[1].start_fx_id == 1 and history_prefix[1].end_fx_id == 2
+
+
+def test_bs50_r22_bootstrap_modes_keep_historical_start_stable():
+    """BS50 / R22：offline 评分可随完整序列重启起点，realtime 模式保持历史首笔起点。"""
+    fractals = [
+        _fx(0, FractalType.TOP, 30.0, 2, low=28.0, high=30.0),
+        _fx(1, FractalType.BOTTOM, 10.0, 6, low=10.0, high=12.0),
+        _fx(2, FractalType.TOP, 20.0, 10, low=18.0, high=20.0),
+        _fx(3, FractalType.BOTTOM, 8.0, 13, low=8.0, high=9.0),
+        _fx(4, FractalType.TOP, 25.0, 17, low=24.0, high=25.0),
+        _fx(5, FractalType.BOTTOM, 15.0, 21, low=15.0, high=16.0),
+        _fx(6, FractalType.TOP, 35.0, 25, low=34.0, high=35.0),
+        _fx(7, FractalType.BOTTOM, 18.0, 29, low=18.0, high=19.0),
+        _fx(8, FractalType.TOP, 40.0, 33, low=39.0, high=40.0),
+    ]
+
+    offline = identify_bis(fractals, bootstrap_mode="offline")
+    realtime = identify_bis(fractals, bootstrap_mode="realtime")
+
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in offline] == [
+        (3, 4),
+        (4, 5),
+        (5, 6),
+        (6, 7),
+        (7, 8),
+    ]
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in realtime] == [
+        (0, 1, True),
+    ]
+
+
+def test_bs51_r25_unambiguous_alternating_fractals_emit_all_bis():
+    """BS51 / R25：连续多组无歧义合法顶底分型必须逐笔输出，不得漏笔或提前停止。"""
+    fractals = [
+        _fx(0, FractalType.BOTTOM, 10.0, 2, low=10.0, high=11.0),
+        _fx(1, FractalType.TOP, 20.0, 6, low=19.0, high=20.0),
+        _fx(2, FractalType.BOTTOM, 15.0, 10, low=15.0, high=16.0),
+        _fx(3, FractalType.TOP, 25.0, 14, low=24.0, high=25.0),
+        _fx(4, FractalType.BOTTOM, 18.0, 18, low=18.0, high=19.0),
+        _fx(5, FractalType.TOP, 28.0, 22, low=27.0, high=28.0),
+    ]
+
+    result = identify_bis(fractals)
+
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
+        (0, 1, True),
+        (1, 2, True),
+        (2, 3, True),
+        (3, 4, True),
+        (4, 5, False),
+    ]
+    assert all(
+        prev.end_fx_id == curr.start_fx_id for prev, curr in zip(result, result[1:])
+    )

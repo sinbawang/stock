@@ -19,6 +19,9 @@ PENDING_REVERSE_MODE_ANY = "any"
 PENDING_REVERSE_MODE_EFFECTIVE_ONLY = "effective_only"
 PENDING_REVERSE_MODE_TAIL_MIXED = "tail_mixed"
 PendingReverseMode = Literal["any", "effective_only", "tail_mixed"]
+BOOTSTRAP_MODE_OFFLINE = "offline"
+BOOTSTRAP_MODE_REALTIME = "realtime"
+BootstrapMode = Literal["offline", "realtime"]
 
 
 def _is_more_extreme(base: Fractal, candidate: Fractal) -> bool:
@@ -336,17 +339,29 @@ def _bars_break_start_extreme(
 def _fractal_confirmed_ts(
     fx: Fractal, normalized_bars: Optional[List[NormalizedBar]]
 ) -> datetime:
-    """分型**可被观测**的 K 线时刻（右侧确认 bar 的收盘时间）。
+    """分型**首次可被观测**的 K 线时刻（右侧确认 bar 的首个来源完成时间）。
 
     分型以中心 bar 参与成笔，但必须等右邻 bar 出现才能确认该分型。
-    故「结构检出时刻」= `center_bar_idx + 1` 这个标准化 bar 的 `ts_end`，
-    不是分型中心的 `ts`（否则会比实际可检出早一根 bar）。
+    观测时刻取 `center_bar_idx + 1` 标准化 bar 的 `ts_start`（首根来源 K 线
+    完成时间），而不是会随右邻后续包含合并增长的 `ts_end`，避免 R21 时间漂移。
     缺 `normalized_bars`（单测假数据）时回退分型自身时间。
     """
     if normalized_bars is not None:
         right_idx = fx.center_bar_idx + 1
         if 0 <= right_idx < len(normalized_bars):
-            return normalized_bars[right_idx].ts_end
+            observed_ts = normalized_bars[right_idx].ts_start
+            if fx.detected_ts is not None and fx.detected_ts > observed_ts:
+                observed_ts = fx.detected_ts
+            # R23：UNKNOWN 回溯产生的结构不得早于方向解析时间。
+            left_idx = max(0, fx.center_bar_idx - 1)
+            right_bound = min(len(normalized_bars), right_idx + 1)
+            for bar in normalized_bars[left_idx:right_bound]:
+                if (
+                    bar.unknown_resolved_ts is not None
+                    and bar.unknown_resolved_ts > observed_ts
+                ):
+                    observed_ts = bar.unknown_resolved_ts
+            return observed_ts
     return fx.detected_ts or fx.ts
 
 
@@ -569,6 +584,7 @@ def _identify_bis_core(
     normalized_bars: Optional[List[NormalizedBar]],
     pending_reverse_mode: Literal["any", "effective_only"],
     bootstrap_initial_start: bool = True,
+    bootstrap_mode: BootstrapMode = BOOTSTRAP_MODE_OFFLINE,
 ) -> List[Bi]:
     if len(fractals) < 2:
         return []
@@ -580,7 +596,11 @@ def _identify_bis_core(
         start_idx=0,
     )
 
-    if not bootstrap_initial_start or len(fractals) <= 3:
+    if (
+        not bootstrap_initial_start
+        or bootstrap_mode == BOOTSTRAP_MODE_REALTIME
+        or len(fractals) <= 3
+    ):
         return best_bis
 
     best_start_idx = 0
@@ -607,11 +627,13 @@ def _identify_bis_core(
 def _tail_mixed_bis(
     fractals: List[Fractal],
     normalized_bars: Optional[List[NormalizedBar]],
+    bootstrap_mode: BootstrapMode = BOOTSTRAP_MODE_OFFLINE,
 ) -> List[Bi]:
     base_bis = _identify_bis_core(
         fractals,
         normalized_bars,
         PENDING_REVERSE_MODE_ANY,
+        bootstrap_mode=bootstrap_mode,
     )
     if not base_bis or base_bis[-1].is_confirmed:
         return base_bis
@@ -629,6 +651,7 @@ def _tail_mixed_bis(
         normalized_bars,
         PENDING_REVERSE_MODE_EFFECTIVE_ONLY,
         bootstrap_initial_start=False,
+        bootstrap_mode=bootstrap_mode,
     )
     if not suffix_bis:
         return base_bis
@@ -643,6 +666,7 @@ def identify_bis(
     fractals: List[Fractal],
     normalized_bars: Optional[List[NormalizedBar]] = None,
     pending_reverse_mode: PendingReverseMode = PENDING_REVERSE_MODE_EFFECTIVE_ONLY,
+    bootstrap_mode: BootstrapMode = BOOTSTRAP_MODE_OFFLINE,
 ) -> List[Bi]:
     """
     识别笔。
@@ -653,11 +677,13 @@ def identify_bis(
     - 笔末端可能被更强同类分型替代，直到反向分型出现后确认
     - 未确认反向极值突破起点极值时撤销当前候选并重评起点（§6.10）
     - 反向确认支持 any / effective_only / tail_mixed 三种模式（默认 effective_only）
+    - Bootstrap 支持 offline（离线全序列评分）/ realtime（禁用离线评分，仅按可观测顺序选起点，R22）
 
     Args:
         fractals: 已去重的分型列表
         normalized_bars: 标准化K线序列，用于成笔间隔判定
         pending_reverse_mode: 尾部反向确认模式
+        bootstrap_mode: Bootstrap 起点选择模式（offline / realtime）
 
     Returns:
         识别到的笔列表
@@ -668,12 +694,15 @@ def identify_bis(
         PENDING_REVERSE_MODE_TAIL_MIXED,
     }:
         raise ValueError(f"Unsupported pending_reverse_mode: {pending_reverse_mode}")
+    if bootstrap_mode not in {BOOTSTRAP_MODE_OFFLINE, BOOTSTRAP_MODE_REALTIME}:
+        raise ValueError(f"Unsupported bootstrap_mode: {bootstrap_mode}")
 
     if pending_reverse_mode == PENDING_REVERSE_MODE_TAIL_MIXED:
-        return _tail_mixed_bis(fractals, normalized_bars)
+        return _tail_mixed_bis(fractals, normalized_bars, bootstrap_mode=bootstrap_mode)
 
     return _identify_bis_core(
         fractals,
         normalized_bars,
         pending_reverse_mode,
+        bootstrap_mode=bootstrap_mode,
     )
