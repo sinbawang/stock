@@ -156,6 +156,16 @@ class Bi:
 
 
 @dataclass
+class BiStructure:
+    """独立笔结构段（R27）：用于分隔历史已发布结构与重启后的当前活跃结构。"""
+    structure_id: int
+    bis: List[Bi] = field(default_factory=list)
+    is_active: bool = True
+    restart_reason: Optional[str] = None
+    restart_detected_ts: Optional[datetime] = None
+
+
+@dataclass
 class SegmentTailInterpretation:
     """尾部未确认线段的解释层结果。"""
     segment_id: int

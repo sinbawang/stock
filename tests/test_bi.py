@@ -703,3 +703,46 @@ class TestIdentifyBis:
         with pytest.raises(ValueError, match="Unsupported bootstrap_mode"):
             identify_bis(fractals, bootstrap_mode="invalid")
 
+    def test_r28_confirmed_ts_uses_reverse_fractal_causal_detected_ts(self):
+        """R28：confirmed_ts 使用完整因果时间，不得早于确认分型 detected_ts。"""
+        from datetime import timedelta
+        from chanlun.fractal import filter_consecutive_fractals, identify_fractals
+
+        base = datetime(2024, 1, 1, 10, 0)
+        ranges = [
+            (15, 18),
+            (10, 12),
+            (15, 18),
+            (18, 20),
+            (20, 22),
+            (22, 25),
+            (19, 21),
+            (18, 20),
+            (16, 18),
+            (10, 12),
+            (13, 16),
+        ]
+        normalized = []
+        for i, (low, high) in enumerate(ranges):
+            bar = NormalizedBar(
+                idx=i,
+                high=float(high),
+                low=float(low),
+                ts_start=base + timedelta(minutes=i),
+                ts_end=base + timedelta(minutes=i),
+                src_indices=[i],
+            )
+            if i in {8, 9, 10}:
+                bar.unknown_resolved_ts = base + timedelta(minutes=15)
+            normalized.append(bar)
+
+        fractals = filter_consecutive_fractals(identify_fractals(normalized))
+        reverse_fractal = fractals[-1]
+        assert reverse_fractal.detected_ts == base + timedelta(minutes=15)
+
+        result = identify_bis(fractals, normalized_bars=normalized)
+
+        assert result[0].is_confirmed is True
+        assert result[0].confirmed_ts == base + timedelta(minutes=15)
+        assert result[0].confirmed_ts >= reverse_fractal.detected_ts
+

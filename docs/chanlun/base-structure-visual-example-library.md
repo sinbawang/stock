@@ -403,7 +403,10 @@ CANDIDATE --FORM--> FORMED --CONFIRM--> CONFIRMED
 ### 3.11 冻结锚点突破后的恢复（R20）
 
 前缀 `A顶30(2) → B底10(6) → C顶20(10) → D底8(13) → E顶25(17)` 时，冻结锚点 B 被 D 突破，`B→C` 撤销、`D→E` 不与冻结前缀拼接，尾段挂起。
-继续追加 `F底15(21) → G顶35(25) → H底18(29) → I顶40(33)` 后，从底8起已形成多段合法笔：理论重算按 `base-structure-spec.md` §6.13 结构重启，活跃序列从 D 开始输出 `D→E→F→G→H→I`（不永久挂起，不跨越 D 输出 `底10→…`）；旧 `A→B` 保留在历史发布记录中，两者不拼接为连续笔。
+追加 `F底15(21)` 后 `D→E` 被 `E→F` 确认（`D→E CONFIRMED`），达到 R26 方案 B 的结构重启条件（`D→E` 仅 `FORMED` 未确认时不重启）。
+继续追加 `G顶35(25) → H底18(29) → I顶40(33)` 后，活跃序列从 D 开始输出 `D→E→F→G→H→I`（不永久挂起，不跨越 D 输出 `底10→…`）；旧 `A→B` 保留在历史发布记录中，两者不拼接为连续笔。
+
+R27 实时轨输出边界：历史结构 `Structure #1 = A→B` 作为历史记录保留（`is_active=False`），重启后的 `Structure #2 = D→E→F→G→H→I` 作为当前活跃结构（`is_active=True`、`restart_reason=frozen_anchor_break`、`restart_detected_ts=10:21`）单独发布；下游线段 / 特征序列 / 中枢不得跨越 RESTART 边界连续计算。
 
 ### 3.9 同价极值来源与时间语义（R16 / R17 / R21 / R23）
 
@@ -465,7 +468,7 @@ flowchart TD
 - 是否已确认：是 | 否
 - 最终解释：
 
-## 6. 可验证案例清单（BS01–BS51）
+## 6. 可验证案例清单（BS01–BS52）
 
 > 本节案例已落为可执行单测：`tests/test_base_structure_visual_cases.py`。
 > 每个案例统一按以下链路记录与验证：
@@ -539,6 +542,7 @@ flowchart TD
 | BS49 | 已撤销反向笔与历史确认依据（R24） | 确认事件 / 历史复核 | 当前序列仅保留 `A→B CONFIRMED`，但截止确认时点的前缀 `A,B,C` 重放仍复现 `B→C` 作为确认依据且 `confirmed_ts` 一致 | `test_bs49_r24_confirmed_bi_evidence_replayable_after_reverse_bi_invalidation` |
 | BS50 | Bootstrap 评分模式与历史起点稳定（R22） | Bootstrap / 模式隔离 | offline 模式可按全序列评分从 D 重启；realtime 模式禁用未来评分，保持历史首笔 `A→B` | `test_bs50_r22_bootstrap_modes_keep_historical_start_stable` |
 | BS51 | 连续无歧义合法顶底分型完备性（R25） | 完备性 / 非空输出 | 连续 6 个交替合法分型必须输出 5 笔连续笔序列，不得漏笔或提前停止 | `test_bs51_r25_unambiguous_alternating_fractals_emit_all_bis` |
+| BS52 | 实时轨恢复与结构边界（R27） | 结构边界 / 输出契约 | 历史结构 `A→B` 保留为 `is_active=False`；重启后 `D→E→F→G→H→I` 作为独立活跃结构输出，含 `structure_id` / `restart_reason` / `restart_detected_ts` | `test_bs52_r27_realtime_recovery_exposes_active_structure_and_boundary` |
 
 说明：
 

@@ -8,7 +8,7 @@
 
 from datetime import datetime
 from typing import List, Literal, Optional
-from .models import Fractal, Bi, FractalType, BiDirection, NormalizedBar
+from .models import Fractal, Bi, BiStructure, FractalType, BiDirection, NormalizedBar
 
 
 # 成笔最小间隔（§6.2.1）：标准 K 线中心索引差 j - i >= 4（两分型窗口间至少 1 根独立标准 K）。
@@ -22,6 +22,7 @@ PendingReverseMode = Literal["any", "effective_only", "tail_mixed"]
 BOOTSTRAP_MODE_OFFLINE = "offline"
 BOOTSTRAP_MODE_REALTIME = "realtime"
 BootstrapMode = Literal["offline", "realtime"]
+RESTART_REASON_FROZEN_ANCHOR_BREAK = "frozen_anchor_break"
 
 
 def _is_more_extreme(base: Fractal, candidate: Fractal) -> bool:
@@ -541,11 +542,13 @@ def _identify_bis_from_start(
             break
         end_fx = fractals[end_idx]
         detected_ts = _fractal_confirmed_ts(end_fx, normalized_bars)
-        confirmed_ts = (
-            _fractal_confirmed_ts(fractals[confirm_idx], normalized_bars)
-            if is_confirmed and confirm_idx is not None
-            else None
-        )
+        # R28：确认时间统一使用完整因果时间，不早于本笔可识别时间与确认依据
+        # （反向分型）的可观测时间。
+        confirmed_ts = None
+        if is_confirmed and confirm_idx is not None:
+            confirmed_ts = _fractal_confirmed_ts(fractals[confirm_idx], normalized_bars)
+            if detected_ts is not None and detected_ts > confirmed_ts:
+                confirmed_ts = detected_ts
 
         if bi_id == 0 and not is_confirmed and end_idx < len(fractals) - 1:
             i += 1
@@ -706,3 +709,53 @@ def identify_bis(
         pending_reverse_mode,
         bootstrap_mode=bootstrap_mode,
     )
+
+
+def identify_bi_structures(
+    fractals: List[Fractal],
+    normalized_bars: Optional[List[NormalizedBar]] = None,
+    pending_reverse_mode: PendingReverseMode = PENDING_REVERSE_MODE_EFFECTIVE_ONLY,
+) -> List[BiStructure]:
+    """R27：分离历史保留结构与当前活跃结构，并标记结构重启边界。
+
+    - 历史结构：realtime 模式输出（锁定历史起点，不因未来数据重评分）。
+    - 活跃结构：当发生冻结锚点突破且满足 R26 方案 B（新锚点第一笔已确认）时，
+      由理论重算（offline）输出重启后的新结构，不改变历史结构。
+    - 未发生重启时，返回单个 is_active=True 的活跃结构。
+    """
+    realtime_bis = identify_bis(
+        fractals,
+        normalized_bars,
+        pending_reverse_mode,
+        bootstrap_mode=BOOTSTRAP_MODE_REALTIME,
+    )
+    offline_bis = identify_bis(
+        fractals,
+        normalized_bars,
+        pending_reverse_mode,
+        bootstrap_mode=BOOTSTRAP_MODE_OFFLINE,
+    )
+
+    if not realtime_bis:
+        if not offline_bis:
+            return []
+        return [BiStructure(structure_id=0, bis=offline_bis, is_active=True)]
+
+    restarted = (
+        bool(offline_bis)
+        and offline_bis[0].start_fx_id != realtime_bis[0].start_fx_id
+        and offline_bis[0].is_confirmed
+    )
+    if not restarted:
+        return [BiStructure(structure_id=0, bis=realtime_bis, is_active=True)]
+
+    return [
+        BiStructure(structure_id=0, bis=realtime_bis, is_active=False),
+        BiStructure(
+            structure_id=1,
+            bis=offline_bis,
+            is_active=True,
+            restart_reason=RESTART_REASON_FROZEN_ANCHOR_BREAK,
+            restart_detected_ts=offline_bis[0].confirmed_ts,
+        ),
+    ]

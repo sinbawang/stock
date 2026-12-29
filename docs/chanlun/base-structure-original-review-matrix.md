@@ -87,6 +87,9 @@
 29. （已完成）按 R23 增加 UNKNOWN 回溯因果时间约束：回溯产生的标准 K 线记录 `unknown_resolved_ts`，分型/笔 `detected_ts` / `confirmed_ts` 不得早于方向解析时间或必要前提处理完成时间（示例库 §3.9、BS48、`normalize.py` / `fractal.py` / `bi.py` 同步）。
 30. （已完成）按 R24 在实时设计 §9 与主规格 §7.7 明确当前有效笔序列 / 历史确认事件 / 历史撤销事件分离；已确认笔不因确认依据反向笔被 `INVALIDATE` 而回滚，确认依据可通过确定性历史前缀重放复核（示例库 BS49，`tests/test_base_structure_visual_cases.py`）。
 31. （已完成）按 R25 在 §10 补充 INV17–INV22 完备性与因果 / 历史复核不变量，明确不能只验证“已输出结构合法”而遗漏“应输出结构”；补 INV17–INV19 完备性测试及 BS50 / BS51 针对性回归（`tests/test_base_structure_invariants.py`、`tests/test_base_structure_visual_cases.py`）。
+32. （已完成）按 R26 在 §6.13.1 数学化定义结构重启触发条件并选择方案 B：突破极值 D 起第一笔 `D→E` 被后续有效反向笔 `E→F` 确认（`D→E is_confirmed=True`）时才重启；`D→E FORMED` 未确认时继续挂起。同步实时设计 §6.1、BS46 中间阶段回归。
+33. （已完成）按 R27 在 §8.2 / §8.5 与实时设计 §10 明确 Historical Published Records / Active Structure / Structure Boundary 三对象及 `structure_id` / `restart_reason` / `restart_detected_ts` / `is_active` 输出语义；新增 `BiStructure` 与 `identify_bi_structures` 分离历史与活跃结构，并明确下游线段/特征序列/中枢不得跨越重启边界连续计算（示例库 BS52、`tests/test_base_structure_visual_cases.py`）。
+34. （已完成）按 R28 统一确认时间因果公式：`confirmed_ts = max(Bi.detected_ts, reverse_fractal.detected_ts, confirmation_evidence_available_ts)`，不得早于确认分型 `detected_ts`；重启结构首次实时发布时间不得早于 `restart_detected_ts`（§4.5 / §8.5、实时设计 §8.3、`bi.py`、`tests/test_bi.py` R28 回归）。
 
 ## 5. 参考课文文件
 

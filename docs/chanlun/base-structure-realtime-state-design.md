@@ -109,6 +109,7 @@ CANDIDATE --FORM--> FORMED --CONFIRM--> CONFIRMED
 - **理论重算轨**：突破极值之后形成连续合法的新笔结构时，允许结构重启，从突破极值建立独立新锚点并重建活跃笔序列；禁止跨越突破极值（R13）或改写冻结锚点。
 - **历史发布轨**：已发布历史记录 / 信号快照保持不可重绘；旧已确认前缀保留在历史记录中，不与重启段拼接为连续笔，结构边界显式区分。
 - 未形成足够重启证据前，仍保持挂起等待更多数据；有限回滚仅作显式模式，不混入默认口径。
+- 重启触发条件采用方案 B（R26）：从突破极值 D 起，仅当第一笔 `D→E` 形成且被后续结构有效反向笔 `E→F` 确认（`D→E is_confirmed=True`）时才触发结构重启；仅 `D→E FORMED` 未确认时不重启、继续挂起。
 
 ## 7. 极值观察资格与起点突破（R13）
 
@@ -142,7 +143,7 @@ CANDIDATE --FORM--> FORMED --CONFIRM--> CONFIRMED
 | `detected_ts` | 结构首次可识别时间（分型右邻标准 K 线 `ts_start`，不因后续包含合并漂移） |
 | `confirmed_ts` | 笔首次满足全部确认条件的可观测时间（确认分型右邻 `ts_start`，不因包含合并漂移） |
 
-约束：分型满足 `extreme_ts <= detected_ts`；已确认笔满足 `extreme_ts <= detected_ts <= confirmed_ts`（即 `end_ts <= detected_ts <= confirmed_ts`）；未确认时 `confirmed_ts = None`，且 `confirmed_ts` 不得退化为笔尾极值时间。原始 `Bar.ts` 表示 K 线完成/收盘时间，未完成 K 线不得参与确认；回测不得在 `detected_ts` / `confirmed_ts` 之前使用对应结构。右邻标准 K 线的 `ts_end` 可随后续包含合并增长，但不参与 `detected_ts` / `confirmed_ts`；已确认笔 `confirmed_ts` 不得因普通包含合并改变（R21 / INV12）。依赖 UNKNOWN 回溯产生的结构必须满足 `detected_ts >= unknown_resolved_ts`，不得早于方向解析或必要前提处理完成时间（R23）。同价极值来源时间按 §4.3.1 唯一口径：`ts_high` / `ts_low` 取 `src_indices` 中达到最终极值的最新原始 K 线时间，普通包含、UNKNOWN 回溯、外包区间与全量 / 增量 / 重放保持一致；该口径直接影响分型时间、笔起止 / 持续时间、信号时间与图表锚点定位，不是单纯展示字段。
+约束：分型满足 `extreme_ts <= detected_ts`；已确认笔满足 `extreme_ts <= detected_ts <= confirmed_ts`（即 `end_ts <= detected_ts <= confirmed_ts`）；未确认时 `confirmed_ts = None`，且 `confirmed_ts` 不得退化为笔尾极值时间。`confirmed_ts = max(bi.detected_ts, reverse_fractal.detected_ts, confirmation_evidence_available_ts)`，不得早于确认分型 `detected_ts`，也不得在笔层忽略确认分型的 `unknown_resolved_ts`（R28）。原始 `Bar.ts` 表示 K 线完成/收盘时间，未完成 K 线不得参与确认；回测不得在 `detected_ts` / `confirmed_ts` 之前使用对应结构。右邻标准 K 线的 `ts_end` 可随后续包含合并增长，但不参与 `detected_ts` / `confirmed_ts`；已确认笔 `confirmed_ts` 不得因普通包含合并改变（R21 / INV12）。依赖 UNKNOWN 回溯产生的结构必须满足 `detected_ts >= unknown_resolved_ts`，不得早于方向解析或必要前提处理完成时间（R23）。结构依赖重启时，首次实时发布时间必须满足 `first_realtime_publish_ts >= restart_detected_ts`（R28）。同价极值来源时间按 §4.3.1 唯一口径：`ts_high` / `ts_low` 取 `src_indices` 中达到最终极值的最新原始 K 线时间，普通包含、UNKNOWN 回溯、外包区间与全量 / 增量 / 重放保持一致；该口径直接影响分型时间、笔起止 / 持续时间、信号时间与图表锚点定位，不是单纯展示字段。
 
 ## 9. 历史确认依据与当前有效输出分离（R24）
 
@@ -163,3 +164,27 @@ CANDIDATE --FORM--> FORMED --CONFIRM--> CONFIRMED
 - 确认规则版本（如 spec_id / 规则版本或提交标识）。
 
 示例（BS36 / R24）：`A→B CONFIRMED`、`B→C FORMED`，随后 `B→C INVALIDATE`，当前有效输出只保留 `A→B`；但重放截止到确认时点的历史前缀（`A,B,C`）必须能够重现 `A→B CONFIRMED` 及其确认依据 `B→C`。关键是：**确认依据在当时成立，不代表该反向笔以后必须永远保留在当前输出序列中**；确认事件有效性与当前输出成员资格分离，且不得因 `INVALIDATE` 回滚已确认笔（§5 / §6 统一）。
+
+## 10. 实时轨恢复与结构边界（R27）
+
+`realtime` 模式保持历史起点是正确的，但不等于实时系统应永远只输出历史首笔。实时轨必须同时表达三个对象：
+
+| 对象 | 作用 |
+| --- | --- |
+| Historical Published Records（历史已发布记录） | 保留旧结构（如 `A→B`），不可重绘 |
+| Active Structure（当前活跃结构） | 结构重启后的新结构（如 `D→E→F→G→H→I`），可继续发布与计算 |
+| Structure Boundary（结构重启边界） | 明确分隔历史结构与活跃结构 |
+
+示例：
+
+```text
+Structure #1
+A → B                     （历史保留，is_active=False）
+---------- RESTART ----------
+Structure #2
+D → E → F → G → H → I     （当前活跃，is_active=True）
+```
+
+输出契约至少提供等价字段：`structure_id`、`restart_reason`、`restart_detected_ts`（首次满足 R26 方案 B 条件的时间）、`is_active`。当前实现见 `src/chanlun/models.py::BiStructure` 与 `src/chanlun/bi.py::identify_bi_structures`。
+
+**下游边界规则**：线段、特征序列、中枢等下游模块不得跨越独立结构重启边界进行连续结构计算；旧结构最后一笔 + 新结构前两笔不能直接拼成三笔用于线段识别。下游必须按结构边界分段独立计算。

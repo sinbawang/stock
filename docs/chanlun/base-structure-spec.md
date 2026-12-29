@@ -309,7 +309,7 @@ elif new_low == old_low:
 | --- | --- | --- |
 | `extreme_ts` | 极值实际发生/来源时间 | 分型为 `Fractal.extreme_ts`（即 `Fractal.ts`；顶分型取中心标准 K 线的 `ts_high`，底分型取 `ts_low`）；笔为 `Bi.extreme_ts`（即笔尾 `end_ts`） |
 | `detected_ts` | 结构首次可被确定性识别的时间 | 分型为 `Fractal.detected_ts` = 中心标准 K 线右邻确认 K 线的 `ts_start`（首个来源原始 K 线完成时间，R21）；笔为 `Bi.detected_ts` = 笔尾分型的 `detected_ts` |
-| `confirmed_ts` | 笔首次满足全部确认条件的可观测时间 | 笔为 `Bi.confirmed_ts` = 确认该笔的结构有效反向分型右邻标准 K 线的 `ts_start`；未确认时为 `None`；已确认后不得因后续普通包含合并改变（R21） |
+| `confirmed_ts` | 笔首次满足全部确认条件的可观测时间 | 笔为 `Bi.confirmed_ts` = `max(Bi.detected_ts, reverse_fractal.detected_ts, confirmation_evidence_available_ts)`；无其他延迟条件时可简化为 `max(Bi.detected_ts, reverse_fractal.detected_ts)`；未确认时为 `None`；已确认后不得因后续普通包含合并改变（R21 / R28） |
 
 > 关键区分（R21）：右邻标准 K 线的 `ts_end` 是“当前右邻标准 K 线最后来源时间”，会随后续包含合并增长；`detected_ts` / `confirmed_ts` 是“首次可观测时间”，取右邻标准 K 线的 `ts_start`，不随普通包含合并漂移。本项目选择按时间顺序处理已完成原始 K 线时即可识别的口径，不额外等待右邻标准 K 线完全冻结。
 
@@ -319,6 +319,7 @@ elif new_low == old_low:
 - 已确认笔：`Bi.extreme_ts <= Bi.detected_ts <= Bi.confirmed_ts`，即 `end_ts <= detected_ts <= confirmed_ts`。
 - 未确认笔：`Bi.confirmed_ts = None`。
 - 已确认笔的 `confirmed_ts` 不得因后续普通包含合并而改变（R21 / INV12）。
+- 确认时间统一使用完整因果时间：`confirmed_ts >= reverse_fractal.detected_ts`，不得在笔层直接取右邻 K 线 `ts_start` 而忽略确认分型的 `unknown_resolved_ts` 等延迟证据；不得在笔层重新计算分型识别时间（R28）。
 
 示例：
 
@@ -342,6 +343,8 @@ R21 漂移反例：继续追加 `K12=[14,15]@10:12`，K11 包含 K12 且方向�
 - 合成/测试对象缺少右邻 K 线明细时，`detected_ts` 允许退化为 `extreme_ts`，但真实标准化链路不得退化。
 
 R23 示例：`K1=[10,20]@09:31`、`K2=[12,18]@09:32`、`K3=[11,19]@09:33`、`K4=[13,19.5]@09:34`、`K5=[15,25]@09:35`。K5 出现前方向仍为 UNKNOWN，K5 出现后确定方向向上并逐根回溯，得到标准 K 线 `[12,20] → [11,19] → [13,19.5] → [15,25]`，中间形成以 K3 为中心、K4 为右邻的底分型。按右邻 K 线公式会得到 `detected_ts=09:34`，但直到 09:35 方向才解析完成，该底分型此前不能确定；因此正确值为 `detected_ts=09:35`（不早于 `unknown_resolved_ts`）。
+
+R28 统一公式示例：某确认反向分型极值时间 09:33、右邻 K 线首个来源时间 09:34、UNKNOWN 方向解析完成时间 09:35，则 `reverse_fractal.detected_ts = 09:35`；若直接取右邻 K 线 `ts_start` 会把 `confirmed_ts` 错算为 09:34，比确认依据可识别时间早 1 分钟。按统一公式 `confirmed_ts = max(bi.detected_ts, reverse_fractal.detected_ts, confirmation_evidence_available_ts)`，本例必须为 09:35。若结构依赖重启，首次实时发布时间还必须满足 `first_realtime_publish_ts >= restart_detected_ts`（§8.5）。
 
 
 ## 5. 分型
@@ -791,6 +794,35 @@ R14 反例：`底10(中心2) → 顶15(中心5) → 底8(中心8) → 顶20(中�
 
 R20 反例（延续 BS36）：`A顶30(2) → B底10(6) → C顶20(10) → D底8(13) → E顶25(17)` 时按 §6.11 输出 `A→B`（CONFIRMED），尾段挂起；继续追加 `F底15(21) → G顶35(25) → H底18(29) → I顶40(33)` 后，从底8起已形成多组满足条件的笔，理论重算应触发结构重启，活跃序列从 D 开始输出 `D→E→F→G→H→I`（`D→E` 至 `G→H` 已确认，`H→I` 未确认），而不是永久只输出 `A→B`。旧 `A→B` 保留在历史发布记录中，且不得与 D 段拼接为连续笔。
 
+#### 6.13.1 结构重启触发条件（方案 B，R26）
+
+“足够的连续新结构证据”必须数学化定义，否则不同实现分别以 1 笔、2 笔、3 笔或 5 笔作为门槛，会改变重启点并导致下游线段/买卖点偏移。可选工程方案：
+
+| 方案 | 触发条件 | 特点 |
+| --- | --- | --- |
+| A | 新锚点形成第一笔（未确认） | 低敏感、最早恢复，但仅凭单笔未确认结构触发 |
+| B | 新锚点形成第一笔且该笔已确认 | 已有后续结构有效反向笔确认，直接复用现有单向确认链 |
+| C | 新锚点形成三笔且结构满足额外结构门槛 | 更严格，但需要额外定义三笔/五笔门槛 |
+
+本项目主口径选择**方案 B**：
+
+- 令 D 为突破冻结锚点的极值分型，D 之后仅基于可观测新数据计算新结构。
+- 仅当从 D 起形成第一笔 `D→E`，且随后出现结构有效反向笔 `E→F` 使 `D→E` 进入 `CONFIRMED`（即新结构至少形成两笔且首笔 `is_confirmed=True`）时，才允许/触发结构重启。
+- 在此之前即使 `D→E` 已 `FORMED`（未确认），仍保留旧冻结前缀并挂起尾段，不提前重启；也不额外要求三笔 / 五笔门槛。
+- 重启后活跃理论序列从 D 开始；旧前缀保留在历史发布记录中，不拼接为连续笔。
+
+延续 BS46 的可观测过程：
+
+| 当前可见结构（新锚点 D 起） | 已形成笔数 | 已确认笔数 | 是否重启 |
+| --- | --- | --- | --- |
+| `D→E` | 1 | 0 | 否（`FORMED` 未确认，继续挂起） |
+| `D→E→F` | 2 | 1 | 是（`D→E` 已确认，方案 B 触发） |
+| `D→E→F→G` | 3 | 2 | 已重启 |
+| `D→E→F→G→H` | 4 | 3 | 已重启 |
+| `D→E→F→G→H→I` | 5 | 4 | 已重启 |
+
+该触发条件是工程约定，不是缠师原文规定；方案 B 直接复用 §7.4 的单向确认链，避免额外三笔 / 五笔门槛，并使重启点唯一可判定。
+
 ## 7. 实时工程状态
 
 > 本节为实时计算的工程契约，不是缠论原文定义；完整设计已独立为 [base-structure-realtime-state-design.md](base-structure-realtime-state-design.md)。
@@ -866,6 +898,7 @@ R20 反例（延续 BS36）：`A顶30(2) → B底10(6) → C顶20(10) → D底8(
 - 分型需区分原始候选分型与结构有效分型（§5.5），并输出 `extreme_ts` / `detected_ts`（§4.5）。
 - 笔需输出方向、起止分型/时间、极值区间、归一化 K 线范围、`detected_ts` 与确认状态（`is_confirmed` / `confirmed_ts`，§4.5 / §7）。
 - 工程状态与原文理论口径分层记录；下游消费必须按 §7 的确认语义使用笔，并遵守 `extreme_ts <= detected_ts <= confirmed_ts`。
+- 结构边界输出契约（R27）：当存在冻结锚点突破后的结构重启时，必须区分 **Historical Published Records（历史已发布记录）**、**Active Structure（当前活跃结构）** 与 **Structure Boundary（结构重启边界）**；至少提供等价信息 `structure_id`、`restart_reason`、`restart_detected_ts`、`is_active`（当前实现见 `models.py::BiStructure` 与 `bi.py::identify_bi_structures`）。历史结构与活跃结构分别输出，不得拼接为连续笔序列。
 
 ### 8.3 下游关系
 
@@ -880,19 +913,47 @@ R20 反例（延续 BS36）：`A顶30(2) → B底10(6) → C顶20(10) → D底8(
 - 若改动只影响线段，不要回写本文件的基础定义。
 - 若未来底层理论出现争议，先在本文件记录主定义，再在上层模块说明传播影响。
 
+### 8.5 结构重启边界与下游契约（R27）
+
+实时轨在保留历史已确认结构的同时，结构重启后必须通过独立的活跃结构继续输出，不能永久只输出历史首笔。结构边界契约：
+
+| 对象 / 字段（或等价信息） | 用途 |
+| --- | --- |
+| Historical Published Records | 历史已发布记录，保留旧结构且不可重绘 |
+| Active Structure | 当前活跃结构，重启后从新锚点独立计算与发布 |
+| Structure Boundary | 结构重启边界，分隔历史结构与活跃结构 |
+| `structure_id` | 当前独立结构标识 |
+| `restart_reason` | 重启原因（如 `frozen_anchor_break`） |
+| `restart_detected_ts` | 首次满足重启条件（§6.13.1 方案 B）的时间 |
+| `is_active` | 是否为当前活跃结构 |
+
+示例：
+
+```text
+Structure #1
+A → B                       （历史保留，is_active=False）
+---------- RESTART ----------
+Structure #2
+D → E → F → G → H → I       （当前活跃，is_active=True）
+```
+
+**下游强制规则**：线段、特征序列、中枢等下游模块不得跨越独立结构重启边界进行连续结构计算；旧结构最后一笔 + 新结构前两笔不能直接拼接成三笔去尝试识别线段。下游必须按 `structure_id` / 结构边界分段独立计算，结果按边界拼接但不得混合连续性判断。
+
+**重启发布时间约束（R28）**：当结构依赖重启时，历史几何终点可能早已出现，但系统直到后续证据充分（§6.13.1 方案 B）才知道需要重启；首次实时发布时间必须满足 `first_realtime_publish_ts >= restart_detected_ts`，不得早于重启边界首次可确认时间。
+
 ## 9. 正反例与验收标准
 
 ### 9.1 正例与反例库
 
 - 图文化正反例：[base-structure-visual-example-library.md](base-structure-visual-example-library.md)。
-- 可验证案例 BS01–BS51：见示例库 §6；覆盖包含、方向、标准 K 线、分型、结合律、同类比较、最小间隔、价格区间、笔延伸与确认、增量一致性，以及组合冲突、R12 冻结前缀、R13 极值观察、R14 Bootstrap、R15 循环终止、R16 极值来源时间、R17 时间语义、R18 状态撤销 / 重置、R20 冻结锚点恢复、R21 确认时间不漂移、R22 Bootstrap 模式隔离、R23 UNKNOWN 回溯因果时间、R24 历史确认依据复核与 R25 完备性回归案例。
+- 可验证案例 BS01–BS52：见示例库 §6；覆盖包含、方向、标准 K 线、分型、结合律、同类比较、最小间隔、价格区间、笔延伸与确认、增量一致性，以及组合冲突、R12 冻结前缀、R13 极值观察、R14 Bootstrap、R15 循环终止、R16 极值来源时间、R17 时间语义、R18 状态撤销 / 重置、R20 冻结锚点恢复、R21 确认时间不漂移、R22 Bootstrap 模式隔离、R23 UNKNOWN 回溯因果时间、R24 历史确认依据复核、R25 完备性与 R27 结构重启边界回归案例。
 
 ### 9.2 验收测试
 
 - `tests/test_normalize.py`：包含方向判定、顺序合并、UNKNOWN 状态与同价极值时间口径（R16）。
 - `tests/test_fractal.py`：严格分型、结合律、同类分型、等价值取舍与探测时间语义（R17）。
 - `tests/test_bi.py`：相邻性、最小间隔、价格区间、确认与延伸、Bootstrap 起点重置与模式隔离（R22）、R17 时间语义。
-- `tests/test_base_structure_visual_cases.py`：BS01–BS51 全链路可验证案例（含 R14–R18、R20–R25）。
+- `tests/test_base_structure_visual_cases.py`：BS01–BS52 全链路可验证案例（含 R14–R18、R20–R27）。
 - `tests/test_base_structure_invariants.py`：§10 全局结构不变量随机合法序列校验（INV01–INV11、INV13–INV16）与已确认前缀确定性回归（INV12）。
 
 ### 9.3 验收红线
@@ -906,9 +967,10 @@ R20 反例（延续 BS36）：`A顶30(2) → B底10(6) → C顶20(10) → D底8(
 - §6.10 起点突破检查必须覆盖全部标准 K 线；窗口冲突只排除成笔端点资格，不得吞掉关键极值证据（R13）。
 - 首笔建立必须按 §6.12 独立 Bootstrap 处理，不得跨越更强的合法同类型起点（R14）；候选重组循环必须满足 §5.10 的终止与淘汰语义（R15）。
 - 同价极值来源时间必须按 §4.3.1 统一口径（本项目为最新来源）；结构时间必须满足 `extreme_ts <= detected_ts <= confirmed_ts`，未完成 K 线不得参与确认（R16/R17）。
-- `detected_ts` / `confirmed_ts` 取右邻标准 K 线 `ts_start`（首次可观测时间），已确认笔 `confirmed_ts` 不得因后续普通包含合并而漂移（R21 / INV12）。
+- `detected_ts` / `confirmed_ts` 取右邻标准 K 线 `ts_start`（首次可观测时间），已确认笔 `confirmed_ts` 不得因后续普通包含合并而漂移（R21 / INV12）。`confirmed_ts` 必须统一取完整因果时间 `max(Bi.detected_ts, reverse_fractal.detected_ts, confirmation_evidence_available_ts)`，不得在笔层丢失确认分型的 `unknown_resolved_ts`（R28）。
 - UNKNOWN 回溯产生的结构必须满足因果约束 `detected_ts >= unknown_resolved_ts`，不得早于方向解析时间或必要前提处理完成时间（R23）。
 - 已确认笔的确认事件不得因后续确认依据反向笔被 `INVALIDATE` 而回滚；当前有效笔序列与历史确认 / 撤销事件分离，历史确认依据须可通过确定性历史前缀重放复核（R24）。
+- 实时轨结构重启后必须同时保留历史结构并单独输出 `is_active=True` 的活跃结构及结构边界信息（`structure_id` / `restart_reason` / `restart_detected_ts`）；下游线段、特征序列、中枢不得跨越重启边界连续计算（R27）。
 - 增量一致性必须区分“同输入前缀一致”与“已冻结历史前缀一致”；方向已知不等于最后一根标准 K 线冻结（R08）。
 - 状态机必须完整表达 `FORM / EXTEND / INVALIDATE / REBASE / CONFIRM`；`INVALIDATE` 仅作用于未确认 `FORMED` 对象，`CONFIRMED` 笔及冻结前缀不得撤销改写（R18）。
 - 冻结锚点被突破后不得永久挂起：理论重算轨须在形成充分新结构时按 §6.13 结构重启，历史发布轨保持不可重绘；不得简单忽略突破极值或跨越重启锚点拼接断笔（R20）。

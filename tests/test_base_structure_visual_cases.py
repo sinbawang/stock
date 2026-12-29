@@ -1,4 +1,4 @@
-"""基础结构可验证案例 BS01–BS51（spec_id: SPEC.BASE_STRUCTURE.CORE）。
+"""基础结构可验证案例 BS01–BS52（spec_id: SPEC.BASE_STRUCTURE.CORE）。
 
 对应 docs/chanlun/base-structure-visual-example-library.md §6。
 每个案例按链路：原始 K 线 → 标准化 K 线 → 候选/有效分型 → 笔端点 → 最终笔 → 确认状态。
@@ -6,7 +6,7 @@
 
 from datetime import datetime, timedelta
 
-from chanlun.bi import identify_bis
+from chanlun.bi import identify_bi_structures, identify_bis
 from chanlun.fractal import filter_consecutive_fractals, identify_fractals
 from chanlun.models import Bar, BiDirection, Fractal, FractalType, NormalizedBar
 from chanlun.normalize import has_inclusion, normalize_bars
@@ -685,6 +685,19 @@ def test_bs46_r20_frozen_anchor_break_recovers_by_structure_restart():
         (0, 1, True),
     ]
 
+    # R26 方案 B：D→E 仅 FORMED（未确认）时尚未触发重启。
+    only_de = identify_bis(fractals[:5])
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in only_de] == [
+        (0, 1, True),
+    ]
+
+    # D→E→F 出现后 D→E 被确认，达到方案 B 触发条件，结构重启。
+    restarted = identify_bis(fractals[:6])
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in restarted] == [
+        (3, 4, True),
+        (4, 5, False),
+    ]
+
     result = identify_bis(fractals)
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
         (3, 4, True),
@@ -851,3 +864,42 @@ def test_bs51_r25_unambiguous_alternating_fractals_emit_all_bis():
     assert all(
         prev.end_fx_id == curr.start_fx_id for prev, curr in zip(result, result[1:])
     )
+
+
+def test_bs52_r27_realtime_recovery_exposes_active_structure_and_boundary():
+    """BS52 / R27：实时轨保留历史结构，重启后单独发布活跃结构并暴露结构边界元数据。"""
+    fractals = [
+        _fx(0, FractalType.TOP, 30.0, 2, low=28.0, high=30.0, minute=2),
+        _fx(1, FractalType.BOTTOM, 10.0, 6, low=10.0, high=12.0, minute=6),
+        _fx(2, FractalType.TOP, 20.0, 10, low=18.0, high=20.0, minute=10),
+        _fx(3, FractalType.BOTTOM, 8.0, 13, low=8.0, high=9.0, minute=13),
+        _fx(4, FractalType.TOP, 25.0, 17, low=24.0, high=25.0, minute=17),
+        _fx(5, FractalType.BOTTOM, 15.0, 21, low=15.0, high=16.0, minute=21),
+        _fx(6, FractalType.TOP, 35.0, 25, low=34.0, high=35.0, minute=25),
+        _fx(7, FractalType.BOTTOM, 18.0, 29, low=18.0, high=19.0, minute=29),
+        _fx(8, FractalType.TOP, 40.0, 33, low=39.0, high=40.0, minute=33),
+    ]
+
+    structures = identify_bi_structures(fractals)
+
+    assert len(structures) == 2
+    historical, active = structures
+    assert historical.structure_id == 0
+    assert historical.is_active is False
+    assert historical.restart_reason is None
+    assert historical.restart_detected_ts is None
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in historical.bis] == [
+        (0, 1, True),
+    ]
+
+    assert active.structure_id == 1
+    assert active.is_active is True
+    assert active.restart_reason == "frozen_anchor_break"
+    assert active.restart_detected_ts == BASE_TS + timedelta(minutes=21)
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in active.bis] == [
+        (3, 4, True),
+        (4, 5, True),
+        (5, 6, True),
+        (6, 7, True),
+        (7, 8, False),
+    ]
