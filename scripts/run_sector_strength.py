@@ -468,7 +468,7 @@ def compute_hk(
             continue
         last_dates.append(str(bars[-1]["ts"]))
         cls, _ = classify_with_delta(closes, lookback=5)
-        l1 = hk_sector_of(industry)
+        l1 = hk_sector_of(industry, code)
         by_l1[l1].append(cls)
         by_l1_points[l1].append(_history_points(bars, closes))
         classified += 1

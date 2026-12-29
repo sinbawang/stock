@@ -2746,7 +2746,7 @@ def build_sector_map_payload(
             if not sector:
                 cache_entry = hk_cache.get(holding.symbol) or {}
                 raw_industry = safe_text(cache_entry.get("industry"))
-                sector = hk_sector_of(raw_industry) if raw_industry else ""
+                sector = hk_sector_of(raw_industry, holding.symbol) if raw_industry else ""
                 industry = industry or raw_industry
             _put(holding.symbol, "HK", sector, industry)
 

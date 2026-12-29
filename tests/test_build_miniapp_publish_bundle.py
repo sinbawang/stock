@@ -165,6 +165,40 @@ def test_build_sector_map_payload_empty_when_no_mapping() -> None:
     assert payload["stocks"] == {}
 
 
+def test_build_sector_map_payload_hk_prefers_config_and_uses_symbol_override() -> None:
+    holdings = [
+        module.Holding(market="HK", symbol="09988", name="阿里巴巴"),
+        module.Holding(market="HK", symbol="03690", name="美团"),
+        module.Holding(market="HK", symbol="00981", name="中芯国际"),
+    ]
+    sector_config = {
+        "HK": {"09988": {"sector": "资讯科技", "industry": "电商平台"}},
+    }
+    hk_industry_cache = {
+        "09988": {"industry": "专业零售"},
+        "03690": {"industry": "专业零售"},
+        "00981": {"industry": "半导体"},
+    }
+    payload = module.build_sector_map_payload(
+        holdings,
+        sector_config=sector_config,
+        sector_strength={},
+        hk_industry_cache=hk_industry_cache,
+    )
+    # config 优先（二级行业润色为「电商平台」）
+    assert payload["stocks"]["09988"] == {
+        "market": "HK",
+        "sector": "资讯科技",
+        "industry": "电商平台",
+    }
+    # 无 config 时走 hk_industry_cache + hk_sector_of；美团（专业零售）按 symbol override 归资讯科技
+    assert payload["stocks"]["03690"]["sector"] == "资讯科技"
+    assert payload["stocks"]["03690"]["industry"] == "专业零售"
+    # 中芯：一级资讯科技、二级半导体
+    assert payload["stocks"]["00981"]["sector"] == "资讯科技"
+    assert payload["stocks"]["00981"]["industry"] == "半导体"
+
+
 def test_build_lot_sizes_payload_filters_invalid_values() -> None:
     payload = module.build_lot_sizes_payload({"lots": {"00175": 1000, "00700": "100", "bad": -1, "x": None}})
     assert payload["lots"] == {"00175": 1000, "00700": 100}

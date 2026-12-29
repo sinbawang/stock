@@ -53,6 +53,18 @@ HK_F127_TO_HS_L1: dict[str, str] = {
 
 HK_SECTOR_FALLBACK = "其他"
 
+# 恒生官方口径下属于「资讯科技业」的互联网/内容平台（东财 f127 常标为「专业零售」「媒体及娱乐」）。
+# 按 symbol 覆盖，避免把全局的「专业零售」「媒体及娱乐」标签一刀切成资讯科技（会误伤传统零售/传媒）。
+HK_SYMBOL_SECTOR_OVERRIDE: dict[str, str] = {
+    "00700": "资讯科技",  # 腾讯控股
+    "09988": "资讯科技",  # 阿里巴巴-W（东财：专业零售）
+    "03690": "资讯科技",  # 美团-W（东财：专业零售）
+    "01024": "资讯科技",  # 快手-W（东财：媒体及娱乐）
+    "09618": "资讯科技",  # 京东集团-SW（东财：专业零售）
+    "09888": "资讯科技",  # 百度集团-W（东财：媒体及娱乐）
+    "09999": "资讯科技",  # 网易-S
+}
+
 # 你的港股持仓所属恒生一级（用于高亮）
 HK_HELD_SECTORS: tuple[str, ...] = (
     "资讯科技",   # 00700 腾讯 / 00981 中芯 / 01024 快手 / 03690 美团 / 09988 阿里（东财归零售/软件/半导体）
@@ -88,8 +100,11 @@ HK_HELD_SYMBOLS: frozenset[str] = frozenset(
 )
 
 
-def hk_sector_of(f127_industry: str | None) -> str:
-    """把东财港股二级行业收敛到恒生一级；未知归 ``其他``。"""
+def hk_sector_of(f127_industry: str | None, symbol: str | None = None) -> str:
+    """把东财港股二级行业收敛到恒生一级；优先按 symbol 覆盖；未知归 ``其他``。"""
+    code = str(symbol or "").strip()
+    if code and code in HK_SYMBOL_SECTOR_OVERRIDE:
+        return HK_SYMBOL_SECTOR_OVERRIDE[code]
     if not f127_industry:
         return HK_SECTOR_FALLBACK
     return HK_F127_TO_HS_L1.get(str(f127_industry).strip(), HK_SECTOR_FALLBACK)

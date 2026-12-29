@@ -103,3 +103,21 @@ def test_empty_inputs_raise() -> None:
         sector_strength([])
     with pytest.raises(IndexError):
         classify_closes([1.0, 2.0], idx=5)
+
+
+def test_hk_sector_of_aligns_internet_platforms_to_hsics_it() -> None:
+    from sector_strength.config import HK_SECTOR_FALLBACK, hk_sector_of  # noqa: PLC0415
+
+    # 恒生官方口径：阿里/美团/快手/京东/百度/网易 属资讯科技业（东财 f127 常标为专业零售/媒体及娱乐）
+    for symbol in ("09988", "03690", "01024", "09618", "09888", "09999", "00700"):
+        assert hk_sector_of("专业零售", symbol) == "资讯科技"
+        assert hk_sector_of("媒体及娱乐", symbol) == "资讯科技"
+
+    # 无 override 的股票仍按 f127 映射表归类
+    assert hk_sector_of("汽车", "00175") == "非必需消费"
+    assert hk_sector_of("半导体", "00981") == "资讯科技"
+    assert hk_sector_of("保险", "01339") == "金融"
+    assert hk_sector_of("电讯", "00728") == "电讯"
+    assert hk_sector_of("工业工程", "02357") == "工业"
+    assert hk_sector_of("不存在行业", "00001") == HK_SECTOR_FALLBACK
+    assert hk_sector_of(None) == HK_SECTOR_FALLBACK

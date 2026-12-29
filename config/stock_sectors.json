@@ -12,5 +12,16 @@
     "601899": { "sector": "工业金属", "industry": "工业金属" },
     "002311": { "sector": "养殖", "industry": "饲料" }
   },
-  "HK": {}
+  "HK": {
+    "00700": { "sector": "资讯科技", "industry": "互联网平台" },
+    "09988": { "sector": "资讯科技", "industry": "电商平台" },
+    "03690": { "sector": "资讯科技", "industry": "本地生活" },
+    "01024": { "sector": "资讯科技", "industry": "短视频" },
+    "00981": { "sector": "资讯科技", "industry": "半导体" },
+    "06088": { "sector": "资讯科技", "industry": "电子零件" },
+    "00175": { "sector": "非必需消费", "industry": "汽车" },
+    "01339": { "sector": "金融", "industry": "保险" },
+    "00728": { "sector": "电讯", "industry": "电信运营" },
+    "02357": { "sector": "工业", "industry": "航空航天装备" }
+  }
 }

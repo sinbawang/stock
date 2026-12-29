@@ -89,8 +89,12 @@
 | --- | --- | --- |
 | 市场 `market` | `CN` / `HK` | `index.stocks[].market` → `position_limits.market` → 代码推断 |
 | 行业 `sector` | CN：东财一级代表板块名（与 `sector_strength.json` 的 `a_share[].sector` 同口径）；HK：恒生一级（与 `hk[].sector` 同口径） | 发布包 `sector_map.json` |
-| 原始行业 `industry` | CN / HK 二级行业（展示用，可空） | 发布包 `sector_map.json` |
+| 原始行业 `industry` | CN / HK 二级行业（展示用，可空；个股卡片 chip 显示它，风控/强弱仍用 `sector` 一级） | 发布包 `sector_map.json` |
 | 未分类 | `未分类` | `sector_map.json` 缺该 symbol 时的兜底桶，不猜测 |
+
+港股口径修正（对齐恒生官方）：阿里 / 美团 / 快手 / 京东 / 百度 / 网易等互联网平台一级归 **资讯科技**
+（`stock_sectors.json` 的 `HK` 按 symbol 配置优先，回退 `hk_industry.json` + `hk_sector_of`，其中 `HK_SYMBOL_SECTOR_OVERRIDE` 按 symbol 覆盖）；
+吉利（汽车）仍属非必需消费；中芯一级资讯科技、二级展示为「半导体」。
 
 ### 2.3 现金口径（核心）
 
