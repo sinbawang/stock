@@ -339,9 +339,9 @@ R07 补充：用于冻结上一笔的反向证据必须是新形成的结构有�
 
 ### 3.5 成笔失败后的候选重组（R04）
 
-- `底10(idx2) → 顶20(idx6) → 底15(idx9) → 顶25(idx13)`：`顶20→底15` 间隔 3 不足（B-C 窗口不重叠但无独立 K 线），但 `底15` 未跌破起点 `底10`：该反向候选不作确认证据，同类顶25替换顶20，输出 `底10 → 顶25`。
-- `底10(idx2) → 顶20(idx6) → 底8(idx9) → 顶25(idx13)`：`顶20→底8` 间隔不足，且 `底8` 已跌破原始起点 `底10`：不能忽略 `底8` 继续原笔，应按 §6.10 撤销 `底10→顶25` 未确认候选，重新从 `底8` 评估，输出 `底8 → 顶25`。
-- 结论：无效反向笔不等于反向极值本身没有结构意义；成笔失败后的重组规则见 `base-structure-spec.md` §6.10。
+- `底10(中心2,原始极值2) → 顶20(中心6,原始极值6) → 底15(中心9,原始极值9) → 顶25(中心13,原始极值13)`：`顶20→底15` 的标准中心差为 3 且窗口不重叠，但原始极值索引差为 3（中间仅 2 根原始 K 线），不满足新笔条件 2；因 `底15` 未跌破起点 `底10`，该反向候选不作确认证据，同类顶25替换顶20，输出 `底10 → 顶25`。
+- `底10(中心2,原始极值2) → 顶20(中心6,原始极值6) → 底8(中心9,原始极值9) → 顶25(中心13,原始极值13)`：`顶20→底8` 同样因原始极值索引差 3 不满足新笔条件 2，且 `底8` 已跌破原始起点 `底10`：不能忽略 `底8` 继续原笔，应按 §6.10 撤销 `底10→顶25` 未确认候选，重新从 `底8` 评估，输出 `底8 → 顶25`。
+- 结论：新笔下“中心差 3”不是失败依据，失败依据是条件 2 的原始极值索引差不足 4；无效反向笔不等于反向极值本身没有结构意义，成笔失败后的重组规则见 `base-structure-spec.md` §6.10。
 
 ### 3.6 冻结前缀与尾笔撤销冲突示例（R12）
 
@@ -353,11 +353,11 @@ R07 补充：用于冻结上一笔的反向证据必须是新形成的结构有�
 | D | 13 | 底 | 8 |
 | E | 17 | 顶 | 25 |
 
-处理过程：
+处理过程（原始极值索引：A=2，B=6，C=12，D=15，E=19）：
 
 - `A→B` 先 `FORMED`；随后 `B→C` 构成结构有效反向笔，使 `A→B` 进入 `CONFIRMED`，`B→C` 为未确认尾笔。
-- `D` 出现：`C→D` 中心间隔 `13 - 10 = 3 < 4` 不能成笔；同时 `D.low = 8 < B.low = 10`，触发尾笔起点被反向极值突破。
-- 若撤销 `B→C` 后直接输出 `D→E`，则 `A→B` 与 `D→E` 不连续（`B`、`D` 都是底分型）；若改为 `A→D→E`，又改写已冻结的第一笔终点 `B`。
+- `D` 出现：`C→D` 的标准中心差为 `13 - 10 = 3` 且窗口不重叠，但原始极值索引差为 `15 - 12 = 3`（中间仅 2 根原始 K 线），不满足新笔条件 2，不能成笔；同时 `D.low = 8 < B.low = 10`，触发尾笔起点被反向极值突破。
+- 若撤销 `B→C` 后直接输出 `D→E`（原始极值索引差 `19 - 15 = 4`，满足新笔），则 `A→B` 与 `D→E` 不连续（`B`、`D` 都是底分型）；若改为 `A→D→E`，又改写已冻结的第一笔终点 `B`。
 - 按 §6.11 主口径：保留冻结 `A→B CONFIRMED`，撤销未确认 `B→C`，不输出与 `B` 不连续的 `D→E` 尾段，尾段挂起待重评。
 - 基础不变量：`bis[i].end_fractal == bis[i + 1].start_fractal`，相邻笔必须共享同一端点分型。
 
@@ -386,7 +386,7 @@ R07 补充：用于冻结上一笔的反向证据必须是新形成的结构有�
 
 ### 3.8 首笔建立与候选循环（R14 / R15）
 
-R14 首笔 Bootstrap 示例：`底10(中心2) → 顶15(中心5) → 底8(中心8) → 顶20(中心12)`。`A→B` 间距3不满足，`B→C` 间距3不满足，`C→D` 间距4满足；C 是比 A 更强的同类型可行候选，正确输出 `C→D`，不得跨过 C 输出 `A→D`。若 C 暂时不能与当前 D 成笔、但能与后续合法异类端点 E 成笔，应重置为 C 并输出 `C→E`，不得回退输出跨越 C 的 `A→…`。首笔建立必须独立于已有未结束笔后的尾笔递归规则。
+R14 首笔 Bootstrap 示例：`底10(中心2,原始极值2) → 顶15(中心5,原始极值5) → 底8(中心8,原始极值8) → 顶20(中心12,原始极值12)`。`A→B` 标准中心差 3 且窗口不重叠，但原始极值索引差 3（中间仅 2 根原始 K 线）不满足新笔条件 2；`B→C` 同理不满足；`C→D` 原始极值索引差 4（中间 3 根原始 K 线）满足新笔。C 是比 A 更强的同类型可行候选，正确输出 `C→D`，不得跨过 C 输出 `A→D`。若 C 暂时不能与当前 D 成笔、但能与后续合法异类端点 E 成笔，应重置为 C 并输出 `C→E`，不得回退输出跨越 C 的 `A→…`。首笔建立必须独立于已有未结束笔后的尾笔递归规则。
 
 R15 候选循环示例：`A → B → C`，第一次 A/B 窗口冲突排除 B，第二次 C 同类型替换 A；被淘汰的 B 本轮永久退出 `endpoint_eligible`，不得重新加入成笔端点候选（其价格极值仍按 R13 / §6.10.1 作为 `extreme_observable` 保留；从原始候选发起的下一次全量重算重新判定，且结果幂等为 C）。
 
@@ -409,11 +409,13 @@ CANDIDATE --FORM--> FORMED --CONFIRM--> CONFIRMED
 
 ### 3.11 冻结锚点突破后的恢复（R20）
 
-前缀 `A顶30(2) → B底10(6) → C顶20(10) → D底8(13) → E顶25(17)` 时，冻结锚点 B 被 D 突破，`B→C` 撤销、`D→E` 不与冻结前缀拼接，尾段挂起。
-追加 `F底15(21)` 后 `D→E` 被 `E→F` 确认（`D→E CONFIRMED`），达到 R26 方案 B 的结构重启条件（`D→E` 仅 `FORMED` 未确认时不重启）。
-继续追加 `G顶35(25) → H底18(29) → I顶40(33)` 后，活跃序列从 D 开始输出 `D→E→F→G→H→I`（不永久挂起，不跨越 D 输出 `底10→…`）；旧 `A→B` 保留在历史发布记录中，两者不拼接为连续笔。
+前缀 `A顶30(中心2,原始极值2) → B底10(中心6,原始极值6) → C顶20(中心10,原始极值12) → D底8(中心13,原始极值15) → E顶25(中心17,原始极值19)` 时，`C→D` 原始极值索引差为 3（中间仅 2 根原始 K 线），不满足新笔条件 2；冻结锚点 B 被 D 突破，`B→C` 撤销、`D→E` 不与冻结前缀拼接，尾段挂起。
+追加 `F底15(中心21,原始极值23)` 后 `D→E` 被 `E→F` 确认（`D→E CONFIRMED`），达到 R26 方案 B 的结构重启条件（`D→E` 仅 `FORMED` 未确认时不重启）。
+继续追加 `G顶35(中心25,原始极值27) → H底18(中心29,原始极值31) → I顶40(中心33,原始极值35)` 后，活跃序列从 D 开始输出 `D→E→F→G→H→I`（不永久挂起，不跨越 D 输出 `底10→…`）；旧 `A→B` 保留在历史发布记录中，两者不拼接为连续笔。
 
 R27 实时轨输出边界：历史结构 `Structure #1 = A→B` 作为历史记录保留（`is_active=False`），重启后的 `Structure #2 = D→E→F→G→H→I` 作为当前活跃结构（`is_active=True`、`restart_reason=frozen_anchor_break`、`restart_detected_ts=10:21`）单独发布；下游线段 / 特征序列 / 中枢不得跨越 RESTART 边界连续计算。
+
+R30 反向确认优先级：`C→D` 满足新笔（如 C 原始极值 12、D 原始极值 16）时，即使 `D.low < B.low`，也必须先确认 `B→C` 并生成 `C→D`；只有完整反向新笔不成立时，才检查起点突破并撤销候选。
 
 ### 3.9 同价极值来源与时间语义（R16 / R17 / R21 / R23）
 
@@ -475,7 +477,7 @@ flowchart TD
 - 是否已确认：是 | 否
 - 最终解释：
 
-## 6. 可验证案例清单（BS01–BS53）
+## 6. 可验证案例清单（BS01–BS54）
 
 > 本节案例已落为可执行单测：`tests/test_base_structure_visual_cases.py`。
 > 每个案例统一按以下链路记录与验证：
@@ -524,8 +526,8 @@ flowchart TD
 | BS24 | A-B重叠、B-C重叠、A-C不重叠 | 分型窗口冲突 | 按 §5.8 时间顺序与回退规则确定优先级 | `test_bs24_overlapping_candidates_priority` |
 | BS25 | 连续三个同类分型，最后一个最强 | 同类分型 | 回退比较后保留最后一个最强分型 | `test_bs25_three_same_type_last_strongest_rolls_back` |
 | BS26 | 连续等高顶后再出现更高顶 | 同类分型 | 等价顶暂时保留，遇到更高顶后回退替换为更高顶 | `test_bs26_equal_tops_then_higher_top_equivalence_and_replacement` |
-| BS27 | 分型不重叠但间隔不足 | 笔候选配对 | 间隔不足候选不成笔，后续更强候选重新配对 | `test_bs27_nonoverlapping_but_insufficient_gap_repairs_candidate` |
-| BS28 | 间隔不足的反向极值突破原起点 | 候选笔重组 | 撤销原候选并重新从反向极值评估起点 | `test_bs28_insufficient_reverse_breaks_start_and_recombines` |
+| BS27 | 分型窗口不重叠但原始极值间隔不足 | 笔候选配对（新笔） | 原始极值索引差 3（中间仅 2 根原始 K）不满足新笔条件 2；后续更强顶满足条件后重新配对 | `test_bs27_nonoverlapping_but_insufficient_gap_repairs_candidate` |
+| BS28 | 原始极值间隔不足的反向极值突破原起点 | 候选笔重组（新笔） | 反向候选原始极值索引差 3 不满足新笔条件 2，且跌破原起点，撤销原候选并重新从反向极值评估起点 | `test_bs28_insufficient_reverse_breaks_start_and_recombines` |
 | BS29 | UNKNOWN 链内部回放出现非包含 | 标准化 / UNKNOWN | 禁止批量合并，逐根回溯得到完整中间结构 | `test_bs29_unknown_chain_internal_non_inclusion_prevents_bulk_merge` |
 | BS30 | UNKNOWN 向下镜像案例 | 标准化 / UNKNOWN | 验证向下方向对称性，保留镜像底/顶分型 | `test_bs30_unknown_downward_mirror_case` |
 | BS31 | 方向已确定后末根标准K发生包含 | 标准化 / 增量 | 允许未冻结尾部标准 K 线变化 | `test_bs31_direction_known_does_not_freeze_last_standard_bar` |
@@ -533,7 +535,7 @@ flowchart TD
 | BS33 | 第一笔之前存在多个重叠候选 | 分型冲突 / 起点选择 | 先完成重叠冲突取舍，再确定第一笔起点 | `test_bs33_multiple_overlapping_candidates_before_first_bi_start_choice` |
 | BS34 | 相同数据前缀追加与全量重算 | 增量一致性 | 每个输入前缀符合预期；已冻结前缀保持一致 | `test_bs34_each_input_prefix_matches_expected_and_frozen_prefix` |
 | BS35 | 多次尾笔延伸后出现有效反向结构 | 状态转换 / 确认时间 | 多次 `EXTEND` 后确认，`confirmed_ts` 落在有效反向结构处 | `test_bs35_repeated_tail_extension_then_valid_reverse_structure` |
-| BS36 | 冻结前缀后尾笔撤销（R12） | 确认 / 冻结 / 连续性 | 保留 `A→B CONFIRMED`，撤销未确认 `B→C`，不改写冻结终点 B，不输出不连续 `D→E` 尾段 | `test_bs36_frozen_prefix_tail_revocation_keeps_continuity` |
+| BS36 | 冻结前缀后尾笔撤销（R12） | 确认 / 冻结 / 连续性 | `C→D` 原始极值索引差 3 不满足新笔条件 2，且 D 跌破 B 起点；保留 `A→B CONFIRMED`，撤销未确认 `B→C`，不改写冻结终点 B，不输出不连续 `D→E` 尾段 | `test_bs36_frozen_prefix_tail_revocation_keeps_continuity` |
 | BS37 | 窗口冲突后关键极值仍参与突破检查（R13） | 极值观察 / 起点突破 | 底8虽被窗口冲突排除端点资格，仍作为全标准K线极值证据触发起点突破，撤销错误 `底10→顶25` 候选 | `test_bs37_window_conflict_keeps_extreme_observable_for_start_break` |
 | BS38 | 第一笔起点 Bootstrap（R14） | 首笔建立 | `底10→顶15→底8→顶20` 输出 `底8→顶20`，不得跨越更强底8输出 `底10→顶20`；更强底8仅能与后续端点成笔时输出 `底8→顶25` | `test_bs38_r14_first_bi_bootstrap_does_not_cross_stronger_same_type_start`、`test_bs38_r14_first_bi_bootstrap_resets_to_same_type_pairing_with_later_endpoint` |
 | BS39 | 候选重组淘汰不重入（R15） | 候选循环 / 终止 | A/B 冲突淘汰 B 后 C 替换 A，B 不重新加入且过滤幂等稳定 | `test_bs39_r15_candidate_recombination_no_readmission_and_idempotent` |
@@ -543,7 +545,7 @@ flowchart TD
 | BS43 | 连续等低包含（R16） | 标准化 / 来源时间 | 连续等低合并后 `ts_low` 取最新来源且唯一 | `test_bs43_r16_consecutive_equal_low_inclusion_ts_low_unique` |
 | BS44 | 反向分型中心与识别时间不同（R17） | 时间语义 / 确认 | 确认分型中心极值时间与右邻识别时间不同，`confirmed_ts` 取右邻完成时间且不得提前 | `test_bs44_r17_confirmed_ts_uses_confirmation_fractal_detection_time` |
 | BS45 | 已成立未确认笔被撤销（R18） | 状态撤销 / 重置 | `FORMED` 未确认笔起点被突破后 `INVALIDATE`，不保留旧候选；`REBASE` 到新起点后输出合法笔 | `test_bs45_r18_formed_unconfirmed_bi_invalidated_and_rebased` |
-| BS46 | 冻结锚点突破后的恢复契约（R20） | 冻结 / 结构重启 | 前缀 `A→B` 保留时尾段挂起；后续形成 `D→E→F→G→H→I` 充分结构后，理论重算从突破极值 D 结构重启，不永久挂起、不跨越 D 输出旧锚点笔 | `test_bs46_r20_frozen_anchor_break_recovers_by_structure_restart` |
+| BS46 | 冻结锚点突破后的恢复契约（R20） | 冻结 / 结构重启 | 前提 `C→D` 原始极值索引差 3 不满足新笔条件 2；前缀 `A→B` 保留时尾段挂起，后续形成 `D→E→F→G→H→I` 充分结构后，理论重算从突破极值 D 结构重启，不永久挂起、不跨越 D 输出旧锚点笔 | `test_bs46_r20_frozen_anchor_break_recovers_by_structure_restart` |
 | BS47 | 右邻包含合并后确认时间不漂移（R21） | 时间语义 / 增量一致 | K11 合并 K12 后 `ts_start=10:11`、`ts_end=10:12`；分型 `detected_ts` 与笔 `confirmed_ts` 保持 10:11，不漂移到 10:12 | `test_bs47_r21_detected_and_confirmed_ts_stable_after_right_bar_inclusion` |
 | BS48 | UNKNOWN 回溯因果时间（R23） | UNKNOWN / 时间语义 | K5 出现后方向才解析，回溯形成底分型 `detected_ts=09:35`，不得早于方向解析时间为 09:34 | `test_bs48_r23_unknown_replay_structures_not_visible_before_resolution` |
 | BS49 | 已撤销反向笔与历史确认依据（R24） | 确认事件 / 历史复核 | 当前序列仅保留 `A→B CONFIRMED`，但截止确认时点的前缀 `A,B,C` 重放仍复现 `B→C` 作为确认依据且 `confirmed_ts` 一致 | `test_bs49_r24_confirmed_bi_evidence_replayable_after_reverse_bi_invalidation` |
@@ -551,6 +553,7 @@ flowchart TD
 | BS51 | 连续无歧义合法顶底分型完备性（R25） | 完备性 / 非空输出 | 连续 6 个交替合法分型必须输出 5 笔连续笔序列，不得漏笔或提前停止 | `test_bs51_r25_unambiguous_alternating_fractals_emit_all_bis` |
 | BS52 | 实时轨恢复与结构边界（R27） | 结构边界 / 输出契约 | 历史结构 `A→B` 保留为 `is_active=False`；重启后 `D→E→F→G→H→I` 作为独立活跃结构输出，含 `structure_id` / `restart_reason` / `restart_detected_ts` | `test_bs52_r27_realtime_recovery_exposes_active_structure_and_boundary` |
 | BS53 | 新笔使用实际极值原始 K 索引 | 成笔间隔（新笔） | 中心差 3 且窗口不共用；`high_src_idx`/`low_src_idx` 指向实际极值来源，原始极值间 ≥3 根 K，允许成笔 | `test_bs53_new_pen_uses_actual_extreme_raw_k_source_indices` |
+| BS54 | 反向确认优先于起点突破（R30） | 反向新笔 / 优先级 | C→D 中心差 3 且原始极值索引差 4（满足新笔）；即使 D 跌破 B 起点，也必须先确认 B→C 并生成 C→D，不得先撤销 | `test_bs54_r30_valid_reverse_new_pen_takes_priority_over_start_break` |
 
 说明：
 

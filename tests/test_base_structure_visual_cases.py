@@ -1,4 +1,4 @@
-"""基础结构可验证案例 BS01–BS53（spec_id: SPEC.BASE_STRUCTURE.CORE）。
+"""基础结构可验证案例 BS01–BS54（spec_id: SPEC.BASE_STRUCTURE.CORE）。
 
 对应 docs/chanlun/base-structure-visual-example-library.md §6。
 每个案例按链路：原始 K 线 → 标准化 K 线 → 候选/有效分型 → 笔端点 → 最终笔 → 确认状态。
@@ -61,6 +61,45 @@ def _fx(fx_id, fx_type, price, center, low, high, minute=0):
         high=float(high),
         low=float(low),
     )
+
+
+def _normalized_from_fractals(fractals, *, raw_high=None, raw_low=None):
+    """构造与给定分型中心/邻位价格一致的标准 K 线，并显式指定极值原始索引。"""
+    raw_high = raw_high or {}
+    raw_low = raw_low or {}
+    total = max(fx.center_bar_idx for fx in fractals) + 2
+    # 未占用位置保持在各底分型低点之上、各顶分型高点之下，避免伪造起点突破。
+    ranges = [(19.0, 19.5)] * total
+    for fx in fractals:
+        center = fx.center_bar_idx
+        ranges[center] = (fx.low, fx.high)
+        if fx.fx_type == FractalType.TOP:
+            neighbor = (fx.low - 4.0, fx.high - 4.0)
+        else:
+            neighbor = (fx.low + 4.0, fx.high + 4.0)
+        if center > 0:
+            ranges[center - 1] = neighbor
+        if center + 1 < total:
+            ranges[center + 1] = neighbor
+
+    normalized = []
+    for idx, (low, high) in enumerate(ranges):
+        ts = BASE_TS + timedelta(minutes=idx)
+        high_src_idx = raw_high.get(idx, idx)
+        low_src_idx = raw_low.get(idx, idx)
+        normalized.append(
+            NormalizedBar(
+                idx=idx,
+                high=high,
+                low=low,
+                ts_start=ts,
+                ts_end=ts,
+                src_indices=sorted({idx, high_src_idx, low_src_idx}),
+                high_src_idx=high_src_idx,
+                low_src_idx=low_src_idx,
+            )
+        )
+    return normalized
 
 
 def test_bs01_upward_inclusion_uses_high_high():
@@ -328,10 +367,11 @@ def test_bs27_nonoverlapping_but_insufficient_gap_repairs_candidate():
     bottom = _fx(0, FractalType.BOTTOM, 10.0, 0, low=10.0, high=11.0)
     too_close_top = _fx(1, FractalType.TOP, 20.0, 3, low=18.0, high=20.0)
     stronger_top = _fx(2, FractalType.TOP, 25.0, 7, low=23.0, high=25.0)
-    assert identify_bis([bottom, too_close_top]) == []
+    normalized = _normalized_from_fractals([bottom, too_close_top, stronger_top])
+    assert identify_bis([bottom, too_close_top], normalized_bars=normalized) == []
     filtered = filter_consecutive_fractals([bottom, too_close_top, stronger_top])
     assert [fx.fx_id for fx in filtered] == [0, 2]
-    result = identify_bis(filtered)
+    result = identify_bis(filtered, normalized_bars=normalized)
     assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(0, 2)]
 
 
@@ -342,7 +382,8 @@ def test_bs28_insufficient_reverse_breaks_start_and_recombines():
         _fx(2, FractalType.BOTTOM, 8.0, 9, low=8.0, high=9.0),
         _fx(3, FractalType.TOP, 25.0, 13, low=24.0, high=25.0),
     ]
-    result = identify_bis(fractals)
+    normalized = _normalized_from_fractals(fractals)
+    result = identify_bis(fractals, normalized_bars=normalized)
     assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(2, 3)]
 
 
@@ -445,9 +486,15 @@ def test_bs36_frozen_prefix_tail_revocation_keeps_continuity():
         _fx(3, FractalType.BOTTOM, 8.0, 13, low=8.0, high=9.0, minute=13),
         _fx(4, FractalType.TOP, 25.0, 17, low=24.0, high=25.0, minute=17),
     ]
+    normalized = _normalized_from_fractals(
+        fractals,
+        raw_high={10: 12, 17: 19},
+        raw_low={13: 15},
+    )
     for mode in ("effective_only", "any", "tail_mixed"):
         result = identify_bis(
             fractals,
+            normalized_bars=normalized,
             pending_reverse_mode=mode,
             strict_frozen_anchor=True,
         )
@@ -455,14 +502,14 @@ def test_bs36_frozen_prefix_tail_revocation_keeps_continuity():
             (bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result
         ] == [(0, 1, True)]
         assert result[0].end_ts == BASE_TS + timedelta(minutes=6)
-        assert result[0].confirmed_ts == BASE_TS + timedelta(minutes=10)
+        assert result[0].confirmed_ts == BASE_TS + timedelta(minutes=11)
         assert all(
             prev.end_fx_id == curr.start_fx_id
             for prev, curr in zip(result, result[1:])
         )
 
     # 孤立尾部 D→E 本身可评估，但不得与已冻结 A→B 直接拼接。
-    orphan_tail = identify_bis(fractals[3:])
+    orphan_tail = identify_bis(fractals[3:], normalized_bars=normalized)
     assert [(bi.start_fx_id, bi.end_fx_id) for bi in orphan_tail] == [(3, 4)]
 
 
@@ -513,7 +560,8 @@ def test_bs38_r14_first_bi_bootstrap_does_not_cross_stronger_same_type_start():
         _fx(2, FractalType.BOTTOM, 8.0, 8, low=8.0, high=9.0),
         _fx(3, FractalType.TOP, 20.0, 12, low=19.0, high=20.0),
     ]
-    result = identify_bis(fractals)
+    normalized = _normalized_from_fractals(fractals)
+    result = identify_bis(fractals, normalized_bars=normalized)
     assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(2, 3)]
     assert result[0].is_confirmed is False
 
@@ -527,7 +575,8 @@ def test_bs38_r14_first_bi_bootstrap_resets_to_same_type_pairing_with_later_endp
         _fx(3, FractalType.TOP, 20.0, 10, low=19.0, high=20.0),
         _fx(4, FractalType.TOP, 25.0, 13, low=24.0, high=25.0),
     ]
-    result = identify_bis(fractals)
+    normalized = _normalized_from_fractals(fractals)
+    result = identify_bis(fractals, normalized_bars=normalized)
     assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(2, 4)]
 
 
@@ -683,26 +732,37 @@ def test_bs46_r20_frozen_anchor_break_recovers_by_structure_restart():
         _fx(7, FractalType.BOTTOM, 18.0, 29, low=18.0, high=19.0),
         _fx(8, FractalType.TOP, 40.0, 33, low=39.0, high=40.0),
     ]
+    normalized = _normalized_from_fractals(
+        fractals,
+        raw_high={10: 12, 17: 19, 25: 27, 33: 35},
+        raw_low={13: 15, 21: 23, 29: 31},
+    )
 
-    prefix = identify_bis(fractals[:5], strict_frozen_anchor=True)
+    prefix = identify_bis(
+        fractals[:5], normalized_bars=normalized, strict_frozen_anchor=True
+    )
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in prefix] == [
         (0, 1, True),
     ]
 
     # R26 方案 B：D→E 仅 FORMED（未确认）时尚未触发重启。
-    only_de = identify_bis(fractals[:5], strict_frozen_anchor=True)
+    only_de = identify_bis(
+        fractals[:5], normalized_bars=normalized, strict_frozen_anchor=True
+    )
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in only_de] == [
         (0, 1, True),
     ]
 
     # D→E→F 出现后 D→E 被确认，达到方案 B 触发条件，结构重启。
-    restarted = identify_bis(fractals[:6], strict_frozen_anchor=True)
+    restarted = identify_bis(
+        fractals[:6], normalized_bars=normalized, strict_frozen_anchor=True
+    )
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in restarted] == [
         (3, 4, True),
         (4, 5, False),
     ]
 
-    result = identify_bis(fractals, strict_frozen_anchor=True)
+    result = identify_bis(fractals, normalized_bars=normalized, strict_frozen_anchor=True)
     assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
         (3, 4, True),
         (4, 5, True),
@@ -954,3 +1014,35 @@ def test_bs53_new_pen_uses_actual_extreme_raw_k_source_indices():
     result = identify_bis(fractals, normalized_bars=normalized)
     assert len(result) == 1
     assert result[0].direction == BiDirection.DOWN
+
+
+def test_bs54_r30_valid_reverse_new_pen_takes_priority_over_start_break():
+    """BS54 / R30：C→D 已满足新笔时先确认 B→C，不得因 D 跌破 B 起点先撤销。"""
+    fractals = [
+        _fx(0, FractalType.TOP, 30.0, 2, low=28.0, high=30.0),
+        _fx(1, FractalType.BOTTOM, 10.0, 6, low=10.0, high=12.0),
+        _fx(2, FractalType.TOP, 20.0, 10, low=18.0, high=20.0),
+        _fx(3, FractalType.BOTTOM, 8.0, 13, low=8.0, high=9.0),
+        _fx(4, FractalType.TOP, 25.0, 17, low=24.0, high=25.0),
+    ]
+    normalized = _normalized_from_fractals(
+        fractals,
+        raw_high={10: 12, 17: 20},
+        raw_low={13: 16},
+    )
+    assert abs(normalized[10].high_src_idx - normalized[13].low_src_idx) == 4
+
+    result = identify_bis(
+        fractals,
+        normalized_bars=normalized,
+        strict_frozen_anchor=True,
+    )
+
+    assert [
+        (bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result
+    ] == [
+        (0, 1, True),
+        (1, 2, True),
+        (2, 3, True),
+        (3, 4, False),
+    ]

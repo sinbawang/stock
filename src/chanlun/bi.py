@@ -391,6 +391,8 @@ def _extend_until_reversal(
       不要求反向笔自身已确认（避免递归确认）
     - 确认候选不满足几何条件时，可被后续更强的同类反向分型替代
     - 一旦确认条件成立即冻结当前终点，更强同类终点不得无条件替换旧终点
+    - R30：反向候选到达时先校验完整结构有效反向笔；成立则立即确认，
+      不得先按“反向极值突破起点”撤销当前候选
     - §6.10：未确认笔若被反向极值突破起点极值（向上笔起点被更低底跌破 /
       向下笔起点被更高顶突破），返回 invalid_start=True 供上层撤销候选并重评起点
     返回: (最终终点索引, 是否已确认, 确认该笔的反向分型索引, 是否突破起点)
@@ -453,6 +455,7 @@ def _extend_until_reversal(
             pending_reverse = fx
             pending_reverse_idx = k
 
+        # R30：完整反向新笔成立时优先确认；不得先按“突破起点”撤销当前候选。
         if _is_structurally_valid_pen_pair(best_fx, pending_reverse, normalized_bars):
             return best_idx, True, pending_reverse_idx, False
 
