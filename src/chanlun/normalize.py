@@ -1,7 +1,13 @@
 """
 包含关系处理（去包含）。
 
-按规格文档第 3.2 节，先对相邻 K 线进行包含关系检测和合并。
+按 docs/chanlun/base-structure-spec.md §3：
+1. §3.1 检测相邻 K 线包含关系；
+2. §3.2 用相邻非包含标准 K 线高低点判定处理方向
+   （g(n) >= g(n-1) 向上 / d(n) <= d(n-1) 向下）；
+3. §3.3 按 max/min 公式合并；
+4. §3.4 每次合并均重新与下一根 K 线判包含（顺序处理，不批量合并）；
+5. §3.5 初始方向 UNKNOWN 状态机（暂存 → 判向 → 回溯合并，输出条件见 3.5.4）。
 """
 
 from typing import List, Optional
@@ -60,6 +66,8 @@ def _build_temp_bar(
 
 
 def _infer_direction(prev_bar: Bar, next_bar: Bar) -> Optional[str]:
+    # 规格 §3.2：prev/next 为相邻非包含标准 K 线。
+    # 非包含前提下 gn >= gn-1 等价于高低点同时上移（等高/等低即构成包含，不会进入本分支）。
     if prev_bar.high < next_bar.high and prev_bar.low < next_bar.low:
         return "up"
     if prev_bar.high > next_bar.high and prev_bar.low > next_bar.low:
@@ -141,11 +149,12 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
 
     spec_id: SPEC.BASE_STRUCTURE.CORE（见 docs/chanlun/base-structure-spec.md）。
 
-    规则（规格文档 3.2）：
-    1. 初始化方向判断
-    2. 检测包含关系，按方向合并
-    3. 反向时，记录新方向
-    4. 输出标准化 K 线及其源索引映射
+    规则（规格文档 §3）：
+    1. 初始化方向状态（UNKNOWN / UP / DOWN）
+    2. 检测包含关系，按 §3.2 方向与 §3.3 公式合并
+    3. 初始方向 UNKNOWN 时按 §3.5 暂存，首个非包含关系出现后回溯合并
+    4. 反向时，记录新方向
+    5. 输出标准化 K 线及其源索引映射
     
     Args:
         bars: 原始 K 线序列
@@ -184,8 +193,25 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
 
         # 判断当前 bar 与缓存的 bar 是否有包含关系
         temp_bar = _build_temp_bar(current_high, current_low, current_ts_end)
+        is_inclusion = has_inclusion(temp_bar, bar) or has_inclusion(bar, temp_bar)
 
-        if has_inclusion(temp_bar, bar) or has_inclusion(bar, temp_bar):
+        # 规格 §3.5：初始方向 UNKNOWN 时，用首个非包含关系确定初始方向并回溯合并暂存链。
+        # 回溯后的标准 K 线仍须按 §3.4 重新与当前 bar 判包含（可能再次构成包含）。
+        if not is_inclusion and current_direction is None:
+            inferred_direction = _infer_direction(temp_bar, bar)
+            if inferred_direction is not None:
+                current_direction = inferred_direction
+                resolved = _resolve_pending_chain(pending_bars, current_direction)
+                current_high = resolved[0]
+                current_low = resolved[1]
+                current_ts_start = resolved[2]
+                current_ts_end = resolved[3]
+                current_ts_high = resolved[4]
+                current_ts_low = resolved[5]
+                temp_bar = _build_temp_bar(current_high, current_low, current_ts_end)
+                is_inclusion = has_inclusion(temp_bar, bar) or has_inclusion(bar, temp_bar)
+
+        if is_inclusion:
             pending_bars.append(bar)
             src_indices.append(i)
 
@@ -218,17 +244,6 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
             current_ts_end = bar.ts
             current_direction = effective_direction
         else:
-            inferred_direction = _infer_direction(temp_bar, bar)
-            if current_direction is None and inferred_direction is not None:
-                current_direction = inferred_direction
-                resolved = _resolve_pending_chain(pending_bars, current_direction)
-                current_high = resolved[0]
-                current_low = resolved[1]
-                current_ts_start = resolved[2]
-                current_ts_end = resolved[3]
-                current_ts_high = resolved[4]
-                current_ts_low = resolved[5]
-
             # 无包含关系，保存当前标准化 K 线，开始新的一个
             normalized.append(
                 NormalizedBar(

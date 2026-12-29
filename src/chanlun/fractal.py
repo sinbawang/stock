@@ -1,7 +1,13 @@
 """
 分型识别（顶分型和底分型）。
 
-基于标准化 K 线序列识别分型，包括去重规则。
+分型分三层（见 docs/chanlun/base-structure-spec.md §5.4）：
+1. 原始候选分型：identify_fractals 在标准化 K 线上识别局部三 K 极值；
+2. 结构有效分型：再经包含处理、同类去重与结合律（相邻三 K 窗口不共享 K 线）过滤；
+3. 笔端点分型：在 bi.py 中进一步满足成笔约束。
+
+本模块负责第 1 层与同类去重；相邻反类型分型的结合律（窗口不重叠）
+由 bi.py::_has_enough_pen_gap 在成笔层校验，不得把原始候选直接当笔端点。
 """
 
 from typing import List
@@ -18,17 +24,19 @@ def _dominates_for_bottom(curr: NormalizedBar, side: NormalizedBar) -> bool:
 
 def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
     """
-    识别分型。
+    识别原始候选分型（§5.1 / §5.2）。
     
-    规格文档 4.1, 4.2:
     - 顶分型: 当前 K 线相对左右两侧都必须严格更高
     - 底分型: 当前 K 线相对左右两侧都必须严格更低
+    
+    注意：返回的只是“原始候选分型”（满足局部三 K 极值条件），
+    不等价于可直接参与成笔的结构有效分型（§5.4 结合律/成笔约束）。
     
     Args:
         normalized_bars: 标准化 K 线序列
     
     Returns:
-        识别到的分型列表
+        识别到的原始候选分型列表
     """
     if len(normalized_bars) < 3:
         return []
@@ -76,17 +84,20 @@ def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
 
 def filter_consecutive_fractals(fractals: List[Fractal]) -> List[Fractal]:
     """
-    去重：连续同类型分型只保留极值的那个。
+    同类分型去重（§5.5 第 77 课两阶段比较的等价实现）。
     
-    规格文档 4.4:
-    - 连续顶分型保留最高的
-    - 连续底分型保留最低的
+    - 后顶严格更高时才替代前顶，否则保留较早的前顶（相等/更低时不替换）；
+    - 后底严格更低时才替代前底，否则保留较早的前底（相等/更高时不替换）；
+    - 等价价格固定取最早出现的一个，不得按“价格强弱”提前合并。
+    
+    仅处理同类型重复，不处理跨类型结合律（相邻三 K 窗口不共享 K 线）；
+    后者由 bi.py 在成笔层校验（§5.4）。
     
     Args:
-        fractals: 原始分型列表
+        fractals: 原始候选分型列表
     
     Returns:
-        去重后的分型列表
+        同类去重后的分型列表
     """
     if len(fractals) < 2:
         return fractals

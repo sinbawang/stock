@@ -160,3 +160,142 @@ class TestNormalizeBars:
             fx.fx_type == FractalType.BOTTOM and fx.price == 26.51
             for fx in fractals
         )
+
+    def test_direction_up_from_adjacent_non_inclusive_bars(self):
+        """第 65 课：相邻非包含 K 线 g(n) >= g(n-1) → 向上合并。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 10, 0), open=9, high=10, low=5, close=9),
+            Bar(ts=datetime(2024, 1, 1, 10, 1), open=9, high=12, low=7, close=8),
+            Bar(ts=datetime(2024, 1, 1, 10, 2), open=9, high=11, low=8, close=8),
+        ]
+
+        normalized = normalize_bars(bars)
+
+        assert len(normalized) == 2
+        assert normalized[0].high == 10
+        assert normalized[0].low == 5
+        assert normalized[1].direction == "up"
+        assert normalized[1].high == 12
+        assert normalized[1].low == 8
+
+    def test_direction_down_from_adjacent_non_inclusive_bars(self):
+        """第 65 课：相邻非包含 K 线 d(n) <= d(n-1) → 向下合并。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 10, 0), open=11, high=12, low=7, close=11),
+            Bar(ts=datetime(2024, 1, 1, 10, 1), open=11, high=10, low=5, close=11),
+            Bar(ts=datetime(2024, 1, 1, 10, 2), open=11, high=9, low=6, close=10),
+        ]
+
+        normalized = normalize_bars(bars)
+
+        assert len(normalized) == 2
+        assert normalized[1].direction == "down"
+        assert normalized[1].high == 9
+        assert normalized[1].low == 5
+
+    def test_direction_ignores_candle_color_and_close_change(self):
+        """方向不得由 K 线阴阳或收盘价涨跌决定，只认非包含 K 线高低点。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 10, 0), open=9, high=10, low=5, close=9),
+            # 阴线且收盘价下降，但高低点均上移 → 必须判向上
+            Bar(ts=datetime(2024, 1, 1, 10, 1), open=11, high=12, low=7, close=8),
+            Bar(ts=datetime(2024, 1, 1, 10, 2), open=9, high=11, low=8, close=8),
+        ]
+
+        normalized = normalize_bars(bars)
+
+        assert normalized[1].direction == "up"
+        assert normalized[1].high == 12
+        assert normalized[1].low == 8
+
+    def test_inclusion_is_not_transitive_and_merges_in_time_order(self):
+        """第 65 课：包含关系不可传递，必须逐根重判，不能批量合并。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 10, 0), open=7, high=9, low=5, close=7),
+            Bar(ts=datetime(2024, 1, 1, 10, 1), open=15, high=20, low=10, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 2), open=15, high=18, low=12, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 3), open=15, high=19, low=11, close=15),
+        ]
+
+        normalized = normalize_bars(bars)
+
+        assert [(row.low, row.high) for row in normalized] == [
+            (5, 9),
+            (12, 20),
+            (11, 19),
+        ]
+        fractals = identify_fractals(normalized)
+        assert any(
+            fx.fx_type == FractalType.TOP and fx.price == 20
+            for fx in fractals
+        )
+
+    def test_initial_unknown_direction_resolves_on_first_non_inclusive_bar(self):
+        """第 65 课初始 UNKNOWN：首个非包含 K 线出现后按 UP 回溯合并暂存链。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 10, 0), open=15, high=20, low=10, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 1), open=15, high=18, low=12, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 2), open=15, high=17, low=13, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 3), open=18, high=22, low=14, close=18),
+        ]
+
+        # 数据止于 K3 时仍为 UNKNOWN：只能输出外包区间，不得提前确认最终标准 K 线。
+        prefix = normalize_bars(bars[:3])
+        assert len(prefix) == 1
+        assert (prefix[0].low, prefix[0].high) == (10, 20)
+        assert prefix[0].direction is None
+        assert prefix[0].src_indices == [0, 1, 2]
+
+        normalized = normalize_bars(bars)
+        assert [(row.low, row.high) for row in normalized] == [
+            (13, 20),
+            (14, 22),
+        ]
+        assert normalized[0].direction == "up"
+        assert normalized[0].src_indices == [0, 1, 2]
+        assert normalized[1].src_indices == [3]
+
+    def test_unknown_direction_remaining_at_data_end_outputs_outer_union(self):
+        """数据结束时仍为 UNKNOWN：输出外包区间，方向为 UNKNOWN(None)。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 10, 0), open=15, high=20, low=10, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 1), open=15, high=18, low=12, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 2), open=15, high=17, low=13, close=15),
+        ]
+
+        normalized = normalize_bars(bars)
+
+        assert len(normalized) == 1
+        assert (normalized[0].low, normalized[0].high) == (10, 20)
+        assert normalized[0].direction is None
+        assert normalized[0].src_indices == [0, 1, 2]
+
+    def test_unknown_resolution_rechecks_inclusion_with_trigger_bar_up(self):
+        """回溯合并后的标准 K 线须重新与触发方向的 K 线判包含（UP）。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 10, 0), open=15, high=20, low=10, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 1), open=19.2, high=19.5, low=19, close=19.2),
+            Bar(ts=datetime(2024, 1, 1, 10, 2), open=20, high=25, low=15, close=20),
+        ]
+
+        normalized = normalize_bars(bars)
+
+        assert len(normalized) == 1
+        assert (normalized[0].low, normalized[0].high) == (19, 25)
+        assert normalized[0].direction == "up"
+        assert normalized[0].src_indices == [0, 1, 2]
+
+    def test_unknown_resolution_rechecks_inclusion_with_trigger_bar_down(self):
+        """回溯合并后的标准 K 线须重新与触发方向的 K 线判包含（DOWN）。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 10, 0), open=15, high=20, low=10, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 1), open=17, high=19, low=16, close=17),
+            Bar(ts=datetime(2024, 1, 1, 10, 2), open=12, high=19.5, low=8, close=12),
+        ]
+
+        normalized = normalize_bars(bars)
+
+        assert len(normalized) == 1
+        assert (normalized[0].low, normalized[0].high) == (8, 19)
+        assert normalized[0].direction == "down"
+        assert normalized[0].src_indices == [0, 1, 2]

@@ -58,8 +58,8 @@
 
 ## 6. 参考课文文件
 
-- `books/chanzhongshuochan_lessons/articles_md/lesson_062_教你炒股票62：分型、笔与线段的关系.md`
-- `books/chanzhongshuochan_lessons/articles_md/lesson_063_教你炒股票63：替代与确认的边界.md`
+- `books/chanzhongshuochan_lessons/articles_md/lesson_062_教你炒股票62：分型、笔与线段.md`
+- `books/chanzhongshuochan_lessons/articles_md/lesson_063_教你炒股票63：替各位理理基本概念.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_067_教你炒股票67：线段划分标准的再研究.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_071_教你炒股票71：线段划分标准的再分辨.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_078_教你炒股票78：继续说线段的划分.md`

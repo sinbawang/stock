@@ -7,6 +7,10 @@
 
 ## 按模块
 
+### 基础结构
+
+- [base-structure-realtime-state-design.md](base-structure-realtime-state-design.md)：笔的候选 / 成立 / 延伸 / 确认工程状态、反向确认证据与冻结重算契约。
+
 ### 线段
 
 - [segment-implementation-guide.md](segment-implementation-guide.md)：线段现行实现口径（识别 / 确认 / 双模式）。

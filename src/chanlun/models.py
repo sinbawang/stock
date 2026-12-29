@@ -52,7 +52,7 @@ class NormalizedBar:
     ts_high: Optional[datetime] = None
     ts_low: Optional[datetime] = None
     src_indices: List[int] = field(default_factory=list)  # 对应的原始 K 线索引列表
-    direction: Optional[str] = None  # 当前处理方向 ("up" 或 "down")
+    direction: Optional[str] = None  # 处理方向："up"/"down"；None 表示初始 UNKNOWN
 
     def __post_init__(self):
         if self.high < self.low:
@@ -95,7 +95,11 @@ class Bi:
     成笔条件：
     - 起点和终点是类型相反的分型
     - 至少间隔 1 根标准化 K 线
-    - 涵盖的分型可能在末端被替换（浮筑）直到反向分型出现
+    - 涵盖的分型可能在末端被替换（浮筑）直到满足 §6.5 反向确认条件的反向结构出现
+
+    工程状态口径（base-structure-spec §6.5）：
+    - 未确认笔处于 FORMED / EXTENDING：端点满足成笔几何条件但尚无有效反向结构；
+    - is_confirmed=True 为 CONFIRMED：反向结构满足成笔几何条件，终点冻结。
     """
     bi_id: int                   # 笔全局编号
     direction: BiDirection       # 向上 or 向下
@@ -106,7 +110,7 @@ class Bi:
     high: float                  # 笔的最高价
     low: float                   # 笔的最低价
     norm_bar_range: tuple        # (start_idx, end_idx) 标准化 K 线覆盖范围
-    is_confirmed: bool = False   # 是否已确认（反向分型出现后）
+    is_confirmed: bool = False   # 是否满足 §6.5 反向确认条件（反向结构有效分型满足成笔几何条件；不要求反向笔自身确认）
     # 确认本笔的**反向分型右侧确认 bar** 时间（= 本笔第一次可被下游结构使用的 K 线时刻）。
     # 与 `end_ts`（笔尾分型中心时间）不同：确认必晚于笔尾；未确认时为 None。
     confirmed_ts: Optional[datetime] = None

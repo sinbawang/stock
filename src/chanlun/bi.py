@@ -11,8 +11,8 @@ from typing import List, Literal, Optional
 from .models import Fractal, Bi, FractalType, BiDirection, NormalizedBar
 
 
-# 分型极值K线最小间隔：
-# 顶分型最高K线与底分型最低K线之间（不含两端）至少保留 3 根K。
+# 成笔最小间隔（§6.2.1）：标准 K 线中心索引差 j - i >= 4（两分型窗口间至少 1 根独立标准 K）。
+# 同时保留极值 K 线间原始索引跨度 >= 4 作为保守护栏。
 MIN_EXTREME_GAP = 4
 MAX_INITIAL_START_SCAN = 8
 PENDING_REVERSE_MODE_ANY = "any"
@@ -115,16 +115,22 @@ def _has_enough_pen_gap(
     normalized_bars: Optional[List[NormalizedBar]],
 ) -> bool:
     """
-    成笔间隔判定。
-
+    成笔间隔判定（§6.2.1）。
+    第 77 课分型结合律（§5.4：相邻三 K 窗口不共享 K 线）在成笔层的复验。
+    原始候选分型不得跳过该复验直接配成笔。
     必须同时满足：
-    1) 顶分型与底分型三K窗口不重叠（不能共用K线）。
-    2) 顶分型最高K线与底分型最低K线之间（不含两端）在原始K线上至少 3 根K线。
+    1) 标准 K 线中心索引差 j - i >= 4（两窗口间至少 1 根独立标准 K 线）；
+    2) 顶分型与底分型三K窗口不重叠（不能共用K线）；
+    3) 顶分型最高K线与底分型最低K线之间（不含两端）在原始K线上至少 3 根K线（保守护栏）。
     """
     center_gap = end_fx.center_bar_idx - start_fx.center_bar_idx
     if not normalized_bars:
-        # 无标准化K明细时，按中心索引保守近似：center 差值 >= 4。
+        # 无标准化K明细时，按中心索引近似：j - i >= 4。
         return center_gap >= MIN_EXTREME_GAP
+
+    # §6.2.1：计数对象是包含关系处理后的标准 K 线（中心索引差至少 4）。
+    if center_gap < MIN_EXTREME_GAP:
+        return False
 
     start_span = _window_index_span(start_fx, normalized_bars)
     end_span = _window_index_span(end_fx, normalized_bars)
@@ -158,14 +164,19 @@ def _is_valid_pen_endpoint(
     end_fx: Fractal,
     normalized_bars: Optional[List[NormalizedBar]],
 ) -> bool:
+    """成笔端点价格约束（§6.2.2 第 77 课）。
+
+    - 向上笔（起点底 → 终点顶）：终点顶中心 K 线高点 > 起点底中心 K 线高点；
+    - 向下笔（起点顶 → 终点底）：终点底中心 K 线低点 < 起点顶中心 K 线低点。
+    """
     del normalized_bars
     if end_fx.fx_type == start_fx.fx_type:
         return False
 
     if start_fx.fx_type == FractalType.BOTTOM:
-        return end_fx.price > start_fx.price
+        return end_fx.high > start_fx.high
 
-    return end_fx.price < start_fx.price
+    return end_fx.low < start_fx.low
 
 
 def _is_leading_boundary_start(
@@ -225,8 +236,10 @@ def _extend_until_reversal(
     从候选终点 end_idx 开始，向后寻找：
     - 同类更极值分型则替换终点（笔延伸）
     - 遇到反向分型后，进入“确认候选”状态
-    - 确认候选若不满足间隔，可被后续更强的同类反向分型替代
-    - 只有确认候选本身满足间隔时，当前笔才确认
+    - 反向确认条件 = 反向分型满足 §6.2 最小间隔与价格条件；
+      不要求反向笔自身已确认（§6.5，禁止递归确认）
+    - 确认候选不满足几何条件时，可被后续更强的同类反向分型替代
+    - 一旦确认条件成立即冻结当前终点，更强同类终点不得无条件替换旧终点
     返回: (最终终点索引, 是否已确认, 确认该笔的反向分型索引)
 
     第三个返回值是**确认事件**发生的分型下标：调用方据此落 `Bi.confirmed_ts`，
@@ -242,6 +255,7 @@ def _extend_until_reversal(
         fx = fractals[k]
 
         if fx.fx_type == best_fx.fx_type:
+            # §5.5：仅在后同类严格更极端时替换；相等时保留较早者（等价取舍取最早）。
             if _is_more_extreme(best_fx, fx):
                 best_idx = k
                 best_fx = fx
@@ -461,8 +475,8 @@ def identify_bis(
     """
     识别笔。
     
-    规格文档 5.1-5.6:
-    - 笔由类型相反的两个相邻分型构成
+    规格文档 §5.4、§6.1-§6.3:
+    - 笔由类型相反的两个结构有效分型构成（原始候选分型须先过结合律与成笔复验）
     - 成笔条件：分型三K窗口不得重叠，且两端分型极值K线在原始K线上之间至少 3 根K线
     - 笔末端可能被更强同类分型替代，直到反向分型出现后确认
     - 反向确认支持 any / effective_only / tail_mixed 三种模式（默认 effective_only）

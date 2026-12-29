@@ -17,7 +17,7 @@
 
 `课次 → 原文关键点 → spec 锚点 → design/task 锚点 → test 锚点 → code 锚点 → 覆盖状态`
 
-## 覆盖课次（29 课，全部结构技术课）
+## 覆盖课次（30 课，全部结构技术课）
 
 说明：只收录「结构技术课」（分型/笔/线段/中枢/走势类型/背驰/买卖点）。心态、杂史、答疑、案例类课次（如 1-14、22-23、26、28、31、34、41-42、47-60、66-76、80、85、87、94-101、103-106）无 spec/code 锚点，不收录；尚未被任何 review 矩阵引用的技术课（如 15/19/30/46/54/79/81/82/84/89-91/93/99/104/107/108）见文末「待补课次」。
 
@@ -42,11 +42,12 @@
 | 44 | 小级别背驰引发大级别转折 | 小背驰-大转折定理：小级别顶/底背驰引发大级别转折的必要条件是最后一个次级别中枢出现第三类卖/买点（只有必要、无充分条件）。 | [buy-sell-multi-level-spec §4](buy-sell-multi-level-spec.md) | [BS5](buy-sell-multi-level-tasks.md#bs5-multi-level-consumer) | `small_to_large_status` 回归 | 多级别联立消费降级 | 显式映射（`precision_entry.small_to_large_status` 已区分候选/必要条件；analysis + mixed report + miniapp 三条消费链均已落地，并补 `000591 day` 真实反例与 `002555/03690/600900` 真实 replay 观察样本断言） |
 | 53 | 三类买卖点的再分辨 | 三类买卖点再分辨、小转大补位、级别切换原则。 | [buy-sell-multi-level-spec](buy-sell-multi-level-spec.md) | [BS5](buy-sell-multi-level-tasks.md#bs5-multi-level-consumer) | buy/sell 回归 | buy_1..sell_3 判定 | 显式映射（zhongshu + buy-sell 矩阵） |
 | 61 | 区间套定位标准图解 | 围绕同一中枢的任意两段都可比较力度；背驰段内逐级定位（背驰段的背驰段…）即区间套；第二类卖点可与某中枢第三类卖点重合。 | [buy-sell-multi-level-spec §3](buy-sell-multi-level-spec.md) | [BS5](buy-sell-multi-level-tasks.md#bs5-multi-level-consumer)；precision_entry | `build_lower_timeframe_precision_entry` 回归 | `precision_entry.nested_from` | 显式映射（已补进 buy-sell-multi-level-original-review-matrix） |
-| 62 | 分型、笔与线段的关系 | 线段必须建立在笔的结构稳定性之上，不能脱离分型、笔的确认链。 | [base-structure-spec](base-structure-spec.md)；[segment-spec](segment-spec.md) | [S1 线段主链](segment-tasks.md#s1-segment-bootstrap) | `test_segment.py` / `test_chanlun_analysis.py` | `fractal.py` / `bi.py` / `segment.py` | 显式映射（base-structure + segment 矩阵） |
-| 63 | 替代与确认的边界 | 替代与确认影响线段起段、延伸、终结；候选态不得误写为已确认。 | [segment-spec](segment-spec.md) | [S2 确认态](segment-tasks.md#s2-confirmation) | `test_segment.py` 确认/未确认回归 | `segment.py`（`is_confirmed` / pending） | 显式映射（base-structure + segment 矩阵） |
-| 65 | 再说分型、笔、线段 | 包含关系必须先统一处理，否则分型与结构漂移。 | [base-structure-spec](base-structure-spec.md) | 基础结构主链 | 包含/标准化回归 | `normalize.py` / `data/cleaner.py` | 显式映射（base-structure 矩阵） |
+| 62 | 分型、笔与线段 | 顶/底分型三 K 高低点定义；相邻顶底构成一笔，必须遵守结合律（不得共用 K 线）且顶底之间至少 1 根独立 K 线；包含关系按方向合并；笔由底分型+上升K线+顶分型（或对称）构成。 | [base-structure-spec §5/§6](base-structure-spec.md) | 基础结构主链 | 分型/笔/结合律/最小间隔价格约束回归（`tests/test_fractal.py`、`tests/test_bi.py`） | `fractal.py` / `bi.py` | 显式映射（base-structure 矩阵） |
+| 63 | 替各位理理基本概念 | 递归定义解决中枢/走势类型存在性；图表周期是“显微镜倍数”，与走势级别无必然关系；不同周期图用于记忆/辅助观察。原文不定义笔点替换/确认冻结。 | [chanlun-rule-spec §8](chanlun-rule-spec.md)；[chanlun-strict-theory-spec §2.2](chanlun-strict-theory-spec.md) | 图表周期与走势级别区分（P1） | 待补周期级别说明文档 | 多级别入口（不新增笔规则） | 引用纠正（不再作为笔确认依据） |
+| 65 | 再说分型、笔、线段 | 包含关系必须先统一处理，否则分型与结构漂移；处理方向按相邻非包含 K 线几何定义 `g(n) >= g(n-1)` 向上 / `d(n) <= d(n-1)` 向下；包含关系不可传递，必须按时间顺序逐根重判；初始方向未明时按 `UNKNOWN / UP / DOWN` 状态机暂存并在首个非包含关系后回溯合并。 | [base-structure-spec §3](base-structure-spec.md) | 基础结构主链 | 包含/标准化/方向判定/顺序合并/初始 UNKNOWN 回归（`tests/test_normalize.py`） | `normalize.py` / `data/cleaner.py` | 显式映射（base-structure 矩阵） |
 | 67 | 线段的划分标准 | 起段三笔公共重叠；反向特征序列分型；第一/第二种情况。 | [segment-spec](segment-spec.md) | [S1 线段主链](segment-tasks.md#s1-segment-bootstrap) | `test_segment.py` 第一/第二种情况回归 | `segment.py` | 显式映射（base-structure + segment 矩阵） |
 | 71 | 线段划分标准的再分辨 | 第一二元素存在缺口时，通过再分辨决定旧段终结还是延续。 | [segment-spec](segment-spec.md) | [S3 重写/吸收](segment-tasks.md#s3-rewrite-gap) | `test_segment.py` 缺口再分辨回归 | `segment.py`（gap 再分辨） | 基本一致（工程近似但主路径闭环） |
+| 77 | 一些概念的再分辨 | 相邻分型须满足结合律（不得共享 K 线）；原始候选分型不等于可直接成笔的结构有效分型；同类分型须按两阶段比较并明确等价值取最早；成笔须满足中间至少 1 根独立标准 K 线及 `T.high > B.high` / `B.low < T.low` 价格约束；笔划分唯一性。 | [base-structure-spec §5.4/§5.5/§5.6/§6.4/§6.5](base-structure-spec.md)；[segment-feature-sequence-and-fractal-confirmation](segment-feature-sequence-and-fractal-confirmation.md) | 基础结构主链 | 分型三层/结合律/两阶段比较/成笔间隔与价格约束回归（`tests/test_fractal.py`、`tests/test_bi.py`） | `fractal.py` / `bi.py` | 显式映射（base-structure + segment 矩阵） |
 | 78 | 继续说线段的划分 | 第二种情况第二特征序列的包含处理；缺口后 A+B+C 只能算一个线段。 | [segment-spec](segment-spec.md) | [S3 重写/吸收](segment-tasks.md#s3-rewrite-gap) | 吸收/合一回归 | `segment.py`（`absorbed_segment_ids`） | 基本一致（捷径蕴含分型判据；A+B+C 合一待显式对齐） |
 | 83 | 笔-线段与线段-最小中枢 | 笔级最小中枢稳定性差，线段级更稳；中枢主口径选线段级。 | [zhongshu-dual-track-spec](zhongshu-dual-track-spec.md) | ZS 主辅分离 | 主辅分离回归 | `zhongshu.py`（`structure_level="segment"`） | 显式映射（zhongshu 矩阵） |
 | 86 | 走势分析中必须杜绝一根筋思维 | 同一买卖点的操作意义随大级别位置（中枢上移/下移/震荡）而不同；趋势转折后第一段反弹卖点常即最后中枢第三类卖点，须动态分级。 | [buy-sell-multi-level-spec §5](buy-sell-multi-level-spec.md) | [BS5](buy-sell-multi-level-tasks.md#bs5-multi-level-consumer) | 多级别联立消费降级回归 | 多级别联立消费降级 | 显式映射（已补 buy-sell-multi-level-spec §5 动态分级） |
@@ -74,7 +75,7 @@
 
 ## 覆盖缺口汇总（按优先级）
 
-0. **矩阵范围（本轮扩至 29 课）**：覆盖全部结构技术课（分型/笔/线段/中枢/走势类型/背驰/买卖点）。仍有 15/19/30/46/54/79/81/82/84/89-91/93/99/104/107/108 等技术课未被任何 review 矩阵引用，见上文「待补课次」。
+0. **矩阵范围（本轮扩至 30 课）**：覆盖全部结构技术课（分型/笔/线段/中枢/走势类型/背驰/买卖点）。仍有 15/19/30/46/54/79/81/82/84/89-91/93/99/104/107/108 等技术课未被任何 review 矩阵引用，见上文「待补课次」。
 1. **高 · 断链补齐（已补）**：24/27/37/43/44/61 六课已补进对应 `*-original-review-matrix.md` 行。
 2. **高 · 真实缺口（已补 spec）**：33/35/37/43/44 五课的 spec 条款已补（33 延伸限制、35 买卖点级别定理、37 结构约束、43 两种转折方式、44 必要条件）。
 3. **中 · 显式化（已补）**：40/86/102 三课已补课次引用（40 §2.5、86 §5 动态分级、102 理论根基）。
