@@ -97,9 +97,11 @@ class Bi:
     - 至少间隔 1 根标准化 K 线
     - 涵盖的分型可能在末端被替换（浮筑）直到满足 §6.5 反向确认条件的反向结构出现
 
-    工程状态口径（base-structure-spec §6.5）：
-    - 未确认笔处于 FORMED / EXTENDING：端点满足成笔几何条件但尚无有效反向结构；
-    - is_confirmed=True 为 CONFIRMED：反向结构满足成笔几何条件，终点冻结。
+    工程状态口径（base-structure-spec §7 / R07）：
+    - CANDIDATE：尚未满足全部成笔条件；
+    - FORMED：首次满足全部成笔条件后的未确认状态；
+    - EXTEND：FORMED 状态中的端点替换事件（不是独立状态）；
+    - is_confirmed=True 为 CONFIRMED：已出现新形成的结构有效反向笔证据，终点冻结。
     """
     bi_id: int                   # 笔全局编号
     direction: BiDirection       # 向上 or 向下
@@ -110,7 +112,7 @@ class Bi:
     high: float                  # 笔的最高价
     low: float                   # 笔的最低价
     norm_bar_range: tuple        # (start_idx, end_idx) 标准化 K 线覆盖范围
-    is_confirmed: bool = False   # 是否满足 §6.5 反向确认条件（反向结构有效分型满足成笔几何条件；不要求反向笔自身确认）
+    is_confirmed: bool = False   # 是否已出现新形成的结构有效反向笔证据（R07；不要求反向笔自身确认）
     # 确认本笔的**反向分型右侧确认 bar** 时间（= 本笔第一次可被下游结构使用的 K 线时刻）。
     # 与 `end_ts`（笔尾分型中心时间）不同：确认必晚于笔尾；未确认时为 None。
     confirmed_ts: Optional[datetime] = None

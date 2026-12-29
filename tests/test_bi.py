@@ -107,21 +107,40 @@ class TestIdentifyBis:
         [
             (6.0, 9.0, True),
             (9.0, 11.0, True),
-            (10.0, 14.0, False),
-            (12.0, 18.0, False),
+            (12.0, 18.0, True),
+            (10.0, 20.0, False),
             (21.0, 30.0, False),
         ],
     )
-    def test_down_bi_price_requires_bottom_low_below_top_low(
+    def test_down_bi_price_uses_direction_neutral_top_high_above_bottom_high(
         self, bottom_low, bottom_high, expected
     ):
-        """第77课：向下笔要求 B.low < T.low，而非仅 B.low < T.high。"""
+        """第77课：向下笔同样要求 T.high > B.high（顶中心高点 > 底中心高点）。"""
         top = Fractal(0, FractalType.TOP, datetime(2024, 1, 1), 20.0, 0, 20.0, 10.0)
         bottom = Fractal(1, FractalType.BOTTOM, datetime(2024, 1, 2), bottom_low, 5, bottom_high, bottom_low)
 
         result = identify_bis([top, bottom])
 
         assert bool(result) is expected
+
+    def test_down_bi_rejects_top_inside_bottom_range(self):
+        """第77课反例：底B=[10,20]、顶T=[12,18] 时旧 B.low<T.low 会误放行，统一定义拒绝。"""
+        top = Fractal(0, FractalType.TOP, datetime(2024, 1, 1), 18.0, 0, 18.0, 12.0)
+        bottom = Fractal(1, FractalType.BOTTOM, datetime(2024, 1, 2), 10.0, 5, 20.0, 10.0)
+
+        result = identify_bis([top, bottom])
+
+        assert result == []
+
+    def test_down_bi_allows_top_high_above_bottom_high_regardless_of_low(self):
+        """第77课反例：顶T=[8,25]、底B=[10,20] 时核心条件 25>20 通过，不得按 B.low<T.low 误拒。"""
+        top = Fractal(0, FractalType.TOP, datetime(2024, 1, 1), 25.0, 0, 25.0, 8.0)
+        bottom = Fractal(1, FractalType.BOTTOM, datetime(2024, 1, 2), 10.0, 5, 20.0, 10.0)
+
+        result = identify_bis([top, bottom])
+
+        assert len(result) == 1
+        assert result[0].direction == BiDirection.DOWN
 
     def test_combination_law_rejects_opposite_fractals_sharing_kline(self):
         """第77课：顶 K1K2K3 与底 K3K4K5 共享 K3，原始候选分型不得直接成笔。"""
@@ -136,9 +155,9 @@ class TestIdentifyBis:
         ]
         fractals = filter_consecutive_fractals(identify_fractals(normalized))
 
+        # §5.8：顶/底窗口共享 K 线时按时间顺序保留较早候选，较晚候选被排除。
         assert [(fx.fx_type, fx.center_bar_idx) for fx in fractals] == [
             (FractalType.TOP, 1),
-            (FractalType.BOTTOM, 3),
         ]
         assert identify_bis(fractals, normalized_bars=normalized) == []
 
@@ -239,11 +258,11 @@ class TestIdentifyBis:
         ]
 
     def test_stronger_same_type_endpoint_can_extend_when_reverse_structure_invalid(self):
-        """5.2：底18不足以构成有效反向笔时，底10→顶20可延伸为底10→顶25。"""
+        """R07：底18不足以构成结构有效反向笔时，发生 EXTEND 事件但笔仍为 FORMED（未确认）。"""
         fractals = [
             Fractal(0, FractalType.BOTTOM, datetime(2024, 1, 1), 10.0, 0, 11.0, 10.0),
             Fractal(1, FractalType.TOP, datetime(2024, 1, 2), 20.0, 4, 20.0, 18.5),
-            Fractal(2, FractalType.BOTTOM, datetime(2024, 1, 3), 18.8, 8, 19.5, 18.8),
+            Fractal(2, FractalType.BOTTOM, datetime(2024, 1, 3), 18.8, 8, 20.5, 18.8),
             Fractal(3, FractalType.TOP, datetime(2024, 1, 4), 25.0, 12, 25.0, 21.0),
         ]
 
@@ -253,6 +272,7 @@ class TestIdentifyBis:
         assert result[0].start_fx_id == 0
         assert result[0].end_fx_id == 3
         assert result[0].is_confirmed is False
+        assert result[0].confirmed_ts is None
 
     def test_valid_reverse_structure_blocks_stronger_same_type_replacement(self):
         """5.2：底18已满足反向成笔几何条件时，顶20冻结，输出三笔而非底10→顶25。"""
@@ -272,8 +292,62 @@ class TestIdentifyBis:
         ]
         assert [bi.is_confirmed for bi in result] == [True, True, False]
 
+    def test_r03_fractal_window_conflict_pipeline_selects_c_to_d(self):
+        """R03：冲突处理后保留顶C→底D，而不是任意删除候选产生不可比结果。"""
+        from chanlun.fractal import filter_consecutive_fractals, identify_fractals
+
+        normalized = [
+            NormalizedBar(0, 14.0, 12.0, datetime(2024, 1, 1), datetime(2024, 1, 1), src_indices=[0]),
+            NormalizedBar(1, 17.0, 15.0, datetime(2024, 1, 2), datetime(2024, 1, 2), src_indices=[1]),
+            NormalizedBar(2, 15.0, 13.0, datetime(2024, 1, 3), datetime(2024, 1, 3), src_indices=[2]),
+            NormalizedBar(3, 12.0, 10.0, datetime(2024, 1, 4), datetime(2024, 1, 4), src_indices=[3]),
+            NormalizedBar(4, 18.0, 15.0, datetime(2024, 1, 5), datetime(2024, 1, 5), src_indices=[4]),
+            NormalizedBar(5, 22.0, 20.0, datetime(2024, 1, 6), datetime(2024, 1, 6), src_indices=[5]),
+            NormalizedBar(6, 19.0, 17.0, datetime(2024, 1, 7), datetime(2024, 1, 7), src_indices=[6]),
+            NormalizedBar(7, 16.0, 14.0, datetime(2024, 1, 8), datetime(2024, 1, 8), src_indices=[7]),
+            NormalizedBar(8, 13.0, 11.0, datetime(2024, 1, 9), datetime(2024, 1, 9), src_indices=[8]),
+            NormalizedBar(9, 10.0, 8.0, datetime(2024, 1, 10), datetime(2024, 1, 10), src_indices=[9]),
+            NormalizedBar(10, 14.0, 12.0, datetime(2024, 1, 11), datetime(2024, 1, 11), src_indices=[10]),
+        ]
+        fractals = filter_consecutive_fractals(identify_fractals(normalized))
+
+        assert [(fx.fx_type, fx.center_bar_idx) for fx in fractals] == [
+            (FractalType.TOP, 5),
+            (FractalType.BOTTOM, 9),
+        ]
+        result = identify_bis(fractals, normalized_bars=normalized)
+        assert [(bi.start_fx_id, bi.end_fx_id, bi.direction) for bi in result] == [
+            (2, 3, BiDirection.DOWN),
+        ]
+
+    def test_r04_invalid_reverse_gap_does_not_break_start(self):
+        """R04：底15间隔不足但不破起点底10，顶25替换顶20，输出底10→顶25。"""
+        fractals = [
+            Fractal(0, FractalType.BOTTOM, datetime(2024, 1, 1), 10.0, 2, 11.0, 9.0),
+            Fractal(1, FractalType.TOP, datetime(2024, 1, 2), 20.0, 6, 21.0, 19.0),
+            Fractal(2, FractalType.BOTTOM, datetime(2024, 1, 3), 15.0, 9, 16.0, 14.0),
+            Fractal(3, FractalType.TOP, datetime(2024, 1, 4), 25.0, 13, 26.0, 24.0),
+        ]
+
+        result = identify_bis(fractals)
+
+        assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(0, 3)]
+
+    def test_r04_reverse_break_start_extreme_resets_candidate_start(self):
+        """R04：底8间隔不足且跌破起点底10，不延伸底10→顶25，改从底8重评。"""
+        fractals = [
+            Fractal(0, FractalType.BOTTOM, datetime(2024, 1, 1), 10.0, 2, 11.0, 9.0),
+            Fractal(1, FractalType.TOP, datetime(2024, 1, 2), 20.0, 6, 21.0, 19.0),
+            Fractal(2, FractalType.BOTTOM, datetime(2024, 1, 3), 8.0, 9, 9.0, 7.0),
+            Fractal(3, FractalType.TOP, datetime(2024, 1, 4), 25.0, 13, 26.0, 24.0),
+        ]
+
+        result = identify_bis(fractals)
+
+        assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(2, 3)]
+
     def test_confirmation_does_not_require_reverse_bi_to_be_confirmed(self):
-        """5.1：反向分型满足成笔几何条件即可确认前笔，不要求反向笔自身确认。"""
+        """R07 §9.2：新形成的结构有效反向笔可确认前笔，但不要求反向笔自身已确认。"""
         fractals = [
             Fractal(0, FractalType.BOTTOM, datetime(2024, 1, 1), 10.0, 0, 11.0, 10.0),
             Fractal(1, FractalType.TOP, datetime(2024, 1, 2), 20.0, 4, 20.0, 18.5),
@@ -286,6 +360,8 @@ class TestIdentifyBis:
             (0, 1, True),
             (1, 2, False),
         ]
+        assert result[0].confirmed_ts is not None
+        assert result[1].confirmed_ts is None
 
     def test_last_pen_can_be_unconfirmed(self):
         """最后一笔在没有后续反向分型时应为未确认"""
@@ -499,9 +575,9 @@ class TestIdentifyBis:
         effective_only_result = identify_bis(fractals, pending_reverse_mode="effective_only")
         any_result = identify_bis(fractals, pending_reverse_mode="any")
 
+        # R04：后续底5跌破未确认尾笔起点底1，尾笔撤销；首笔仍由顶4确认。
         assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in default_result] == [
             (0, 1, True),
-            (1, 4, False),
         ]
         assert len(any_result) == 1
         assert any_result[0].start_fx_id == 0
@@ -510,7 +586,6 @@ class TestIdentifyBis:
 
         assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in effective_only_result] == [
             (0, 1, True),
-            (1, 4, False),
         ]
 
     def test_tail_mixed_only_rewrites_last_unconfirmed_suffix(self):
@@ -529,10 +604,10 @@ class TestIdentifyBis:
         any_result = identify_bis(fractals, pending_reverse_mode="any")
         mixed_result = identify_bis(fractals, pending_reverse_mode="tail_mixed")
 
+        # R04：底6跌破尾笔2起点底2，未确认尾笔撤销；已确认前缀 (0,1)/(1,2) 保留。
         assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in default_result] == [
             (0, 1, True),
             (1, 2, True),
-            (2, 5, False),
         ]
         assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in any_result] == [
             (0, 1, True),
@@ -541,6 +616,5 @@ class TestIdentifyBis:
         assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in mixed_result] == [
             (0, 1, True),
             (1, 2, True),
-            (2, 5, False),
         ]
 

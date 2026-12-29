@@ -115,8 +115,8 @@ def _has_enough_pen_gap(
     normalized_bars: Optional[List[NormalizedBar]],
 ) -> bool:
     """
-    成笔间隔判定（§6.2.1）。
-    第 77 课分型结合律（§5.4：相邻三 K 窗口不共享 K 线）在成笔层的复验。
+    成笔间隔判定（§6.3 / §6.4）。
+    第 77 课分型结合律（§5.4 / §5.8：相邻三 K 窗口不共享 K 线）在成笔层的复验。
     原始候选分型不得跳过该复验直接配成笔。
     必须同时满足：
     1) 标准 K 线中心索引差 j - i >= 4（两窗口间至少 1 根独立标准 K 线）；
@@ -164,19 +164,21 @@ def _is_valid_pen_endpoint(
     end_fx: Fractal,
     normalized_bars: Optional[List[NormalizedBar]],
 ) -> bool:
-    """成笔端点价格约束（§6.2.2 第 77 课）。
+    """成笔端点价格约束（§6.5 第 77 课，方向无关）。
 
-    - 向上笔（起点底 → 终点顶）：终点顶中心 K 线高点 > 起点底中心 K 线高点；
-    - 向下笔（起点顶 → 终点底）：终点底中心 K 线低点 < 起点顶中心 K 线低点。
+    记顶分型中心 K 线为 T、底分型中心 K 线为 B；无论向上笔还是向下笔，
+    核心必要条件统一为 `T.high > B.high`（不得改为 `B.low < T.low`）。
     """
     del normalized_bars
     if end_fx.fx_type == start_fx.fx_type:
         return False
 
     if start_fx.fx_type == FractalType.BOTTOM:
-        return end_fx.high > start_fx.high
+        top_fx, bottom_fx = end_fx, start_fx
+    else:
+        top_fx, bottom_fx = start_fx, end_fx
 
-    return end_fx.low < start_fx.low
+    return top_fx.high > bottom_fx.high
 
 
 def _is_leading_boundary_start(
@@ -189,6 +191,29 @@ def _is_leading_boundary_start(
     return fractal.center_bar_idx < MIN_EXTREME_GAP
 
 
+def _is_structurally_valid_pen_pair(
+    start_fx: Fractal,
+    end_fx: Fractal,
+    normalized_bars: Optional[List[NormalizedBar]],
+) -> bool:
+    """
+    判断两个分型是否构成结构有效笔的端点对（R07 §9.2）。
+
+    用于确认前一笔的反向证据必须满足结构有效笔条件：
+    - 顶底交替（异类）；
+    - 窗口独立与最小间隔（§6.3 / §6.4）；
+    - 方向无关价格条件 `T.high > B.high`（§6.5）。
+    分型本身已由 §5.8 / §5.6 过滤为结构有效分型；内部结构由扫描过程
+    对有效异类端点的处理保证。
+    """
+    if start_fx.fx_type == end_fx.fx_type:
+        return False
+    return (
+        _has_enough_pen_gap(start_fx, end_fx, normalized_bars)
+        and _is_valid_pen_endpoint(start_fx, end_fx, normalized_bars)
+    )
+
+
 def _find_first_opposite(
     fractals: List[Fractal],
     start_idx: int,
@@ -199,11 +224,7 @@ def _find_first_opposite(
     j = start_idx + 1
     while j < len(fractals):
         fx = fractals[j]
-        if (
-            fx.fx_type != start_fx.fx_type
-            and _has_enough_pen_gap(start_fx, fx, normalized_bars)
-            and _is_valid_pen_endpoint(start_fx, fx, normalized_bars)
-        ):
+        if _is_structurally_valid_pen_pair(start_fx, fx, normalized_bars):
             return j
         j += 1
     return -1
@@ -229,18 +250,22 @@ def _fractal_confirmed_ts(
 def _extend_until_reversal(
     fractals: List[Fractal],
     end_idx: int,
+    start_fx: Fractal,
     normalized_bars: Optional[List[NormalizedBar]],
     pending_reverse_mode: PendingReverseMode,
-) -> tuple[int, bool, int | None]:
+) -> tuple[int, bool, int | None, bool]:
     """
     从候选终点 end_idx 开始，向后寻找：
     - 同类更极值分型则替换终点（笔延伸）
     - 遇到反向分型后，进入“确认候选”状态
-    - 反向确认条件 = 反向分型满足 §6.2 最小间隔与价格条件；
-      不要求反向笔自身已确认（§6.5，禁止递归确认）
+    - 反向确认条件 = 反向极值必须能与当前终点构成新形成的结构有效笔
+      （异类、窗口独立、最小间隔、价格条件；见 R07 §9.2）；
+      不要求反向笔自身已确认（避免递归确认）
     - 确认候选不满足几何条件时，可被后续更强的同类反向分型替代
     - 一旦确认条件成立即冻结当前终点，更强同类终点不得无条件替换旧终点
-    返回: (最终终点索引, 是否已确认, 确认该笔的反向分型索引)
+    - §6.10：未确认笔若被反向极值突破起点极值（向上笔起点被更低底跌破 /
+      向下笔起点被更高顶突破），返回 invalid_start=True 供上层撤销候选并重评起点
+    返回: (最终终点索引, 是否已确认, 确认该笔的反向分型索引, 是否突破起点)
 
     第三个返回值是**确认事件**发生的分型下标：调用方据此落 `Bi.confirmed_ts`，
     得到「本笔第一次可被下游结构使用」的 K 线时间（晚于笔尾 `end_ts`）。
@@ -264,11 +289,19 @@ def _extend_until_reversal(
             k += 1
             continue
 
+        def _breaks_start_extreme() -> bool:
+            # §6.10：反向极值突破起点极值（仅在反向端点不能成立为有效确认时撤销）
+            if start_fx.fx_type == FractalType.BOTTOM:
+                return fx.low < start_fx.low
+            return fx.high > start_fx.high
+
         reverse_has_gap = _has_enough_pen_gap(best_fx, fx, normalized_bars)
         if (
             pending_reverse_mode == PENDING_REVERSE_MODE_EFFECTIVE_ONLY
             and not reverse_has_gap
         ):
+            if _breaks_start_extreme():
+                return best_idx, False, None, True
             k += 1
             continue
 
@@ -276,15 +309,15 @@ def _extend_until_reversal(
             pending_reverse = fx
             pending_reverse_idx = k
 
-        if (
-            _has_enough_pen_gap(best_fx, pending_reverse, normalized_bars)
-            and _is_valid_pen_endpoint(best_fx, pending_reverse, normalized_bars)
-        ):
-            return best_idx, True, pending_reverse_idx
+        if _is_structurally_valid_pen_pair(best_fx, pending_reverse, normalized_bars):
+            return best_idx, True, pending_reverse_idx, False
+
+        if _breaks_start_extreme():
+            return best_idx, False, None, True
 
         k += 1
 
-    return best_idx, False, None
+    return best_idx, False, None, False
 
 
 def _score_bi_sequence(bis: List[Bi]) -> tuple[int, int]:
@@ -348,12 +381,16 @@ def _identify_bis_from_start(
             i += 1
             continue
 
-        end_idx, is_confirmed, confirm_idx = _extend_until_reversal(
+        end_idx, is_confirmed, confirm_idx, invalid_start = _extend_until_reversal(
             fractals,
             end_idx,
+            start_fx,
             normalized_bars,
             pending_reverse_mode,
         )
+        if invalid_start:
+            # §6.10：当前起点被反向极值突破，撤销本次候选链并让 bootstrap 重评起点
+            break
         end_fx = fractals[end_idx]
         confirmed_ts = (
             _fractal_confirmed_ts(fractals[confirm_idx], normalized_bars)
@@ -474,18 +511,19 @@ def identify_bis(
 ) -> List[Bi]:
     """
     识别笔。
-    
-    规格文档 §5.4、§6.1-§6.3:
-    - 笔由类型相反的两个结构有效分型构成（原始候选分型须先过结合律与成笔复验）
-    - 成笔条件：分型三K窗口不得重叠，且两端分型极值K线在原始K线上之间至少 3 根K线
+
+    规格文档 §5.8 / §5.9、§6.1–§6.5、§6.10：
+    - 笔由类型相反的两个结构有效分型构成（原始候选分型须先过窗口冲突、同类处理与成笔复验）
+    - 成笔条件：中心索引差 j - i >= 4、三 K 窗口不重叠、且满足方向无关价格条件 `T.high > B.high`
     - 笔末端可能被更强同类分型替代，直到反向分型出现后确认
+    - 未确认反向极值突破起点极值时撤销当前候选并重评起点（§6.10）
     - 反向确认支持 any / effective_only / tail_mixed 三种模式（默认 effective_only）
-    
+
     Args:
         fractals: 已去重的分型列表
         normalized_bars: 标准化K线序列，用于成笔间隔判定
         pending_reverse_mode: 尾部反向确认模式
-    
+
     Returns:
         识别到的笔列表
     """

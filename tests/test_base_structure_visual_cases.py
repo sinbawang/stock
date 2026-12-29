@@ -1,4 +1,4 @@
-"""基础结构可验证案例 BS01–BS20（spec_id: SPEC.BASE_STRUCTURE.CORE）。
+"""基础结构可验证案例 BS01–BS35（spec_id: SPEC.BASE_STRUCTURE.CORE）。
 
 对应 docs/chanlun/base-structure-visual-example-library.md §6。
 每个案例按链路：原始 K 线 → 标准化 K 线 → 候选/有效分型 → 笔端点 → 最终笔 → 确认状态。
@@ -137,9 +137,9 @@ def test_bs10_fractals_sharing_kline_cannot_form_bi():
     normalized = _nbars([(10, 12), (15, 20), (11, 14), (6, 9), (10, 13)])
     fractals = filter_consecutive_fractals(identify_fractals(normalized))
 
+    # 窗口冲突处理按时间顺序保留较早顶分型，排除较晚底分型。
     assert [(fx.fx_type, fx.center_bar_idx) for fx in fractals] == [
         (FractalType.TOP, 1),
-        (FractalType.BOTTOM, 3),
     ]
     assert identify_bis(fractals, normalized_bars=normalized) == []
 
@@ -211,7 +211,7 @@ def test_bs18_insufficient_reverse_structure_allows_tail_extension():
     fractals = [
         _fx(0, FractalType.BOTTOM, 10.0, 0, low=10.0, high=11.0),
         _fx(1, FractalType.TOP, 20.0, 4, low=18.5, high=20.0),
-        _fx(2, FractalType.BOTTOM, 18.8, 8, low=18.8, high=19.5),
+        _fx(2, FractalType.BOTTOM, 18.8, 8, low=18.8, high=20.5),
         _fx(3, FractalType.TOP, 25.0, 12, low=21.0, high=25.0),
     ]
     result = identify_bis(fractals)
@@ -237,7 +237,8 @@ def test_bs19_valid_reverse_bi_blocks_crossing_replacement():
     assert [bi.is_confirmed for bi in result] == [True, True, False]
 
 
-def test_bs20_incremental_prefix_matches_full_prefix_after_direction_known():
+def test_bs20_incremental_same_input_and_frozen_prefix_consistency():
+    """BS20：区分同输入增量/全量一致与已冻结历史前缀一致。"""
     bars = _bars([(5, 9), (10, 20), (12, 18), (15, 25)])
 
     prefix = normalize_bars(bars[:3])
@@ -245,6 +246,191 @@ def test_bs20_incremental_prefix_matches_full_prefix_after_direction_known():
 
     assert [(row.low, row.high) for row in prefix] == [(5, 9), (12, 20)]
     assert [(row.low, row.high) for row in full] == [(5, 9), (12, 20), (15, 25)]
+    # 一致性二：第三根之后已冻结的前两根标准 K 线，在追加 K4 后保持不变。
     assert [(row.low, row.high) for row in full[: len(prefix)]] == [
         (row.low, row.high) for row in prefix
     ]
+
+
+def test_bs31_direction_known_does_not_freeze_last_standard_bar():
+    """BS31 / R08：方向已知后，最后一根未冻结标准 K 线仍可因后续包含合并而改变。"""
+    bars = _bars([(5, 9), (10, 20), (12, 18)])
+
+    prefix = normalize_bars(bars[:2])
+    extended = normalize_bars(bars)
+
+    assert [(row.low, row.high) for row in prefix] == [(5, 9), (10, 20)]
+    assert [(row.low, row.high) for row in extended] == [(5, 9), (12, 20)]
+    # 已冻结的首根不变；最后一根未冻结标准 K 线允许被追加数据改写。
+    assert [(row.low, row.high) for row in extended[:1]] == [
+        (row.low, row.high) for row in prefix[:1]
+    ]
+    assert (extended[-1].low, extended[-1].high) != (prefix[-1].low, prefix[-1].high)
+
+
+def test_bs21_down_bi_top_k_inside_bottom_k_rejected_by_price():
+    top = _fx(0, FractalType.TOP, 18.0, 0, low=12.0, high=18.0)
+    bottom = _fx(1, FractalType.BOTTOM, 10.0, 5, low=10.0, high=20.0)
+    assert identify_bis([top, bottom]) == []
+
+
+def test_bs22_top_k_contains_bottom_k_uses_core_price_rule():
+    bottom = _fx(0, FractalType.BOTTOM, 10.0, 0, low=10.0, high=20.0)
+    top = _fx(1, FractalType.TOP, 25.0, 5, low=8.0, high=25.0)
+    assert top.low < bottom.low and top.high > bottom.high
+    result = identify_bis([bottom, top])
+    assert len(result) == 1
+    assert result[0].direction == BiDirection.UP
+
+
+def test_bs23_equal_top_bottom_high_fails_price_boundary():
+    bottom = _fx(0, FractalType.BOTTOM, 10.0, 0, low=10.0, high=20.0)
+    top = _fx(1, FractalType.TOP, 20.0, 5, low=18.0, high=20.0)
+    assert top.high == bottom.high
+    assert identify_bis([bottom, top]) == []
+
+
+def test_bs24_overlapping_candidates_priority():
+    raw = [
+        _fx(0, FractalType.TOP, 17.0, 1, low=15.0, high=17.0),
+        _fx(1, FractalType.BOTTOM, 10.0, 3, low=10.0, high=12.0),
+        _fx(2, FractalType.TOP, 22.0, 5, low=20.0, high=22.0),
+        _fx(3, FractalType.BOTTOM, 8.0, 9, low=8.0, high=10.0),
+    ]
+    filtered = filter_consecutive_fractals(raw)
+    assert [fx.fx_id for fx in filtered] == [2, 3]
+    result = identify_bis(filtered)
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.direction) for bi in result] == [
+        (2, 3, BiDirection.DOWN)
+    ]
+
+
+def test_bs25_three_same_type_last_strongest_rolls_back():
+    raw = [
+        _fx(0, FractalType.TOP, 100.0, 1, low=98.0, high=100.0),
+        _fx(1, FractalType.TOP, 90.0, 4, low=88.0, high=90.0),
+        _fx(2, FractalType.TOP, 110.0, 7, low=108.0, high=110.0),
+    ]
+    filtered = filter_consecutive_fractals(raw)
+    assert [fx.fx_id for fx in filtered] == [2]
+    assert [fx.price for fx in filtered] == [110.0]
+
+
+def test_bs26_equal_tops_then_higher_top_equivalence_and_replacement():
+    first = _fx(0, FractalType.TOP, 120.0, 1, low=118.0, high=120.0)
+    second = _fx(1, FractalType.TOP, 120.0, 4, low=118.0, high=120.0)
+    higher = _fx(2, FractalType.TOP, 130.0, 7, low=128.0, high=130.0)
+    assert [fx.fx_id for fx in filter_consecutive_fractals([first, second])] == [0, 1]
+    assert [fx.fx_id for fx in filter_consecutive_fractals([first, second, higher])] == [2]
+
+
+def test_bs27_nonoverlapping_but_insufficient_gap_repairs_candidate():
+    bottom = _fx(0, FractalType.BOTTOM, 10.0, 0, low=10.0, high=11.0)
+    too_close_top = _fx(1, FractalType.TOP, 20.0, 3, low=18.0, high=20.0)
+    stronger_top = _fx(2, FractalType.TOP, 25.0, 7, low=23.0, high=25.0)
+    assert identify_bis([bottom, too_close_top]) == []
+    filtered = filter_consecutive_fractals([bottom, too_close_top, stronger_top])
+    assert [fx.fx_id for fx in filtered] == [0, 2]
+    result = identify_bis(filtered)
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(0, 2)]
+
+
+def test_bs28_insufficient_reverse_breaks_start_and_recombines():
+    fractals = [
+        _fx(0, FractalType.BOTTOM, 10.0, 2, low=10.0, high=11.0),
+        _fx(1, FractalType.TOP, 20.0, 6, low=19.0, high=20.0),
+        _fx(2, FractalType.BOTTOM, 8.0, 9, low=8.0, high=9.0),
+        _fx(3, FractalType.TOP, 25.0, 13, low=24.0, high=25.0),
+    ]
+    result = identify_bis(fractals)
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [(2, 3)]
+
+
+def test_bs29_unknown_chain_internal_non_inclusion_prevents_bulk_merge():
+    normalized = normalize_bars(_bars([(10, 20), (12, 18), (11, 19), (15, 25)]))
+    assert [(row.low, row.high) for row in normalized] == [
+        (12, 20),
+        (11, 19),
+        (15, 25),
+    ]
+    assert [row.src_indices for row in normalized] == [[0, 1], [2], [3]]
+
+
+def test_bs30_unknown_downward_mirror_case():
+    normalized = normalize_bars(_bars([(10, 20), (12, 18), (11, 19), (5, 15)]))
+    assert [(row.low, row.high) for row in normalized] == [
+        (10, 18),
+        (11, 19),
+        (5, 15),
+    ]
+    fractals = identify_fractals(normalized)
+    assert any(
+        fx.fx_type == FractalType.TOP and fx.price == 19.0 for fx in fractals
+    )
+
+
+def test_bs32_more_extreme_same_type_after_confirmation_does_not_cross_freeze():
+    raw = [
+        _fx(0, FractalType.BOTTOM, 10.0, 0, low=10.0, high=11.0),
+        _fx(1, FractalType.TOP, 20.0, 4, low=19.0, high=20.0),
+        _fx(2, FractalType.BOTTOM, 18.0, 8, low=18.0, high=19.0),
+        _fx(3, FractalType.TOP, 25.0, 12, low=24.0, high=25.0),
+        _fx(4, FractalType.TOP, 30.0, 16, low=29.0, high=30.0),
+    ]
+    filtered = filter_consecutive_fractals(raw)
+    assert [fx.fx_id for fx in filtered] == [0, 1, 2, 4]
+    result = identify_bis(filtered)
+    assert [(bi.start_fx_id, bi.end_fx_id) for bi in result] == [
+        (0, 1),
+        (1, 2),
+        (2, 4),
+    ]
+    assert [bi.is_confirmed for bi in result] == [True, True, False]
+
+
+def test_bs33_multiple_overlapping_candidates_before_first_bi_start_choice():
+    raw = [
+        _fx(0, FractalType.TOP, 20.0, 1, low=18.0, high=20.0),
+        _fx(1, FractalType.BOTTOM, 10.0, 3, low=10.0, high=12.0),
+        _fx(2, FractalType.TOP, 25.0, 4, low=23.0, high=25.0),
+        _fx(3, FractalType.BOTTOM, 8.0, 9, low=8.0, high=10.0),
+    ]
+    filtered = filter_consecutive_fractals(raw)
+    assert [fx.fx_id for fx in filtered] == [2, 3]
+    result = identify_bis(filtered)
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.direction) for bi in result] == [
+        (2, 3, BiDirection.DOWN)
+    ]
+
+
+def test_bs34_each_input_prefix_matches_expected_and_frozen_prefix():
+    bars = _bars([(5, 9), (10, 20), (12, 18), (15, 25)])
+    results = [
+        [(row.low, row.high) for row in normalize_bars(bars[:n])]
+        for n in range(1, 5)
+    ]
+    assert results == [
+        [(5, 9)],
+        [(5, 9), (10, 20)],
+        [(5, 9), (12, 20)],
+        [(5, 9), (12, 20), (15, 25)],
+    ]
+    assert all(rows[:1] == results[0] for rows in results[1:])
+    assert results[3][:2] == results[2][:2]
+
+
+def test_bs35_repeated_tail_extension_then_valid_reverse_structure():
+    fractals = [
+        _fx(0, FractalType.BOTTOM, 10.0, 0, low=10.0, high=11.0, minute=0),
+        _fx(1, FractalType.TOP, 20.0, 4, low=19.0, high=20.0, minute=4),
+        _fx(2, FractalType.TOP, 25.0, 8, low=24.0, high=25.0, minute=8),
+        _fx(3, FractalType.TOP, 30.0, 12, low=29.0, high=30.0, minute=12),
+        _fx(4, FractalType.BOTTOM, 18.0, 16, low=18.0, high=19.0, minute=16),
+    ]
+    result = identify_bis(fractals)
+    assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
+        (0, 3, True),
+        (3, 4, False),
+    ]
+    assert result[0].end_ts == BASE_TS + timedelta(minutes=12)
+    assert result[0].confirmed_ts == BASE_TS + timedelta(minutes=16)

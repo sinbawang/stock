@@ -78,11 +78,10 @@ class TestIdentifyFractals:
             (FractalType.TOP, 1),
             (FractalType.BOTTOM, 3),
         ]
-        # 同类去重不处理跨类型结合律，两个重叠候选仍会保留在候选列表中。
+        # §5.8：跨类型窗口重叠按时间顺序保留较早候选，较晚候选被排除。
         filtered = filter_consecutive_fractals(raw)
         assert [(fx.fx_type, fx.center_bar_idx) for fx in filtered] == [
             (FractalType.TOP, 1),
-            (FractalType.BOTTOM, 3),
         ]
 
 
@@ -166,7 +165,7 @@ class TestFilterConsecutiveFractals:
             fx_type=FractalType.BOTTOM,
             ts=datetime(2024, 1, 2),
             price=99.0,
-            center_bar_idx=2,
+            center_bar_idx=4,
             high=101,
             low=99
         )
@@ -175,3 +174,70 @@ class TestFilterConsecutiveFractals:
         result = filter_consecutive_fractals(fractals)
 
         assert len(result) == 2
+
+    def test_r03_fractal_window_conflict_resolution(self):
+        """R03：A-B、B-C 窗口重叠且异类型时，按时间顺序保留较早候选并重评。"""
+        from chanlun.models import Fractal
+
+        raw = [
+            Fractal(0, FractalType.TOP, datetime(2024, 1, 2), 17.0, 1, 17.0, 15.0),
+            Fractal(1, FractalType.BOTTOM, datetime(2024, 1, 4), 10.0, 3, 12.0, 10.0),
+            Fractal(2, FractalType.TOP, datetime(2024, 1, 6), 22.0, 5, 22.0, 20.0),
+            Fractal(3, FractalType.BOTTOM, datetime(2024, 1, 10), 8.0, 9, 10.0, 8.0),
+        ]
+        filtered = filter_consecutive_fractals(raw)
+        assert [(fx.fx_type, fx.center_bar_idx) for fx in filtered] == [
+            (FractalType.TOP, 5),
+            (FractalType.BOTTOM, 9),
+        ]
+
+    @pytest.mark.parametrize(
+        ("fx_type", "prices", "expected"),
+        [
+            (FractalType.TOP, [100, 90, 110], [110]),
+            (FractalType.TOP, [120, 100, 110], [120, 110]),
+            (FractalType.TOP, [120, 100, 130], [130]),
+            (FractalType.BOTTOM, [90, 100, 80], [80]),
+            (FractalType.BOTTOM, [80, 100, 90], [80, 90]),
+        ],
+    )
+    def test_r06_same_type_stage_one_rolls_back_until_stable(
+        self, fx_type, prices, expected
+    ):
+        """R06：删除前一个同类分型后，必须回退比较新形成的相邻同类分型。"""
+        from chanlun.models import Fractal
+
+        fractals = [
+            Fractal(
+                fx_id=idx,
+                fx_type=fx_type,
+                ts=datetime(2024, 1, idx + 1),
+                price=float(price),
+                center_bar_idx=1 + idx * 3,
+                high=float(price) if fx_type == FractalType.TOP else float(price + 2),
+                low=float(price) if fx_type == FractalType.BOTTOM else float(price - 2),
+            )
+            for idx, price in enumerate(prices)
+        ]
+
+        filtered = filter_consecutive_fractals(fractals)
+
+        assert [fx.price for fx in filtered] == expected
+
+    def test_r06_equal_same_type_stage_one_retains_then_bi_uses_earliest(self):
+        """R06：相等同类分型在第一阶段暂时保留，第二阶段成笔仍取最早者。"""
+        from chanlun.models import Fractal
+        from chanlun.bi import identify_bis
+
+        fractals = [
+            Fractal(0, FractalType.TOP, datetime(2024, 1, 1), 120.0, 1, 120.0, 118.0),
+            Fractal(1, FractalType.TOP, datetime(2024, 1, 2), 120.0, 4, 120.0, 118.0),
+            Fractal(2, FractalType.BOTTOM, datetime(2024, 1, 3), 90.0, 8, 92.0, 90.0),
+        ]
+
+        filtered = filter_consecutive_fractals(fractals)
+        assert [fx.fx_id for fx in filtered] == [0, 1, 2]
+
+        result = identify_bis(filtered)
+        assert len(result) == 1
+        assert result[0].start_fx_id == 0

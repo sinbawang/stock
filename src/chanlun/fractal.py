@@ -1,16 +1,16 @@
 """
 分型识别（顶分型和底分型）。
 
-分型分三层（见 docs/chanlun/base-structure-spec.md §5.4）：
+分型分三层（见 docs/chanlun/base-structure-spec.md §5.5 / §5.9）：
 1. 原始候选分型：identify_fractals 在标准化 K 线上识别局部三 K 极值；
-2. 结构有效分型：再经包含处理、同类去重与结合律（相邻三 K 窗口不共享 K 线）过滤；
+2. 结构有效分型：经 §5.8 分型窗口冲突处理与 §5.6 同类分型比较后成立；
 3. 笔端点分型：在 bi.py 中进一步满足成笔约束。
 
-本模块负责第 1 层与同类去重；相邻反类型分型的结合律（窗口不重叠）
-由 bi.py::_has_enough_pen_gap 在成笔层校验，不得把原始候选直接当笔端点。
+本模块的 filter_consecutive_fractals 负责窗口冲突处理与 §5.6.1 第一阶段回退比较；
+第二阶段端点选取由 bi.py 结合异类分型与成笔条件完成，并在成笔层复验窗口独立与最小间隔。
 """
 
-from typing import List
+from typing import List, Optional
 from .models import NormalizedBar, Fractal, FractalType
 
 
@@ -30,7 +30,7 @@ def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
     - 底分型: 当前 K 线相对左右两侧都必须严格更低
     
     注意：返回的只是“原始候选分型”（满足局部三 K 极值条件），
-    不等价于可直接参与成笔的结构有效分型（§5.4 结合律/成笔约束）。
+    不等价于可直接参与成笔的结构有效分型（须再经 §5.8 / §5.6 处理）。
     
     Args:
         normalized_bars: 标准化 K 线序列
@@ -55,7 +55,7 @@ def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
                 Fractal(
                     fx_id=fx_id,
                     fx_type=FractalType.TOP,
-                    ts=curr_bar.ts_high,
+                    ts=curr_bar.ts_high or curr_bar.ts_end,
                     price=curr_bar.high,
                     center_bar_idx=i,
                     high=curr_bar.high,
@@ -70,7 +70,7 @@ def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
                 Fractal(
                     fx_id=fx_id,
                     fx_type=FractalType.BOTTOM,
-                    ts=curr_bar.ts_low,
+                    ts=curr_bar.ts_low or curr_bar.ts_end,
                     price=curr_bar.low,
                     center_bar_idx=i,
                     high=curr_bar.high,
@@ -82,44 +82,70 @@ def identify_fractals(normalized_bars: List[NormalizedBar]) -> List[Fractal]:
     return fractals
 
 
+def _is_stronger_same_type(candidate: Fractal, base: Fractal) -> bool:
+    """同类分型：candidate 是否严格更极端（相等不算更强，保留较早者）。"""
+    if base.fx_type == FractalType.TOP:
+        return candidate.price > base.price
+    return candidate.price < base.price
+
+
 def filter_consecutive_fractals(fractals: List[Fractal]) -> List[Fractal]:
     """
-    同类分型去重（§5.5 第 77 课两阶段比较的等价实现）。
-    
-    - 后顶严格更高时才替代前顶，否则保留较早的前顶（相等/更低时不替换）；
-    - 后底严格更低时才替代前底，否则保留较早的前底（相等/更高时不替换）；
-    - 等价价格固定取最早出现的一个，不得按“价格强弱”提前合并。
-    
-    仅处理同类型重复，不处理跨类型结合律（相邻三 K 窗口不共享 K 线）；
-    后者由 bi.py 在成笔层校验（§5.4）。
-    
+    分型窗口冲突处理（§5.8）+ 同类分型第一阶段回退比较（§5.6.1）。
+
+    处理顺序（§5.9）：
+    1. 按 center_bar_idx 升序消除三 K 窗口重叠（|center_a-center_b| <= 2）：
+       - 同类型：保留更极端者，相等保留较早者；
+       - 异类型：保留较早候选，排除较晚候选；
+       - 被替代/排除后继续与新的左侧邻居检查冲突（连续重叠链）。
+    2. 对冲突消解后的候选序列执行同类分型第一阶段比较（§5.6.1 / R06）：
+       - 后顶严格更高时删除前顶；前顶 >= 后顶时暂时保留；
+       - 后底严格更低时删除前底；前底 <= 后底时暂时保留；
+       - 每次删除前一个同类型分型后，必须回退继续比较新形成的相邻同类分型，
+         直到不再需要删除的稳定序列；相等价格暂时保留，阶段二取最早者。
+
     Args:
         fractals: 原始候选分型列表
-    
+
     Returns:
-        同类去重后的分型列表
+        冲突消解及同类第一阶段比较后的候选分型列表（第二阶段端点由 bi.py 选取）
     """
     if len(fractals) < 2:
         return fractals
 
-    filtered = [fractals[0]]
+    conflict_free: List[Fractal] = []
+    for fx in fractals:
+        candidate: Optional[Fractal] = fx
+        while (
+            candidate is not None
+            and conflict_free
+            and abs(candidate.center_bar_idx - conflict_free[-1].center_bar_idx) <= 2
+        ):
+            prev = conflict_free[-1]
+            if candidate.fx_type == prev.fx_type:
+                if _is_stronger_same_type(candidate, prev):
+                    conflict_free.pop()
+                    continue
+                candidate = None
+            else:
+                # 异类型窗口重叠：保留较早候选，排除较晚候选
+                candidate = None
+        if candidate is not None:
+            conflict_free.append(candidate)
 
-    for i in range(1, len(fractals)):
-        curr = fractals[i]
-        prev = filtered[-1]
+    if not conflict_free:
+        return []
 
-        if curr.fx_type == prev.fx_type:
-            # 同类型，比较极值
-            if curr.fx_type == FractalType.TOP:
-                # 比较 high，保留更高的
-                if curr.price > prev.price:
-                    filtered[-1] = curr
-            else:  # BOTTOM
-                # 比较 low，保留更低的
-                if curr.price < prev.price:
-                    filtered[-1] = curr
-        else:
-            # 不同类型，直接添加
-            filtered.append(curr)
+    # 第一阶段同类比较：栈式回退，删除前一个同类分型后继续与新的左邻居比较。
+    filtered: List[Fractal] = []
+    for curr in conflict_free:
+        filtered.append(curr)
+        while len(filtered) >= 2 and filtered[-2].fx_type == filtered[-1].fx_type:
+            prev = filtered[-2]
+            tail = filtered[-1]
+            if _is_stronger_same_type(tail, prev):
+                filtered.pop(-2)
+                continue
+            break
 
     return filtered

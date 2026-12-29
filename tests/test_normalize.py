@@ -299,3 +299,29 @@ class TestNormalizeBars:
         assert (normalized[0].low, normalized[0].high) == (8, 19)
         assert normalized[0].direction == "down"
         assert normalized[0].src_indices == [0, 1, 2]
+
+    def test_r05_unknown_backtracking_rechecks_inclusion_and_preserves_non_transitivity(self):
+        """R05：UNKNOWN 回溯必须逐根重判包含，不得把暂存链一次性压成一根 K 线。"""
+        bars = [
+            Bar(ts=datetime(2024, 1, 1, 10, 0), open=15, high=20, low=10, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 1), open=15, high=18, low=12, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 2), open=15, high=19, low=11, close=15),
+            Bar(ts=datetime(2024, 1, 1, 10, 3), open=20, high=25, low=15, close=20),
+        ]
+
+        normalized = normalize_bars(bars)
+
+        assert [(row.low, row.high) for row in normalized] == [
+            (12, 20),
+            (11, 19),
+            (15, 25),
+        ]
+        assert normalized[0].src_indices == [0, 1]
+        assert normalized[1].src_indices == [2]
+        assert normalized[2].src_indices == [3]
+
+        fractals = identify_fractals(normalized)
+        assert any(
+            fx.fx_type == FractalType.BOTTOM and fx.price == 11
+            for fx in fractals
+        )
