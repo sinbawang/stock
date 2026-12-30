@@ -84,6 +84,7 @@
 - theory 严格路径与 practical 71 课捷径近似是否分层清楚（尤其 `feature_sequence_gap_fractal_delayed_true` 只应出现在 practical）。
 - 当前 gap/缺口场景是否会导致旧段误终结或误延续。
 - 同向笔未创新高/新低时，是否只是暂不更新候选极值并继续扫描（S02），而不是因固定轮数提前停扫；失败转折是否能在原方向重新越过旧极值时被吸收恢复。
+- A+B+C 合一是否逐项满足 S08 前提（B 对 A 第二种情况缺口候选、第二特征序列尚未完整分型、突破前无严格终结证据），而不是仅凭同向推进；第二分型已成立（含同一笔先确认分型）时是否保留已成立分界。
 
 建议先补的样例类型：
 
@@ -98,6 +99,7 @@
 3. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.8 节 `SZ.000591 15m` 真实回归窗口。
 4. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.9 节 `HK.00700 15m` 真实回归窗口。
 5. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.11 节 S02 多轮弱同向笔后再创新高的数值对照。
+6. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.12 节 S08 78课 A+B+C 合一四条前提对照。
 
 ### 3.3 重写、吸收、复用
 

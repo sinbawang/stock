@@ -50,7 +50,7 @@
   [segment-tasks.md](segment-tasks.md) C1 / T2 与
   [segment-implementation-changelog.md](segment-implementation-changelog.md) 2026-11-30 快照。
 - **2026-12-01 段链连续性**：theory 段链必须首尾相接 + 方向交替；上一段停驻后若紧邻笔不能成段，
-  不得跳过它去更晚位置起同向伪段。同向候选仅在继续推进前段极值时才按 78 课 A+B+C 合流
+  不得跳过它去更晚位置起同向伪段。同向候选须通过 S08 `_is_lesson78_abc_merge_candidate()` 全部前提校验后才按 78 课 A+B+C 合流（不能仅凭推进前段极值）
   （`06088 1m 2026-11-30 13:02~13:34` 的「段-笔-段」空档修复）。下游两张依赖伪段的真实卡片
   （`1B · 000591 day`、`2SL · 000651 1m`）下架并重锚；`000651 1m` 增量塌缩 xfail 删除。
   同属**正确性修复**，不调整百分比；见 [segment-implementation-changelog.md](segment-implementation-changelog.md)

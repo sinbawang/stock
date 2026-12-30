@@ -103,3 +103,4 @@ def test_lesson81_original_figure_three_point7_relations(
         assert segments[0].stop_reason == "feature_sequence_gap_fractal"
         assert segments[0].is_confirmed is True
         assert segments[1].stop_reason == "feature_sequence_fractal"
+        assert all(segment.is_reclaimed is False for segment in segments)

@@ -10,6 +10,7 @@
 """
 
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -30,7 +31,9 @@ from chanlun.segment import (
     _build_standard_feature_sequence,
     _extend_segment,
     _gap_feature_sequence_candidate,
+    _is_lesson78_abc_merge_candidate,
     _merge_segments_same_direction,
+    _second_feature_sequence_gap_break_detail,
     _rediscriminate_gap_break,
     _rediscriminate_gap_break_detail,
     _replace_gap_candidate,
@@ -988,3 +991,92 @@ def test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata() -> None:
     assert merged.is_reclaimed is True
     assert merged.absorbed_segment_ids == [1, 2]
     assert merged.segment_id == segment_a.segment_id
+
+
+def _s08_abc_stubs(final_end_bi_id: int, final_high: float) -> tuple[SimpleNamespace, SimpleNamespace]:
+    previous = SimpleNamespace(
+        direction=BiDirection.UP,
+        start_bi_id=0,
+        end_bi_id=2,
+        high=30.0,
+        low=15.0,
+    )
+    candidate = SimpleNamespace(
+        direction=BiDirection.UP,
+        start_bi_id=4,
+        end_bi_id=final_end_bi_id,
+        high=final_high,
+        low=18.0,
+    )
+    return previous, candidate
+
+
+def test_s08_abc_merge_allows_when_second_fractal_not_confirmed() -> None:
+    """S08 对照 1：第二分型未成立，C 直接创新高 → A+B+C 合一。"""
+    bis = [
+        _bi(0, BiDirection.UP, 20, 10),
+        _bi(1, BiDirection.DOWN, 20, 15),
+        _bi(2, BiDirection.UP, 30, 15),
+        _bi(3, BiDirection.DOWN, 30, 22),  # B 起点，A 的缺口候选
+        _bi(4, BiDirection.UP, 35, 20),    # C 直接突破 A 高点，第二序列尚未成完整分型
+        _bi(5, BiDirection.DOWN, 28, 5),
+    ]
+    previous, candidate = _s08_abc_stubs(final_end_bi_id=4, final_high=35.0)
+
+    assert _second_feature_sequence_gap_break_detail(bis, 3) == (False, False)
+    assert _is_lesson78_abc_merge_candidate(bis, previous, candidate) is True
+
+
+def test_s08_abc_merge_rejects_confirmed_second_fractal_before_new_high() -> None:
+    """S08 对照 2：第二分型已经成立，C 随后创新高 → 保留已成立分界。"""
+    bis = [
+        _bi(0, BiDirection.UP, 20, 10),
+        _bi(1, BiDirection.DOWN, 20, 15),
+        _bi(2, BiDirection.UP, 30, 15),
+        _bi(3, BiDirection.DOWN, 30, 22),
+        _bi(4, BiDirection.UP, 25, 20),
+        _bi(5, BiDirection.DOWN, 28, 5),
+        _bi(6, BiDirection.UP, 22, 15),
+        _bi(7, BiDirection.DOWN, 22, 18),
+        _bi(8, BiDirection.UP, 28, 18),    # 底分型右元素，尚未越过 A 高点
+        _bi(9, BiDirection.DOWN, 28, 19),
+        _bi(10, BiDirection.UP, 40, 19),   # 分型确认后才创新高
+    ]
+    previous, candidate = _s08_abc_stubs(final_end_bi_id=10, final_high=40.0)
+
+    assert _second_feature_sequence_gap_break_detail(bis, 3) == (True, False)
+    assert _is_lesson78_abc_merge_candidate(bis, previous, candidate) is False
+
+
+def test_s08_abc_merge_checks_second_fractal_before_same_bi_break() -> None:
+    """S08 对照 3：同一笔同时确认第二分型并创新高 → 先确认分型，不得合流。"""
+    bis = [
+        _bi(0, BiDirection.UP, 20, 10),
+        _bi(1, BiDirection.DOWN, 20, 15),
+        _bi(2, BiDirection.UP, 30, 15),
+        _bi(3, BiDirection.DOWN, 30, 22),
+        _bi(4, BiDirection.UP, 25, 20),
+        _bi(5, BiDirection.DOWN, 28, 5),
+        _bi(6, BiDirection.UP, 22, 15),
+        _bi(7, BiDirection.DOWN, 22, 18),
+        _bi(8, BiDirection.UP, 35, 18),    # 同一笔既完成底分型又越过 A 高点
+    ]
+    previous, candidate = _s08_abc_stubs(final_end_bi_id=8, final_high=35.0)
+
+    assert _second_feature_sequence_gap_break_detail(bis, 3) == (True, False)
+    assert _is_lesson78_abc_merge_candidate(bis, previous, candidate) is False
+
+
+def test_s08_abc_merge_rejects_advance_without_second_type_premise() -> None:
+    """S08 对照 4：只有同向推进、没有第二种情况前提 → 不得套用 A+B+C 规则。"""
+    bis = [
+        _bi(0, BiDirection.UP, 20, 10),
+        _bi(1, BiDirection.DOWN, 20, 15),
+        _bi(2, BiDirection.UP, 30, 15),
+        _bi(3, BiDirection.DOWN, 18, 12),  # 与左元素重叠，不构成缺口候选
+        _bi(4, BiDirection.UP, 35, 12),
+        _bi(5, BiDirection.DOWN, 28, 5),
+    ]
+    previous, candidate = _s08_abc_stubs(final_end_bi_id=4, final_high=35.0)
+
+    assert _is_lesson78_abc_merge_candidate(bis, previous, candidate) is False

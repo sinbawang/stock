@@ -7,6 +7,30 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：S08 A+B+C 合一改为显式前提校验
+
+### 现象
+
+复核指出 78 课 A+B+C 合一的文档前提已明确，但工程实现仍由 `_segment_advances_extreme` 近似承接；只要同向候选推进前段极值就可能合流，无法区分「第二特征序列未完整分型」与「已经严格确认分型」以及「没有第二种情况前提」的场景。S02 后放宽为任意同向推进可合流也放大了该风险。
+
+### 根因
+
+- `identify_segments()` theory 同向候选分支只调用 `_segment_advances_extreme()`，未验证 B 起点是否是 A 的第二种情况缺口候选，也未检查 B 的第二特征序列状态。
+- `_second_feature_sequence_gap_break_detail()` 已按「先完整分型、后候选极值越界」返回 True/False/None，但合流分支没有利用该结果区分「分型已成立」「同一笔同时分型+突破」「尚未分型即突破」。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | 新增 `_is_lesson78_abc_merge_candidate(bis, previous, candidate)`：验证同向、C 推进 A 极值、B 起点（A 端后第一根反向笔）为 A 的第二种情况缺口候选、B 第二特征序列结果为 False（未完整分型即被突破）；True（分型已成立/同一笔先确认分型）与无缺口前提均拒绝。`identify_segments()` theory 同向合流改用该 helper，不再仅凭 `_segment_advances_extreme()`。 |
+| `tests/test_segment_rediscrimination_matrix.py` / `tests/test_segment_lesson_boundary_fixtures.py` | 新增四条 S08 对照测试（未成第二分型→合一、已确认第二分型→保留分界、同一笔同时确认分型+创新高→先确认分型、仅同向推进无第二种情况前提→不合流）；81 课三段用例补充 `is_reclaimed is False` 断言。 |
+| 文档 | `segment-spec.md` §5.2/§6.1、`segment-implementation-guide.md`、`segment-original-review-matrix.md`、`segment-tasks.md`、`segment-visual-example-library.md` 同步 S08 前提表与对照结果。 |
+
+### 闸门结果
+
+- `pytest tests/test_segment_rediscrimination_matrix.py -q`：47 passed（含四条 S08 对照）。
+- 线段测试族：258 passed / 15 failed，失败集合与 HEAD 基线一致，无新增回归；`tests/test_segment_chain_integrity.py` 59 passed。
+
 ## 2026-12-30 快照：S02 弱同向笔只暂不更新候选极值，不停止扫描
 
 ### 现象

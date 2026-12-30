@@ -47,7 +47,7 @@ tests: tests/test_segment_rediscrimination_matrix.py, tests/test_segment.py
 
 > 分类边界（S06/S07）：`feature_sequence_gap_fractal` 在 theory 只表示第二特征序列严格包含处理后出现完整反向分型；`feature_sequence_gap_fractal_delayed_true` 只由 practical 的 71 课捷径近似产出，因此归入 `fallback_confirmed`，不得当作严格理论确认消费。
 >
-> 分类边界（S02）：`same_direction_not_extending` 仅用于 practical 弱同向停扫近似；theory 遇到同向笔未创新高/新低只保持候选极值并继续扫描，不产出该停止码。
+> 分类边界（S02）：`same_direction_not_extending` 属于 practical 弱同向停扫近似；theory 遇到同向笔未创新高/新低只保持候选极值并继续扫描，不把弱同向笔作为独立停扫条件。
 
 ## 保留码说明
 

@@ -42,7 +42,7 @@ tests: tests/test_segment.py, tests/test_segment_regression_suite.py
 
 关于 78 课：第二特征序列必须严格按包含关系处理，不能声称 71 课捷径「蕴含」完整分型——分型左条件与「先破终点」几何接近，但左条件成立不代表第三元素能确认完整分型（见 S06 反例测试 `test_78_second_feature_sequence_requires_complete_fractal_not_left_condition` 与 `test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence`）。
 
-78 课的「缺口后 C 段未成第二特征序列分型又直接新高/新低 → A+B+C 只算一个线段」规则在当前实现中仍由「缺口候选失效 → 旧段延续吸收 B」+「后续同方向线段经 `_merge_segments_same_direction` 合流」近似承接，以 `is_reclaimed=True` / `absorbed_segment_ids` 记录吸收身份（`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`）。该合流条件（`_segment_advances_extreme`）只是工程映射，不等于完整证明了 78 课 A/B/C 前提，需在真实窗口继续核对。
+78 课的「缺口后 C 段未成第二特征序列分型又直接新高/新低 → A+B+C 只算一个线段」规则（S08）已从「仅看同向推进」收紧为显式前提校验：`_is_lesson78_abc_merge_candidate()` 必须同时验证 A 有明确方向、B 对 A 构成第二种情况缺口候选、B 的第二特征序列尚未形成完整分型、C 突破 A 对应极值、突破前 B 未取得严格终结证据（同一笔同时确认分型并创新高时先确认分型）。只有全部满足才调用 `_merge_segments_same_direction()`，并以 `is_reclaimed=True` / `absorbed_segment_ids` 记录吸收身份。第二分型已严格确认或缺少第二种情况前提时不得合流。回归见 `tests/test_segment_rediscrimination_matrix.py` 的四条 S08 对照测试、`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata` 与 `test_lesson81_original_figure_three_point7_relations`。
 
 ## 1. 输入口径
 
@@ -102,9 +102,10 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 `index += 1` 跳过会在更晚位置起同向伪段（`06088 1m 2026-11-30 13:02~13:34` 实例）。
 现在的处理：
 
-- 同向候选：仅当「前段 `is_confirmed=False` **且** `_segment_advances_extreme()`（up 新高 /
-  down 新低）」时，按 78 课 A+B+C 合流进前段（`_merge_segments_same_direction()`，`bi_ids`
-  覆盖连续窗口、含过渡笔）；否则**终止扫描**，链尾保持待定。
+- 同向候选：仅当 `_is_lesson78_abc_merge_candidate()` 验证通过（A 明确方向、C 推进/突破 A 极值、
+  B 起点构成 A 的第二种情况缺口候选、B 第二特征序列未完整分型且突破前无严格终结证据）时，
+  按 78 课 A+B+C 合流进前段（`_merge_segments_same_direction()`，`bi_ids` 覆盖连续窗口、含过渡笔）；
+  仅同向推进但无第二种情况前提、或第二分型已成立时，**终止扫描**，链尾保持待定/保留已成立分界。
 - 反向候选：必须紧邻起段，否则终止扫描。
 - practical 分支保留旧的宽口径（允许跳过 pending 中段 / strict 同向合流），不受本不变量约束。
 
@@ -125,7 +126,7 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 - 向下线段：新的同向下笔低点更低 → 更新候选极值；未更低 → 保持候选极值并继续扫描
 - theory 模式不再因固定轮数未推进（或仅看紧邻下一轮）而 `break`；继续处理后续反向笔与同向笔，直到严格特征序列终结、71 课特殊破坏成立或输入耗尽
 - 后续同向笔重新创新高/新低时，仍属于同一线段延伸；候选转折失效（原方向恢复并越过旧极值）时撤销失败转折，继续原方向判断
-- `reextends_immediately` 仅作为 practical 工程近似的紧邻下一轮判断保留；`same_direction_not_extending` 仅用于 practical 停扫口径，theory 不产出该停止码
+- `reextends_immediately` 仅作为 practical 工程近似的紧邻下一轮判断保留；theory 不以弱同向笔作为独立停扫条件（不把 `same_direction_not_extending` 近似当作理论终结）
 
 连续多轮弱同向笔后重新创新高的 theory 回归见 `test_theory_keeps_scanning_weak_same_direction_bis_until_new_extreme`（含 1/2/3 轮参数化）与 `test_theory_keeps_scanning_weak_same_direction_in_non_first_segment`。
 
@@ -180,7 +181,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 补充（S02 段链联动）：
 
 - theory 下候选段尾因弱同向笔保留在较早极值时，确认后新段仍从 `effective_end_idx + 1` 起步，保持段链首尾相接
-- 若已确认段之后的同向候选重新推进前段极值（中间未形成反向线段），视为失败转折被原方向吸收，合流回前段（`is_reclaimed=True`）
+- 已确认段之后的同向候选重新推进前段极值（中间未形成反向线段）时，只有在满足 S08 A+B+C 全部前提且第二特征序列未完整分型的情况下，才作为失败转折被原方向吸收合流（`is_reclaimed=True`）；否则保留已成立分界
 - 71 课第一笔破坏分支确认时保留已记录的候选 `end_idx`，不能用 `cursor - 1` 把段尾回退到更晚的弱同向笔
 
 一旦发生这种“有效破坏”，前一线段会被标记为 `is_confirmed=True`。
@@ -216,7 +217,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 - `reverse_break`：反向笔直接破坏最近关键低点或关键高点，前一线段立即确认终结
 - `reverse_break_after_gap`：保留码（契约声明、当前实现不产出；对应场景当前解析为 `reverse_break`）
 - `same_direction_slot_not_filled`：按“两笔一组”应该出现同向推进笔的位置，没有出现同向笔
-- `same_direction_not_extending`：practical 口径下出现同向笔但未继续创新高或新低即停扫；theory 不因弱同向笔产出该码（S02 继续扫描直到严格终结）
+- `same_direction_not_extending`：practical 口径下出现同向笔但未继续创新高或新低即停扫；theory 不因弱同向笔作为独立停扫条件（S02 保持候选极值继续扫描直到严格终结）
 - `unexpected_same_direction`：在预期应出现反向回撤笔的位置，直接又来了同向笔
 - `exhausted_confirmed_bis`：确认笔序列已经走完，线段尾部暂时停住
 

@@ -1285,6 +1285,67 @@ def _segment_advances_extreme(previous: Segment, candidate: Segment) -> bool:
     return candidate.low < previous.low
 
 
+def _is_lesson78_abc_merge_candidate(
+    bis: List[Bi],
+    previous: Segment,
+    candidate: Segment,
+) -> bool:
+    """S08：验证 78 课 A+B+C 合一的前提，而不是仅凭同向推进合流。
+
+    必须同时满足：
+    - A 已有明确方向，且 C 与 A 同向；
+    - C 突破 A 对应极值；
+    - B（A 端之后的首次反向走势）对 A 构成第二种情况缺口候选；
+    - B 的第二特征序列尚未形成完整反向分型（即未取得严格终结证据）；
+    - 同一笔同时确认第二分型与突破极值时，必须先确认分型，不能合流。
+    """
+    if previous.direction != candidate.direction:
+        return False
+    if not _segment_advances_extreme(previous, candidate):
+        return False
+
+    index_by_bi_id = {bi.bi_id: idx for idx, bi in enumerate(bis)}
+    previous_start_idx = index_by_bi_id.get(previous.start_bi_id)
+    previous_end_idx = index_by_bi_id.get(previous.end_bi_id)
+    candidate_start_idx = index_by_bi_id.get(candidate.start_bi_id)
+    if (
+        previous_start_idx is None
+        or previous_end_idx is None
+        or candidate_start_idx is None
+    ):
+        return False
+
+    b_start_idx = previous_end_idx + 1
+    if b_start_idx >= len(bis) or bis[b_start_idx].direction == previous.direction:
+        return False
+
+    # B 对 A 构成第二种情况候选：A 的反向特征序列必须在 B 起点形成缺口候选。
+    # 只观察到 C 起段后的首个反向笔即可，继续向后看会因后续包含关系改写标准序列。
+    reverse_end_idx = min(candidate_start_idx + 1, len(bis) - 1)
+    reverse_indices = [
+        idx
+        for idx in range(previous_start_idx + 1, reverse_end_idx + 1)
+        if bis[idx].direction != previous.direction
+    ]
+    if not reverse_indices:
+        return False
+    gap_candidate_idx = _gap_feature_sequence_candidate(
+        bis,
+        reverse_indices,
+        previous.direction,
+    )
+    if gap_candidate_idx != b_start_idx:
+        return False
+
+    second_outcome, _is_delayed_true = _second_feature_sequence_gap_break_detail(
+        bis,
+        b_start_idx,
+    )
+    # True：第二特征序列分型先成立（含同一笔同时确认分型与创新极值）→ 保留分界；
+    # False：尚未构成完整分型即被 C 突破 A 极值 → 才允许 A+B+C 合一。
+    return second_outcome is False
+
+
 def _merge_segments_same_direction(
     previous: Segment,
     current: Segment,
@@ -2170,11 +2231,12 @@ def identify_segments(
             contiguous = previous_end_idx is not None and index == previous_end_idx + 1
             if same_direction:
                 # 同向段只可能来自「跳过了待定过渡区」的候选。78 课 A+B+C 合一：
-                # 仅当候选继续推进前段同向极值（新高/新低）时，才视作旧段延续并合流；
-                # 否则候选不是新线段，段链在上一段处终止。
+                # 仅当满足 S08 前提（A 明确方向、B 对 A 为第二情况缺口候选、
+                # B 第二特征序列尚未完整分型、C 突破 A 极值且突破前无严格终结证据）
+                # 时才视作旧段延续并合流；否则候选不是新线段，段链在上一段处终止。
                 # 06088 1m 2026-11-30 13:02~13:34：候选高点 2.43 < 前段高点 2.445
                 # → 不再输出 13:34 起的伪 up 段，避免出现「段-笔-段」空档。
-                if _segment_advances_extreme(previous, candidate):
+                if _is_lesson78_abc_merge_candidate(bis, previous, candidate):
                     segments[-1] = _merge_segments_same_direction(previous, candidate, bis)
                 else:
                     break

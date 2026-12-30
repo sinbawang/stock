@@ -412,6 +412,18 @@ B5 22→27(up，未创新高)  B6 27→23(down)  B7 23→35(up，重新创新高
 - 连续 2/3 轮弱同向（如 `...22→27→23→26→24→40`）同样继续扫描，不因固定轮数停住。
 - 回归：`tests/test_segment_rediscrimination_matrix.py::test_theory_keeps_scanning_weak_same_direction_bis_until_new_extreme`（1/2/3 轮参数化）与 `test_theory_keeps_scanning_weak_same_direction_in_non_first_segment`。
 
+### 7.12 规范回归案例 J: S08 78课 A+B+C 合一前提对照
+
+| 条件 | 正确结果 | 回归 |
+| --- | --- | --- |
+| 第二分型未成立，C 直接创新高 | 合一（`is_reclaimed=True`） | `test_s08_abc_merge_allows_when_second_fractal_not_confirmed` |
+| 第二分型已经成立，C 随后创新高 | 保留已经成立的分界 | `test_s08_abc_merge_rejects_confirmed_second_fractal_before_new_high`；81课 `5>7` 三段无 reclaim |
+| 同一笔同时确认第二分型并创新高 | 先确认分型，不得合流 | `test_s08_abc_merge_checks_second_fractal_before_same_bi_break` |
+| 只有同向推进，没有第二种情况前提 | 不得直接套用 A+B+C 规则 | `test_s08_abc_merge_rejects_advance_without_second_type_premise` |
+
+- 实现入口：`_is_lesson78_abc_merge_candidate()`；只有五项前提全部成立才 `_merge_segments_same_direction()`。
+- 红线：不能只凭同向候选推进前段极值合流；`_segment_advances_extreme()` 只是必要条件之一。
+
 ## 8. 重写 / 吸收 / 复用对照示例
 
 场景目标：解释为什么同一段历史图会在后续右侧结构出现后改口，以及这种改口应如何稳定映射到字段、文案和图例，而不是让旧结论和新结论并存冲突。
