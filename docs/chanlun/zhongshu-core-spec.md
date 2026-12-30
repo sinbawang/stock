@@ -69,6 +69,8 @@ tests: tests/test_zhongshu.py, tests/test_zhongshu_regression_real_fixtures.py
 - `zs_low = max(low1, low2, low3)`
 - `zs_high = min(high1, high2, high3)`
 
+其中当结构级别为 segment 时，`low_i/high_i` 必须取线段**整段实际区间** `[Segment.low, Segment.high]`，而不是端点价格区间。第78课古怪线段可能出现段内实际最高/最低偏离真实转折端点（如向下段起点100、终点70，但段内最高110、最低65，实际区间为 `[65,110]`）；中枢重叠、进入/离开与扩张判断都必须使用 `[65,110]`。字段契约见 [segment-zhongshu-boundary.md](segment-zhongshu-boundary.md) §3.1（S11）。
+
 并要求：
 
 - `zs_low < zs_high`

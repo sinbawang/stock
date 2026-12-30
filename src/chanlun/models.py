@@ -208,6 +208,11 @@ class Segment:
     norm_bar_range: tuple
     bi_ids: List[int] = field(default_factory=list)
     is_confirmed: bool = False
+    # 线段构成窗口内必要笔全部可识别的最晚时间（extreme_ts <= detected_ts）。
+    detected_ts: Optional[datetime] = None
+    # 线段首次满足全部确认条件的可观测时间；不得早于所有必要证据笔的 confirmed_ts。
+    # 未确认段为 None。
+    confirmed_ts: Optional[datetime] = None
     theory_candidate_end_bi_id: Optional[int] = None
     theory_candidate_end_ts: Optional[datetime] = None
     theory_candidate_end_price: Optional[float] = None
@@ -217,6 +222,11 @@ class Segment:
     stop_reason: Optional[str] = None
     is_reclaimed: bool = False
     absorbed_segment_ids: List[int] = field(default_factory=list)
+
+    @property
+    def extreme_ts(self) -> datetime:
+        """线段候选极值端点实际发生时间（与 end_ts 等价）。"""
+        return self.end_ts
 
     def is_up(self) -> bool:
         return self.direction == BiDirection.UP

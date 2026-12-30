@@ -26,7 +26,15 @@ def test_000591_day_segments_do_not_regress_to_oversized_single_leg() -> None:
     )
 
     assert any(segment.direction.value == "up" for segment in segments)
-    assert any(segment.stop_reason in {"feature_sequence_fractal", "feature_sequence_gap_fractal", "reverse_break"} for segment in segments)
+    assert any(
+        segment.stop_reason
+        in {
+            "feature_sequence_fractal",
+            "feature_sequence_gap_shortcut",
+            "reverse_break",
+        }
+        for segment in segments
+    )
 
 
 def test_000591_day_2026_q2_theory_follows_lesson67_feature_sequence() -> None:

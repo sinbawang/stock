@@ -98,6 +98,8 @@
 
 补充（78课）：78课进一步明确，第二种情况的**第二特征序列**分型判断必须严格按包含关系处理（与第一种情况中「假设分界点两边不做包含处理」相反）。S06 修订后，theory 由 `_second_feature_sequence_gap_break_detail()` 等待第二特征序列经严格包含处理后的完整反向分型，不再把 71 课「先破终点/先破起点」捷径视为蕴含完整分型；该捷径只保留为 practical 工程近似（`_rediscriminate_gap_break_detail_shortcut()`）。78课的「缺口后 C 段未成第二特征序列分型又直接新高/新低 → A+B+C 只算一个线段」规则在 S08 后已由 `_is_lesson78_abc_merge_candidate()` 显式校验全部前提（B 对 A 第二种情况缺口候选、第二特征序列未完整分型、C 突破 A 极值、突破前无严格终结证据），只有全部成立才通过 `is_reclaimed`/`absorbed_segment_ids` 合流；第二分型已确认或仅有同向推进时不得套用。
 
+补充（S06-C 时间因果）：第二种情况的确认时间必须覆盖第二特征序列右元素及其笔确认时刻；例如候选极值 10:00、第二特征序列右元素 10:45 形成但该笔 10:50 才确认，则线段 `end_ts=10:00` 而 `confirmed_ts >= 10:50`。实现已为 `Segment` 增加 `detected_ts`/`confirmed_ts`，并以 `_extend_segment(..., evidence_indices=...)` 记录所有必要确认证据笔；回测不得早于 `confirmed_ts` 使用已确认段。
+
 建议：把这部分抽象为一个清晰的状态机：
 
 - `gap_candidate_pending`
@@ -207,7 +209,7 @@
 | 原文边界语义 | 当前状态机入口 | 典型 stop_reason / category | 调用方建议 |
 | --- | --- | --- | --- |
 | 无缺口特征序列分型成立，旧段终结 | `_evaluate_theory_stop()` -> `_feature_sequence_break()` | `feature_sequence_fractal` / `theory_confirmed` | 可直接作为理论终结信号使用 |
-| 缺口分型后经再分辨确认终结 | `_evaluate_gap_candidate_state()` | `feature_sequence_gap_fractal` 或 `feature_sequence_gap_fractal_delayed_true` / `theory_confirmed` | 若为 delayed_true，建议在 UI 或报告中标注“延迟确认” |
+| 缺口分型后经再分辨确认终结 | `_evaluate_gap_candidate_state()` | theory：`feature_sequence_gap_fractal` / `theory_confirmed`；practical：`feature_sequence_gap_shortcut` 或 `feature_sequence_gap_fractal_delayed_true` / `fallback_confirmed` | practical 捷径需与理论确认分开展示，不得复用 theory 码 |
 | 转折第一笔破坏旧段后，第三笔先破第一笔终点 | `_first_bi_breaks_prior_segment_and_third_extends()` | `first_bi_break_then_third_extends` / `theory_confirmed` | 前线段确认结束，下一段从该转折第一笔开始 |
 | 转折第一笔破坏旧段后，第三笔先破第一笔起点 | `_evaluate_transition_state()` | `TransitionState.RECLAIMED`（回收旧段） | 视为旧段延续，前一次“新段尝试”失效 |
 | 证据不足但已出现初始破坏，等待后续确认 | `_extend_segment()` 过渡态分支 | `transition_pending` / `pending` | 作为“待确认结构”，不应当作已确认终结 |

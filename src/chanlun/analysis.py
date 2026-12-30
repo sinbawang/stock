@@ -454,9 +454,10 @@ def _signal_confirm_ts(anchor_bi: Bi | None, *, is_buy: bool, bis: list[Bi] | No
 def _segment_confirmed_ts(segment: Segment | None, bis: list[Bi] | None) -> datetime | None:
     """`anchor_segment.confirmed_at`：锚点段**整体确认**时刻（spec §2.8.1）。
 
-    线段由其**破坏笔**（`break_bi_id`）确认——该笔即终结反向线段、把当前段锁死为已确认的那根
-    突破笔，故段的结构确认时刻 = 破坏笔的确认时刻（`Bi.confirmed_ts`，回退破坏笔 `end_ts`）。
-    破坏笔缺失（极少数边界 / 测试假对象）时回退段 `end_ts`，始终返回结构 K 线时间。
+    优先使用线段模块写入的 `Segment.confirmed_ts`：它覆盖所有必要确认证据笔（包括缺口
+    第二种情况的第二特征序列右元素、71 课复杂情形后续扫描笔等），不得早于这些笔的
+    `Bi.confirmed_ts`。旧对象 / 测试假对象缺该字段时，回退破坏笔确认时刻（破坏笔缺失则
+    回退段 `end_ts`），始终返回结构 K 线时间。
 
     **fail-closed（§3.3 红线）**：段 `is_confirmed=False` 时返回 `None`——未确认段只允许承载
     `forming`，`confirmed_at` 绝不落在未确认段上。调用方据 `None` 回退到既有近似口径，
@@ -464,6 +465,9 @@ def _segment_confirmed_ts(segment: Segment | None, bis: list[Bi] | None) -> date
     """
     if segment is None or not bool(getattr(segment, "is_confirmed", False)):
         return None
+    segment_confirmed_ts = getattr(segment, "confirmed_ts", None)
+    if segment_confirmed_ts is not None:
+        return segment_confirmed_ts
     break_bi_id = getattr(segment, "break_bi_id", None)
     if break_bi_id is not None:
         break_bi = _bi_by_id(break_bi_id, bis or [])

@@ -39,6 +39,7 @@ from chanlun.segment import (
     _rediscriminate_gap_break_detail,
     _replace_gap_candidate,
 )
+from tests.segment_lesson_boundary_fixtures import lesson81_bis
 
 
 def identify_segments(bis, **kwargs):
@@ -136,7 +137,7 @@ R_CASES = [
         ],
         "expected": {
             "theory": {"stop_reason": "exhausted_confirmed_bis", "is_confirmed": False},
-            "practical": {"stop_reason": "feature_sequence_gap_fractal", "is_confirmed": True},
+            "practical": {"stop_reason": "feature_sequence_gap_shortcut", "is_confirmed": True},
         },
     },
     {
@@ -234,8 +235,25 @@ def test_r_case_mapping_has_dual_mode_assertions(case: dict, mode: str) -> None:
         )
 
 
+def test_s12_gap_shortcut_and_theory_gap_codes_are_separated() -> None:
+    """S12/S06-A：practical 捷径不得复用 theory_confirmed 的 gap_fractal 状态码。"""
+    r2 = next(case for case in R_CASES if case["id"] == "R2")
+
+    practical = identify_segments(r2["bis"], termination_mode="practical")
+    theory = identify_segments(r2["bis"], termination_mode="theory")
+
+    assert practical[0].stop_reason == "feature_sequence_gap_shortcut"
+    assert classify_stop_reason("feature_sequence_gap_shortcut") == StopOutcomeCategory.FALLBACK_CONFIRMED
+    assert is_fallback_confirmed_stop_reason("feature_sequence_gap_shortcut") is True
+    assert is_theory_confirmed_stop_reason("feature_sequence_gap_shortcut") is False
+
+    assert theory[0].stop_reason != "feature_sequence_gap_fractal"
+    assert classify_stop_reason("feature_sequence_gap_fractal") == StopOutcomeCategory.THEORY_CONFIRMED
+    assert is_theory_confirmed_stop_reason("feature_sequence_gap_fractal") is True
+
+
 def test_gap_fractal_primary_path_is_locked() -> None:
-    """主路径基线：缺口候选后按当前闭环确认为 feature_sequence_gap_fractal。"""
+    """practical 缺口捷径应产出 fallback_confirmed 的专用 shortcut 码（S12）。"""
     bis = [
         _bi(0, BiDirection.UP, 120, 100),
         _bi(1, BiDirection.DOWN, 108, 104),
@@ -251,7 +269,7 @@ def test_gap_fractal_primary_path_is_locked() -> None:
     result = identify_segments(bis)
 
     assert len(result) >= 1
-    assert result[0].stop_reason in {"feature_sequence_gap_fractal", "reverse_break"}
+    assert result[0].stop_reason in {"feature_sequence_gap_shortcut", "reverse_break"}
     assert result[0].is_confirmed is True
 
 
@@ -330,7 +348,7 @@ def test_gap_fractal_then_break_first_bi_end_confirms_new_segment() -> None:
 
     assert len(result) >= 1
     assert result[0].direction == BiDirection.UP
-    assert result[0].stop_reason in {"feature_sequence_gap_fractal", "reverse_break"}
+    assert result[0].stop_reason in {"feature_sequence_gap_shortcut", "reverse_break"}
     assert result[0].is_confirmed is True
 
 
@@ -547,7 +565,7 @@ def test_delayed_true_path_emits_dedicated_stop_reason() -> None:
     assert any(
         segment.stop_reason
         in {
-            "feature_sequence_gap_fractal",
+            "feature_sequence_gap_shortcut",
             "feature_sequence_gap_fractal_delayed_true",
             "reverse_break",
         }
@@ -663,7 +681,7 @@ def test_weak_down_rebound_after_gap_is_practical_only_while_theory_waits_for_fr
     up_practical = identify_segments(up_bis, termination_mode="practical")
     assert up_practical[0].direction == BiDirection.UP
     assert up_practical[0].is_confirmed is True
-    assert up_practical[0].stop_reason == "feature_sequence_gap_fractal"
+    assert up_practical[0].stop_reason == "feature_sequence_gap_shortcut"
     assert up_practical[0].end_bi_id == 2
     assert up_practical[0].break_bi_id == 3
 
@@ -894,6 +912,7 @@ def test_stop_reason_category_buckets_match_expected_semantics() -> None:
         "first_bi_break_then_contained_third_breaks_end",
     )
     assert contract[StopOutcomeCategory.FALLBACK_CONFIRMED.value] == (
+        "feature_sequence_gap_shortcut",
         "feature_sequence_gap_fractal_delayed_true",
         "reverse_break",
         "reverse_break_after_gap",
@@ -991,6 +1010,62 @@ def test_78_second_feature_sequence_requires_complete_fractal_not_left_condition
         use_shortcut=True,
     )
     assert outcome_shortcut is True
+
+
+def test_s06c_segment_confirmed_ts_includes_second_feature_sequence_evidence() -> None:
+    """S06-C：缺口第二种情况的线段确认时间不得早于第二特征序列右元素确认时间。"""
+    bis = lesson81_bis(15.5)
+    for idx, bi in enumerate(bis):
+        bi.detected_ts = bi.end_ts + timedelta(minutes=1)
+        bi.confirmed_ts = bi.end_ts + timedelta(minutes=(idx + 1) * 5)
+
+    segments = _identify_segments(
+        bis,
+        termination_mode="theory",
+        bootstrap_mode="first_valid_seed",
+        strict_segment_rules=True,
+    )
+
+    first = segments[0]
+    assert first.stop_reason == "feature_sequence_gap_fractal"
+    assert first.end_bi_id == 2
+    assert first.break_bi_id == 3
+    assert first.extreme_ts == first.end_ts == bis[2].end_ts
+    assert first.detected_ts == max(
+        bis[0].detected_ts,
+        bis[1].detected_ts,
+        bis[2].detected_ts,
+    )
+    # 第二特征序列右元素为 bi8；只取破坏笔 bi3 会错误提前到 03:45。
+    assert first.confirmed_ts == bis[8].confirmed_ts
+    evidence_bi_ids = set(first.bi_ids) | {first.break_bi_id}
+    assert first.confirmed_ts >= max(
+        bi.confirmed_ts
+        for bi in bis
+        if bi.bi_id in evidence_bi_ids
+    )
+    assert segments[2].is_confirmed is False
+    assert segments[2].confirmed_ts is None
+    assert segments[2].detected_ts is not None
+
+
+def test_s06c_confirmation_floor_ts_blocks_early_segment_confirmation() -> None:
+    """S06-C：结构重启等外部必要前提可通过 confirmation_floor_ts 推迟确认时间。"""
+    bis = lesson81_bis(15.5)
+    for idx, bi in enumerate(bis):
+        bi.confirmed_ts = bi.end_ts + timedelta(minutes=(idx + 1) * 5)
+    floor_ts = datetime(2024, 2, 1, 10, 0)
+
+    segments = _identify_segments(
+        bis,
+        termination_mode="theory",
+        bootstrap_mode="first_valid_seed",
+        strict_segment_rules=True,
+        confirmation_floor_ts=floor_ts,
+    )
+
+    assert segments[0].confirmed_ts == floor_ts
+    assert segments[1].confirmed_ts == floor_ts
 
 
 def test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata() -> None:

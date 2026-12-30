@@ -29,9 +29,38 @@
 
 ## 3. 本体与区间
 
+### 3.1 上游线段区间字段契约（S11）
+
+线段作为中枢输入时，必须区分「真实转折端点」与「整段实际区间」：
+
+| 字段 | 含义 |
+| --- | --- |
+| `Segment.start_price` / `Segment.end_price` | 线段真实转折端点；古怪线段中允许出现于实际区间内部 |
+| `Segment.high` | 整段全部构成笔的实际最高价（`max(bi.high)`） |
+| `Segment.low` | 整段全部构成笔的实际最低价（`min(bi.low)`） |
+| 实际价格区间 | `[Segment.low, Segment.high]` |
+| 端点价格区间 | `[min(start_price, end_price), max(start_price, end_price)]` |
+
+- 线段划分本身保留真实转折端点，不以内部极值改写 `start_price/end_price`。
+- 线段作为无内部结构组件进入中枢分析时，重叠、进入段相交、离开判断、`peak_low/peak_high` 一律使用**整段实际区间 `[Segment.low, Segment.high]`**，禁止使用端点价格区间。
+- `src/chanlun/segment.py::_build_segment()` 与 `_merge_segments_same_direction()` 负责输出整段实际 `high/low`；`src/chanlun/zhongshu.py::identify_zhongshu(..., structure_level="segment")` 直接消费 `item.low/item.high`。
+
+S11 反例：
+
+| 线段 | 实际起点 | 实际终点 | 实际最高 | 实际最低 | 实际区间 |
+| --- | --- | --- | --- | --- | --- |
+| A（DOWN） | 100 | 70 | 110 | 65 | `[65,110]` |
+
+若另有 `B=[102,120]`、`C=[95,115]`：
+
+- 使用实际区间：`zs_low=max(65,102,95)=102`，`zs_high=min(110,120,115)=110` → 重叠 `[102,110]`，中枢可成立；
+- 若误用 A 的端点区间 `[70,100]`：`zs_low=max(70,102,95)=102`，`zs_high=min(100,120,115)=100` → `102<100` 不成立，误判无重叠。
+
+### 3.2 区间计算
+
 - 本体候选 = 进入段之后的连续 3 段 `items[i+1 : i+4]`。
 - 相邻三段方向必须交替。
-- `zs_low = max(low1, low2, low3)`，`zs_high = min(high1, high2, high3)`。
+- `zs_low = max(low1, low2, low3)`，`zs_high = min(high1, high2, high3)`；其中 `low_i/high_i` 为各段实际区间端点，而不是起终点价格。
 - 必须 `zs_low < zs_high`。
 - 区间固定为前三段重叠（`zone_mode="fixed_first_three_overlap"`），后续延伸只扩展本体参与段列表与 `render_end_*`，不重算 ZD/ZG。
 

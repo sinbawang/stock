@@ -28,11 +28,22 @@ def _bi(bi_id: int, direction: BiDirection, high: float, low: float) -> Bi:
     )
 
 
-def _segment(segment_id: int, direction: BiDirection, high: float, low: float, *, is_confirmed: bool = True) -> Segment:
+def _segment(
+    segment_id: int,
+    direction: BiDirection,
+    high: float,
+    low: float,
+    *,
+    is_confirmed: bool = True,
+    start_price: float | None = None,
+    end_price: float | None = None,
+) -> Segment:
     start = datetime(2024, 2, 1 + segment_id)
     end = datetime(2024, 2, 1 + segment_id, 1)
-    start_price = low if direction == BiDirection.UP else high
-    end_price = high if direction == BiDirection.UP else low
+    if start_price is None:
+        start_price = low if direction == BiDirection.UP else high
+    if end_price is None:
+        end_price = high if direction == BiDirection.UP else low
     return Segment(
         segment_id=segment_id,
         direction=direction,
@@ -307,6 +318,29 @@ class TestIdentifyZhongshu:
         assert result[0].zs_low == 102
         assert result[0].zs_high == 103
         assert result[0].is_terminated is True
+
+    def test_segment_level_zone_uses_actual_high_low_not_endpoint_range(self):
+        """S11：古怪线段进入中枢时，必须用整段实际 [low, high]，不能用端点区间。"""
+        segments = [
+            _segment(0, BiDirection.UP, 115, 90, start_price=90, end_price=108),
+            # core1 DOWN：端点 [70,100]，实际 [65,110]（内部最高/最低均在端点之外）
+            _segment(1, BiDirection.DOWN, 110, 65, start_price=100, end_price=70),
+            _segment(2, BiDirection.UP, 120, 102, start_price=105, end_price=115),
+            _segment(3, BiDirection.DOWN, 115, 95, start_price=112, end_price=98),
+            _segment(4, BiDirection.UP, 108, 103, start_price=103, end_price=108),
+        ]
+
+        result = identify_zhongshu(segments, structure_level="segment")
+
+        assert len(result) == 1
+        zs = result[0]
+        assert zs.core_bi_ids == [1, 2, 3]
+        assert zs.zs_low == 102
+        assert zs.zs_high == 110
+        assert zs.peak_low == 65
+        assert zs.peak_high == 120
+        # 反证：若 core1 误用端点区间 [70,100]，则 max(70,105,98)=105 >= min(100,115,112)=100
+        assert max(70, 105, 98) >= min(100, 115, 112)
 
     def test_entering_bi_must_overlap_body_zone(self):
         bis = [

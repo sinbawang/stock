@@ -220,7 +220,8 @@ tests: tests/test_chanlun_analysis.py
   - `forming_at` / `detected_at` = `anchor_segment.tail_bi.confirmed_at`（锚点段尾笔的确认时刻）。
 - `confirmed`（确认）：`anchor_segment` 整体已确认（反向线段确认），是可操作确认态
   （仍受多级别降级约束，且须满足 §3.3 repaint 红线：只锚定已确认笔 / 线段）。
-  - `confirmed_at` = `anchor_segment.confirmed_at`（锚点段的确认时刻）。
+  - `confirmed_at` = `anchor_segment.confirmed_at`（锚点段的确认时刻；实现字段为
+    `Segment.confirmed_ts`，S06-C 要求不早于所有必要确认证据笔，包括第二特征序列右元素）。
 - **类一（盘整背驰）例外**：`confirmed` 条件放松为 `anchor_segment.tail_bi 已确认` **且** `回中枢
   （back_to_center，价格重回中枢区间 [ZD, ZG]，定义见 §2.8.2）`。
   - `confirmed_at` = `max(back_to_center_at, anchor_segment.tail_bi.confirmed_at)`。
@@ -349,7 +350,8 @@ K 线收盘价」**字段，统一口径为「**事件发生那根 K 线的收�
   `invalidated_at ≥ forming_at`，`confirmed_at` 为空）。
 - **倒挂夹紧（2026-11-14）**：`confirmed_at` 与 `forming_at` 取自**不同结构层**，二者无天然单调关系——
   三类点的 `forming_at` 取锚点笔 `confirmed_ts`（笔级确认可能被后续更极值的反向分型推迟），
-  `confirmed_at` 取锚点段的破坏笔确认（段级确认可能**早于**其末端笔的笔级确认）。点只有在
+  `confirmed_at` 取锚点段 `Segment.confirmed_ts`（S06-C：不早于所有必要确认证据笔的最大确认时刻；
+  旧对象缺该字段时才回退破坏笔确认，不再仅以破坏笔时间近似整段确认）。点只有在
   「锚点笔已确认 + 锚段已确认」同时成立时才可能发射，故**点级**确认不得早于点级检出：
   倒挂时把 `confirmed_at` 夹紧到 `forming_at`，并按同一根事件 K 线重算 `confirmed_price`。
   实测（13 个冻结真实 fixture / 19 个 confirmed 点）修前 5 个倒挂（全为 `sell3`，最大倒挂约 1 天），修后 0。`

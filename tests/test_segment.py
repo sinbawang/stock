@@ -45,7 +45,7 @@ NESTED_DEFERRED_INVALIDATED_ANCHORS = [
     ),
     (
         SAMPLE_600900_5M_CSV,
-        ["up", "down", "up", "down", "up", "down", "up", "down", "up", "down", "up"],
+        ["down", "up", "down", "up", "down", "up", "down", "up", "down", "up", "down"],
     ),
     (
         SAMPLE_03690_DAY_CSV,
@@ -782,7 +782,7 @@ class TestIdentifySegments:
         assert len(result) >= 1
         assert result[0].direction == BiDirection.UP
         assert result[0].bi_ids[:3] == [0, 1, 2]
-        assert result[0].stop_reason in {"feature_sequence_gap_fractal", "reverse_break"}
+        assert result[0].stop_reason in {"feature_sequence_gap_shortcut", "reverse_break"}
         assert result[0].is_confirmed is True
 
     def test_gap_candidate_state_is_explicitly_deferred_for_local_gap_false(self):
@@ -1121,14 +1121,16 @@ class TestIdentifySegments:
     def test_practical_recovers_past_pending_segment_to_later_confirmed_anchor(self) -> None:
         """practical 模式：中段 pending 之后不得因「首个候选种子仍 pending」而整体停扫。
 
-        真实锚点：300124 30m 加宽窗口（1400 根 / 116 笔，见 tests/fixtures/real/segment_practical_halt/）。
-        该窗口中段出现一个 pending 段，紧随其后的首个候选种子（bi 19）同样 pending，但其后的
-        bi 20 已能形成已确认线段——修复前主循环只试探首个种子便 `break`，把 bi 18..114 整体丢弃
-        （116 笔只剩 2 段）。修复后应继续向右找回退锚点，覆盖到窗口尾部。
+        真实锚点：300124 30m 加宽窗口（见 tests/fixtures/real/segment_practical_halt/）。
+        当前新笔口径下窗口为 86 笔（1 笔未确认，identify 消费 85 笔）；修复后 practical 应
+        继续向右找回退锚点并覆盖到窗口尾部，不能只在 pending 候选处提前停扫。
+
+        末尾 bi82..84 尚不足以形成合法三笔新段，因此最后一个 segment 是 confirmed down77..81，
+        而不是额外未确认尾段；该窗口不再硬编码旧的 116 笔 / 1400 根规模。
         """
         csv_path = halt_fixture_csv("300124", "30m")
         bis = load_bis_from_csv(csv_path)
-        assert len(bis) >= 100
+        assert len(bis) >= 80
 
         practical = _identify_segments(
             bis,
@@ -1137,11 +1139,14 @@ class TestIdentifySegments:
         )
 
         covered_to = max(segment.end_bi_id for segment in practical)
-        assert len(practical) >= 15, f"practical 段数异常偏少：{len(practical)}"
-        assert covered_to >= 100, f"practical 在 bi {covered_to} 处过早停扫，丢弃了其后的全部笔"
+        assert len(practical) >= 10, f"practical 段数异常偏少：{len(practical)}"
+        assert covered_to >= 80, f"practical 在 bi {covered_to} 处过早停扫，丢弃了其后的全部笔"
 
-        # 未确认尾段仍应保留为最后一个（不回退既有「尾段可 pending」语义）。
-        assert practical[-1].is_confirmed is False
+        tail = practical[-1]
+        assert tail.direction.value == "down"
+        assert tail.start_bi_id == 77
+        assert tail.end_bi_id == 81
+        assert tail.is_confirmed is True
 
     def test_practical_segment_count_does_not_collapse_against_theory(self) -> None:
         """同一窗口在 practical / theory 下的段数不应出现量级差异（停扫缺陷的量级哨兵）。"""

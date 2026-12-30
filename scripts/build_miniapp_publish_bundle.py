@@ -1944,6 +1944,8 @@ def serialize_segment_record(segment: Any) -> dict[str, Any]:
         "theory_candidate_end_bi_id": segment.theory_candidate_end_bi_id,
         "start_ts": segment.start_ts.strftime("%Y-%m-%d %H:%M"),
         "end_ts": segment.end_ts.strftime("%Y-%m-%d %H:%M"),
+        "detected_ts": segment.detected_ts.strftime("%Y-%m-%d %H:%M") if segment.detected_ts else None,
+        "confirmed_ts": segment.confirmed_ts.strftime("%Y-%m-%d %H:%M") if segment.confirmed_ts else None,
         "theory_candidate_end_ts": segment.theory_candidate_end_ts.strftime("%Y-%m-%d %H:%M") if segment.theory_candidate_end_ts else None,
         "start_price": segment.start_price,
         "end_price": segment.end_price,
@@ -1974,6 +1976,10 @@ def serialize_segment_record(segment: Any) -> dict[str, Any]:
 
 def _normalize_segment_record(record: dict[str, Any]) -> dict[str, Any]:
     normalized = dict(record)
+    if "detected_ts" not in normalized:
+        normalized["detected_ts"] = None
+    if "confirmed_ts" not in normalized:
+        normalized["confirmed_ts"] = None
     if normalized.get("theory_candidate_end_bi_id") is None:
         normalized["theory_candidate_end_bi_id"] = normalized.get("end_bi_id")
     if normalized.get("theory_candidate_end_ts") is None:

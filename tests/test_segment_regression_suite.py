@@ -22,7 +22,7 @@ SCENARIOS = [
     {
         "name": "000591-1m",
         "csv_path": frozen_csv("000591", "1m"),
-        "expected_stop_reasons": {"feature_sequence_gap_fractal", "reverse_break", "same_direction_not_extending"},
+        "expected_stop_reasons": {"feature_sequence_gap_shortcut", "reverse_break", "same_direction_not_extending"},
         "min_segments": 3,
         "min_confirmed": 2,
         "min_preprocessing": 0,
@@ -38,7 +38,7 @@ SCENARIOS = [
     {
         "name": "00700-30m",
         "csv_path": frozen_csv("00700", "30m"),
-        "expected_stop_reasons": {"reverse_break", "feature_sequence_gap_fractal", "feature_sequence_fractal"},
+        "expected_stop_reasons": {"reverse_break", "feature_sequence_fractal"},
         "min_segments": 6,
         "min_confirmed": 5,
         "min_preprocessing": 0,
@@ -54,7 +54,7 @@ SCENARIOS = [
     {
         "name": "00700-5m",
         "csv_path": frozen_csv("00700", "5m"),
-        "expected_stop_reasons": {"feature_sequence_fractal", "feature_sequence_gap_fractal", "reverse_break"},
+        "expected_stop_reasons": {"feature_sequence_fractal", "feature_sequence_gap_shortcut", "reverse_break"},
         "min_segments": 8,
         "min_confirmed": 6,
         "min_preprocessing": 0,
@@ -78,7 +78,7 @@ SCENARIOS = [
     {
         "name": "03690-5m",
         "csv_path": frozen_csv("03690", "5m"),
-        "expected_stop_reasons": {"feature_sequence_fractal", "feature_sequence_gap_fractal", "reverse_break"},
+        "expected_stop_reasons": {"feature_sequence_fractal", "feature_sequence_gap_shortcut", "reverse_break"},
         "min_segments": 10,
         "min_confirmed": 10,
         "min_preprocessing": 0,
@@ -86,7 +86,7 @@ SCENARIOS = [
     {
         "name": "300124-1m",
         "csv_path": frozen_csv("300124", "1m"),
-        "expected_stop_reasons": {"feature_sequence_fractal", "feature_sequence_gap_fractal", "reverse_break"},
+        "expected_stop_reasons": {"feature_sequence_fractal", "feature_sequence_gap_shortcut", "reverse_break"},
         "min_segments": 15,
         "min_confirmed": 14,
         "min_preprocessing": 1,
@@ -255,10 +255,10 @@ def test_regression_suite_key_landmarks_do_not_collapse_to_single_overlong_segme
 def test_00700_5m_practical_keeps_mixed_stop_reasons_with_overlap_reuse_anchors() -> None:
     """00700 5m：锁住 overlap-reuse 边界（下一段在上一段 break 之前复用重叠区）。
 
-    冻结快照 00700_5m_20260731_to_20260911（见 tests/fixtures/real/）下 overlap-reuse 锚点位于：
-    段 9 `down 61-65 reverse_break break=68` 后段 10 `up 起点 66 = break-2`，
-    起点 66 < break 68：下一段在上一段 break 之前复用重叠区域，
-    对应 S3 重写/吸收/复用输出口径不得漂移。
+    新笔口径重钉后，冻结快照 00700_5m_20260731_to_20260911（见 tests/fixtures/real/）
+    下 overlap-reuse 锚点位于段 8 `down 40-42 reverse_break break=45` 后段 9
+    `up 起点 43 = break-2`：起点 43 < break 45，下一段在上一段 break 之前复用重叠区域，
+    对应 S3 重写/吸收/复用输出口径不得漂移；同时保留 mixed stop_reason 覆盖。
     """
     scenario = next(item for item in SCENARIOS if item["name"] == "00700-5m")
     csv_path = scenario["csv_path"]
@@ -267,28 +267,38 @@ def test_00700_5m_practical_keeps_mixed_stop_reasons_with_overlap_reuse_anchors(
 
     practical_segments = identify_segments_from_csv(csv_path, termination_mode="practical")
 
-    assert len(practical_segments) >= 11
+    assert len(practical_segments) >= 10
+    seg8 = practical_segments[8]
     seg9 = practical_segments[9]
-    seg10 = practical_segments[10]
 
-    # overlap-reuse: down 61-65 reverse_break break=68, next up 起点 66 在 break 之前
-    assert seg9.direction.value == "down"
-    assert seg9.start_bi_id == 61
-    assert seg9.end_bi_id == 65
-    assert seg9.break_bi_id == 68
+    # overlap-reuse: down 40-42 reverse_break break=45, next up 起点 43 在 break 之前
+    assert seg8.direction.value == "down"
+    assert seg8.start_bi_id == 40
+    assert seg8.end_bi_id == 42
+    assert seg8.break_bi_id == 45
+    assert seg8.stop_reason == "reverse_break"
+    assert seg9.direction.value == "up"
+    assert seg9.start_bi_id == 43
+    assert seg9.start_bi_id == seg8.break_bi_id - 2
+    assert seg9.end_bi_id == 45
     assert seg9.stop_reason == "reverse_break"
-    assert seg10.direction.value == "up"
-    assert seg10.start_bi_id == 66
-    assert seg10.start_bi_id == seg9.break_bi_id - 2
-    assert seg10.stop_reason == "reverse_break"
+
+    stop_reasons = {segment.stop_reason for segment in practical_segments}
+    assert {
+        "feature_sequence_fractal",
+        "feature_sequence_gap_shortcut",
+        "reverse_break",
+        "same_direction_not_extending",
+        "exhausted_confirmed_bis",
+    } <= stop_reasons
 
 
 def test_300124_5m_practical_keeps_mixed_stop_reasons_with_pending_middle_tail() -> None:
     """300124 5m：锁住混合 stop_reason 链与「历史中间段仍带 pending 停靠标签」。
 
-    冻结快照 300124_5m_20260716_to_20260911（见 tests/fixtures/real/）下中间 pending 段位于：
-    段 7 `up 44-56 same_direction_not_extending is_confirmed=False` 之后仍有
-    已确认段 8/9（down 59-61、up 62-76），锁住「中间 pending 段在后续段存在时
+    新笔口径重钉后，冻结快照 300124_5m_20260716_to_20260911（见 tests/fixtures/real/）
+    下中间 pending 段位于段 5 `up 30-36 same_direction_not_extending is_confirmed=False`，
+    其后仍有已确认段 6/7（down 39-51、up 52-56），锁住「中间 pending 段在后续段存在时
     必须留在交替链中、不能被裁掉」的口径（否则该窗口会塌缩出错误的段集合）。
     """
     scenario = next(item for item in SCENARIOS if item["name"] == "300124-5m")
@@ -300,15 +310,15 @@ def test_300124_5m_practical_keeps_mixed_stop_reasons_with_pending_middle_tail()
 
     assert len(practical_segments) >= 9
     expected_head = [
-        ("down", 1, 9, "feature_sequence_fractal", True),
-        ("up", 10, 12, "feature_sequence_gap_fractal", True),
-        ("down", 13, 15, "feature_sequence_fractal", True),
-        ("up", 16, 18, "feature_sequence_fractal", True),
-        ("down", 19, 23, "feature_sequence_fractal", True),
-        ("up", 24, 28, "reverse_break", True),
-        ("down", 29, 43, "reverse_break", True),
-        ("up", 44, 56, "same_direction_not_extending", False),
-        ("down", 59, 61, "feature_sequence_fractal", True),
+        ("down", 3, 5, "reverse_break", True),
+        ("up", 6, 8, "feature_sequence_gap_shortcut", True),
+        ("down", 9, 13, "reverse_break", True),
+        ("up", 14, 18, "reverse_break", True),
+        ("down", 19, 29, "reverse_break", True),
+        ("up", 30, 36, "same_direction_not_extending", False),
+        ("down", 39, 51, "reverse_break", True),
+        ("up", 52, 56, "reverse_break", True),
+        ("down", 57, 63, "feature_sequence_fractal", True),
     ]
     for segment, (direction, start, end, reason, confirmed) in zip(practical_segments, expected_head):
         assert segment.direction.value == direction

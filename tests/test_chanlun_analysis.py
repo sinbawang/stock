@@ -5579,6 +5579,23 @@ def test_segment_confirmed_ts_derives_from_break_bi_confirmation() -> None:
     assert _segment_confirmed_ts(seg, [anchor, break_bi]) == datetime(2026, 10, 20, 14, 32)
 
 
+def test_segment_confirmed_ts_prefers_segment_evidence_ts_over_break_bi() -> None:
+    """S06-C：段已带 confirmed_ts 时优先采用，覆盖第二特征序列等晚于破坏笔的证据。"""
+    anchor = _bi_with_confirm(
+        20, BiDirection.DOWN, high=51.0, low=50.0,
+        end_ts=datetime(2026, 10, 20, 14, 6), confirmed_ts=datetime(2026, 10, 20, 14, 15),
+    )
+    break_bi = _bi_with_confirm(
+        21, BiDirection.UP, high=52.0, low=50.5,
+        end_ts=datetime(2026, 10, 20, 14, 18), confirmed_ts=datetime(2026, 10, 20, 14, 32),
+    )
+    seg = _segment(2, BiDirection.DOWN, high=51.0, low=50.0, start_day=1, is_confirmed=True)
+    seg.break_bi_id = 21
+    seg.confirmed_ts = datetime(2026, 10, 20, 14, 50)
+
+    assert _segment_confirmed_ts(seg, [anchor, break_bi]) == datetime(2026, 10, 20, 14, 50)
+
+
 def test_segment_confirmed_ts_fallbacks_and_fail_closed() -> None:
     """破坏笔缺 confirmed_ts → 回退破坏笔 end_ts；无破坏笔 → 段 end_ts；未确认段 → None。"""
     break_bi = _bi_with_confirm(

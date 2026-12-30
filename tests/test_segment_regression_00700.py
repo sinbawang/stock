@@ -25,17 +25,22 @@ def test_00700_day_segments_keep_gap_and_tail_landmarks() -> None:
             segment.is_confirmed,
         )
         for segment in segments
-        if segment.stop_reason in {"feature_sequence_gap_fractal", "feature_sequence_gap_fractal_delayed_true"}
+        if segment.stop_reason
+        in {
+            "feature_sequence_gap_shortcut",
+            "feature_sequence_gap_fractal_delayed_true",
+        }
     ]
     assert gap_landmarks == [
-        ("up", 22, 24, "feature_sequence_gap_fractal", True),
-        ("up", 50, 54, "feature_sequence_gap_fractal_delayed_true", True),
+        ("up", 13, 15, "feature_sequence_gap_shortcut", True),
+        ("up", 39, 43, "feature_sequence_gap_fractal_delayed_true", True),
+        ("up", 59, 67, "feature_sequence_gap_shortcut", True),
     ]
 
-    assert any(segment.stop_reason in {"feature_sequence_gap_fractal", "reverse_break"} for segment in segments)
+    assert any(segment.stop_reason in {"feature_sequence_gap_shortcut", "reverse_break"} for segment in segments)
 
     tail = segments[-1]
     assert tail.direction.value == "up"
-    assert tail.stop_reason == "exhausted_confirmed_bis"
+    assert tail.stop_reason == "same_direction_not_extending"
     assert tail.is_confirmed is False
 

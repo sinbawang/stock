@@ -1,7 +1,5 @@
 from pathlib import Path
 
-import pytest
-
 from tests.real_fixture_support import frozen_csv
 from tests.segment_regression_support import assert_landmarks_equal, identify_segments_from_csv
 
@@ -26,17 +24,17 @@ def test_300124_day_segments_keep_current_landmarks() -> None:
     ]
 
     expected = [
-        ("down", 2, 12, "reverse_break", True),
-        ("up", 13, 15, "reverse_break", True),
-        ("down", 16, 22, "reverse_break", True),
-        ("up", 23, 25, "reverse_break", True),
-        ("down", 26, 32, "reverse_break", True),
-        ("up", 33, 35, "reverse_break", True),
-        ("down", 36, 54, "reverse_break", True),
-        ("up", 55, 57, "reverse_break", True),
-        ("down", 58, 64, "feature_sequence_fractal", True),
-        ("up", 65, 87, "reverse_break", True),
-        ("down", 88, 102, "same_direction_not_extending", False),
+        ("down", 0, 6, "reverse_break", True),
+        ("up", 7, 17, "feature_sequence_gap_fractal_delayed_true", True),
+        ("down", 18, 28, "reverse_break", True),
+        ("up", 29, 31, "feature_sequence_gap_shortcut", True),
+        ("down", 32, 40, "reverse_break", True),
+        ("up", 41, 43, "reverse_break", True),
+        ("down", 44, 52, "reverse_break", True),
+        ("up", 53, 71, "feature_sequence_gap_shortcut", True),
+        ("down", 72, 74, "reverse_break", True),
+        ("up", 75, 77, "feature_sequence_fractal", True),
+        ("down", 78, 90, "exhausted_confirmed_bis", False),
     ]
 
     assert_landmarks_equal(expected, landmarks)
@@ -58,27 +56,20 @@ def test_300124_30m_segments_keep_tail_state() -> None:
     ]
 
     expected = [
-        ("up", 0, 10, "feature_sequence_fractal", True, (1, 85)),
-        ("down", 11, 17, "same_direction_not_extending", False, (85, 138)),
-        ("up", 20, 22, "feature_sequence_fractal", True, (150, 182)),
-        ("down", 23, 31, "reverse_break", True, (182, 262)),
-        ("up", 32, 34, "reverse_break", True, (262, 278)),
-        ("down", 35, 37, "reverse_break", True, (278, 305)),
-        ("up", 38, 40, "feature_sequence_fractal", True, (305, 327)),
-        ("down", 41, 45, "reverse_break", True, (327, 364)),
-        ("up", 46, 50, "reverse_break", True, (364, 393)),
-        ("down", 51, 57, "reverse_break", True, (393, 438)),
-        ("up", 58, 64, "feature_sequence_fractal", True, (438, 496)),
-        ("down", 65, 67, "reverse_break", True, (496, 513)),
-        ("up", 68, 70, "reverse_break", True, (513, 533)),
-        ("down", 71, 77, "feature_sequence_fractal", True, (533, 610)),
-        ("up", 78, 80, "reverse_break", True, (610, 626)),
-        ("down", 81, 83, "reverse_break", True, (626, 660)),
-        ("up", 84, 86, "reverse_break", True, (660, 683)),
-        ("down", 87, 91, "reverse_break", True, (683, 745)),
-        ("up", 92, 96, "feature_sequence_gap_fractal", True, (745, 793)),
-        ("down", 97, 107, "reverse_break", True, (793, 882)),
-        ("up", 108, 113, "exhausted_confirmed_bis", False, (882, 911)),
+        ("up", 0, 6, "feature_sequence_fractal", True, (1, 85)),
+        ("down", 7, 11, "reverse_break", True, (85, 138)),
+        ("up", 12, 16, "feature_sequence_fractal", True, (138, 182)),
+        ("down", 17, 23, "reverse_break", True, (182, 262)),
+        ("up", 24, 26, "reverse_break", True, (262, 278)),
+        ("down", 27, 29, "reverse_break", True, (278, 305)),
+        ("up", 30, 36, "reverse_break", True, (305, 393)),
+        ("down", 37, 39, "reverse_break", True, (393, 427)),
+        ("up", 40, 50, "reverse_break", True, (427, 533)),
+        ("down", 51, 63, "feature_sequence_fractal", True, (533, 660)),
+        ("up", 64, 66, "reverse_break", True, (660, 683)),
+        ("down", 67, 69, "reverse_break", True, (683, 745)),
+        ("up", 70, 76, "feature_sequence_fractal", True, (745, 822)),
+        ("down", 77, 81, "reverse_break", True, (822, 882)),
     ]
 
     assert_landmarks_equal(expected, landmarks)
@@ -86,25 +77,34 @@ def test_300124_30m_segments_keep_tail_state() -> None:
     assert_landmarks_equal(expected, landmarks)
 
 
-def test_300124_5m_theory_chain_absorbs_failed_reversal_that_makes_new_extreme() -> None:
-    """78 课 A+B+C：反向未成段、后续同向笔创新高 → 旧段延续并吸收过渡笔。
+def test_300124_5m_theory_chain_keeps_contiguous_landmarks_and_71_anchor() -> None:
+    """新笔口径重钉后，300124 5m theory 链保持首尾相接、方向交替，并保留 71 课真实锚点。
 
-    bi44-up 段在 bi50（64.93）停驻后，bi51-down 起段方向未成立（bi53 未破 63.63），
-    随后 bi56-up 以 65.12 创新高 → 旧 up 段延续到 bi56，bi51..56 全部属于该段。
-    链尾必须继续首尾相接（下一段从 bi57 起），不能出现同向相邻段或孤立笔。
+    旧回归中的 `up bi44→56` A+B+C 合流锚点在当前新笔基线下已不存在（旧 bi50/56 的
+    价格与笔号均已改变）；A+B+C 合流语义由 `test_segment_rediscrimination_matrix.py`
+    的 S08 对照用例继续锁定。本用例改为锁定当前冻结窗口的 theory 链不变量及
+    down bi37→51 contained-third 确认锚点。
     """
     segments = identify_segments_from_csv(SAMPLE_5M_CSV, termination_mode="theory")
+
+    assert len(segments) >= 15
+    for previous, current in zip(segments, segments[1:]):
+        assert current.start_bi_id == previous.end_bi_id + 1
+        assert current.direction != previous.direction
+
     by_start = {segment.start_bi_id: segment for segment in segments}
+    contained = by_start[37]
+    assert contained.direction.value == "down"
+    assert contained.end_bi_id == 51
+    assert contained.break_bi_id == 52
+    assert contained.stop_reason == "first_bi_break_then_contained_third_breaks_end"
 
-    merged = by_start[44]
-    assert merged.direction.value == "up"
-    assert merged.end_bi_id == 56
-    assert merged.is_reclaimed is True
-    assert merged.high == pytest.approx(65.12)
-    # 合流必须覆盖待定过渡笔 bi51，不能只并两个同向段的 bi_ids 并集。
-    assert 51 in merged.bi_ids
+    following = by_start[52]
+    assert following.direction.value == "up"
+    assert following.start_bi_id == contained.end_bi_id + 1
+    assert following.end_bi_id == 56
 
-    next_segment = by_start[57]
-    assert next_segment.direction.value == "down"
-    assert next_segment.start_bi_id == merged.end_bi_id + 1
+    tail = segments[-1]
+    assert tail.is_confirmed is False
+    assert tail.stop_reason == "exhausted_confirmed_bis"
 

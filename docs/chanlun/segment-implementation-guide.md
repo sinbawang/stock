@@ -33,7 +33,7 @@ tests: tests/test_segment.py, tests/test_segment_regression_suite.py
 - 段内优先用反向特征序列的直接顶/底分型确认终结
 - **theory 缺口第二种情况（S06）**：`_second_feature_sequence_gap_break_detail()` 严格按 67/78 课构造第二特征序列，整段做包含处理后等待完整反向分型；只满足分型左侧条件或「同向第三笔先破第一笔终点」不再视为确认
 - **71 课第一笔破坏分支（S07）**：仅按「转折点第一笔已破坏前线段」前提单独检测，不扩大为所有缺口第二种情况的通用捷径
-- **practical 工程近似**：`_rediscriminate_gap_break_detail_shortcut()`（通过 `use_shortcut=True` 显式选择）保留 71 课「先破终点/先破起点」捷径；`feature_sequence_gap_fractal_delayed_true` 仅由该 practical 路径产出
+- **practical 工程近似**：`_rediscriminate_gap_break_detail_shortcut()`（通过 `use_shortcut=True` 显式选择）保留 71 课「先破终点/先破起点」捷径；产出 `feature_sequence_gap_shortcut`（即时）或 `feature_sequence_gap_fractal_delayed_true`（延迟），二者均为 `fallback_confirmed`，不复用 theory 的 `feature_sequence_gap_fractal`
 
 但仍不是 67、71 课的完整理论实现：
 
@@ -154,7 +154,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 ### 有缺口的第二种情况
 
 - **theory（S06/S10 严格路径）**：若反向特征序列分型的第一、第二元素之间存在缺口，不立刻终结旧线段；由 `_second_feature_sequence_gap_break_detail()` 从候选极值点开始构造反向走势的第二特征序列，整段严格做包含处理，等待完整反向分型后才确认旧线段在候选极值处终结（`feature_sequence_gap_fractal`）。先检查完整分型，再检查候选极值越界（81 课：右元素进入下一条线段并创出新高/新低不先撤销前段顶底）。若反向笔先突破候选极值且未形成完整分型，则候选失效、旧段延续。只满足分型左侧条件或同向第三笔先破第一笔终点都不足以确认。81 课三关系回归见 `test_lesson81_original_figure_three_point7_relations`。
-- **practical（71 课捷径近似）**：显式通过 `use_shortcut=True` 调用 `_rediscriminate_gap_break_detail_shortcut()`，按「后续同向第三笔先破第一笔终点 → 确认；后续反向笔先破第一笔起点 → 撤销候选」近似处理，可产出 `feature_sequence_gap_fractal` 或 `feature_sequence_gap_fractal_delayed_true`。该路径与 theory 严格第二特征序列流程分离，不能作为理论证明。
+- **practical（71 课捷径近似）**：显式通过 `use_shortcut=True` 调用 `_rediscriminate_gap_break_detail_shortcut()`，按「后续同向第三笔先破第一笔终点 → 确认；后续反向笔先破第一笔起点 → 撤销候选」近似处理，产出 `feature_sequence_gap_shortcut`（即时）或 `feature_sequence_gap_fractal_delayed_true`（经历弱同向未突破后延迟）；二者均归 `fallback_confirmed`。该路径与 theory 严格第二特征序列流程分离，不能作为理论证明，也不复用 theory 的 `feature_sequence_gap_fractal`。
 
 ### 第一笔破坏前线段（71 课特殊分支）
 
@@ -195,6 +195,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 如果线段已经满足起段条件，也出现了若干次正常推进，但最后还没有被有效反向破坏，当前实现会保留一个未确认尾段：
 
 - `is_confirmed=False`
+- `confirmed_ts=None`（不得给出确认时间）
 - 图上仍然会画出来
 - 这表示“当前最后一段还在进行中”
 
@@ -204,6 +205,10 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 
 当前 `segments.csv` 已经把线段最后一次判定时的几个关键痕迹导出来，方便人工核图：
 
+- `start_price` / `end_price`：真实转折端点；古怪线段中端点可能不是段内最高/最低（S11）
+- `high` / `low`：整段全部构成笔的实际最高/最低（`_build_segment()` 与 `_merge_segments_same_direction()` 均按完整窗口 `max(bi.high)/min(bi.low)` 计算）；下游 segment 级中枢必须使用该实际区间，不得改用端点区间
+- `detected_ts`：该段构成窗口内必要笔全部可识别的最晚时间，不低于 `end_ts`（S06-C）
+- `confirmed_ts`：已确认线段首次满足全部确认条件的可观测时间；`_extend_segment(..., evidence_indices=...)` 记录本次确认实际依赖的证据笔下标（包含第一特征序列右元素、缺口第二种情况第二特征序列右元素、71 课复杂情形后续扫描笔、延迟强推进笔等），`_resolve_segment_confirmed_ts()` 取 `[start_idx, confirmed_evidence_idx]` 内所有笔的 `confirmed_ts` 最大值（旧测试假笔缺 `confirmed_ts` 时回退 `detected_ts`/`end_ts`），并保证不早于 `end_ts`；未确认段为 `None`。`identify_segments(..., confirmation_floor_ts=...)` 可为结构重启等外部必要证据额外设置下界（如 `BiStructure.restart_detected_ts`）
 - `last_same_extreme`：当前线段最后一个同向推进笔所形成的最新极值
 - `last_reverse_extreme`：当前线段最近一次反向回撤笔留下的关键低点或关键高点
 - `break_bi_id`：让线段停下来的那一笔 ID；可能是确认破坏的反向笔，也可能是推进失败时对应的笔
@@ -214,8 +219,9 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 完整分类与消费口径见 [segment-stop-reason-contract.md](segment-stop-reason-contract.md)。
 
 - `feature_sequence_fractal`：反向特征序列已经形成可直接确认的顶/底分型，旧线段在该分型对应极值处终结
-- `feature_sequence_gap_fractal`：反向特征序列分型的第一二元素存在缺口，需等待其后的反向序列再长出分型，随后回头确认旧线段终结
-- `feature_sequence_gap_fractal_delayed_true`：缺口分型进入再分辨后，先经历至少一轮“弱同向未突破”，随后由更晚一轮同向强推进确认旧线段终结
+- `feature_sequence_gap_fractal`：theory 严格第二特征序列分型确认旧线段终结（不得由 practical 捷径产出）
+- `feature_sequence_gap_shortcut`：practical 71 课捷径按先破终点/先破起点近似确认旧线段终结（`fallback_confirmed`）
+- `feature_sequence_gap_fractal_delayed_true`：缺口分型进入再分辨后，先经历至少一轮“弱同向未突破”，随后由更晚一轮同向强推进确认旧线段终结（`fallback_confirmed`）
 - `first_bi_break_then_third_extends`：转折点第一笔破坏前线段，且第三笔破第一笔结束位置，前线段确认终结（71 课第一笔破坏特殊分支）
 - `first_bi_break_then_contained_third_breaks_end`：转折点第一笔破坏前线段，第三笔被第一笔包含，后续先破第一笔结束位置，前线段确认终结（71课复杂情形）
 - `reverse_break`：反向笔直接破坏最近关键低点或关键高点，前一线段立即确认终结
@@ -319,7 +325,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 - 段越长，分越高：`segment_len * 3`
 - 若首段已经被确认终结，额外加分：`+80`
 - 若终结原因属于较强确认类型，额外加分：`+40`
-- 对应状态码：`feature_sequence_fractal`、`feature_sequence_gap_fractal`、`feature_sequence_gap_fractal_delayed_true`、`first_bi_break_then_third_extends`、`reverse_break`（以及保留码 `reverse_break_after_gap`，当前不产出）
+- 对应状态码：`feature_sequence_fractal`、`feature_sequence_gap_fractal`、`feature_sequence_gap_shortcut`、`feature_sequence_gap_fractal_delayed_true`、`first_bi_break_then_third_extends`、`reverse_break`（以及保留码 `reverse_break_after_gap`，当前不产出）
 - 若终结或停驻原因偏弱，扣分：`-20`
 - 对应状态码：`unexpected_same_direction`、`same_direction_slot_not_filled`、`same_direction_not_extending`
 - 若只是因为确认笔用尽而停住，重扣：`-120`
@@ -556,8 +562,9 @@ A/B 最小验证命令：
 判决优先级（高 → 低）：
 
 1. **CONFIRMED**：立即按缺口分型终结，theory 为严格第二特征序列分型对应的
-   `feature_sequence_gap_fractal`；practical 捷径为 `feature_sequence_gap_fractal` 或
-   `feature_sequence_gap_fractal_delayed_true`。唯一例外是 practical 下的 DOWN 段弱缺口延迟：
+   `feature_sequence_gap_fractal`；practical 捷径为 `feature_sequence_gap_shortcut` 或
+   `feature_sequence_gap_fractal_delayed_true`（均为 `fallback_confirmed`，不复用 theory 码）。
+   唯一例外是 practical 下的 DOWN 段弱缺口延迟：
    当前同向笔未破 `last_same_extreme` 时暂缓确认，随后在 DOWN 分支由 `weak_down_rebound`
    （下一反向笔越过当前反向笔极值，`_reverse_confirms_gap_break`）按 `reverse_break` 兑现；
    该路径不要求 `allow_fallback_reverse_break`。UP 段没有对称的 `weak_up_rebound` 延迟，

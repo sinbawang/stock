@@ -7,6 +7,86 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：14 个线段既有失败用例分类重钉
+
+### 分类结论
+
+14 个失败均来自冻结 fixture 的回归基线未随上游 `27e1ec5`（新笔定义）及后续线段语义收紧重钉，不是 `segment.py` 算法回归：
+
+| 类别 | 用例 | 处理 |
+| --- | --- | --- |
+| 轻量锚点/阈值健康检查 | `test_segment.py::test_nested_deferred_then_invalidated_anchor_health[600900-5m]`、`test_practical_recovers_past_pending_segment_to_later_confirmed_anchor` | 更新 600900 5m 前 11 笔方向序列；把 300124 30m 加宽窗口从旧 116 笔/1400 根阈值重钉为当前 86 笔（85 confirmed）、practical 14 段覆盖至 bi81 的真实基线，去掉已不成立的未确认尾段断言。 |
+| 71 课真实锚点 | `test_segment_regression_000651.py::test_000651_1m_lesson71_first_bi_break_then_contained_third_confirms_segment`、`test_segment_regression_00728.py` s8/s9 两条 | 000651 1m 向上 contained-third 锚点重钉为 `up 3→11 break=12`；00728 day 重钉为 `up 12→26 break=27`（contained-third）与尾部 `up 60→64 break=65`（`first_bi_break_then_third_extends`）。 |
+| 全量 landmark 快照 | `test_segment_regression_00700.py`、`test_segment_regression_03690.py`（day/30m 三条）、`test_segment_regression_300124.py`（day/30m 两条） | 按当前新笔口径更新 gap landmarks、尾段状态、全量 `(direction, start_bi_id, end_bi_id, stop_reason, is_confirmed[, norm_bar_range])` 基线；03690 30m 额外锁 theory 缺口分型锚点 `down 57→71`。 |
+| 聚焦语义锚点 | `test_segment_regression_300124.py::test_300124_5m_theory_chain_...`、`test_segment_regression_suite.py`（00700 5m overlap-reuse、300124 5m 中间 pending） | 300124 5m theory 旧 `bi44→56` A+B+C 合流几何已随新笔基线消失，改为锁定当前 theory 链首尾相接/方向交替与 `down 37→51` contained-third 锚点（A+B+C 由 S08 合成矩阵继续覆盖）；00700 5m overlap-reuse 锚点重钉为 `down 40→42 break=45` → next `up 43`；300124 5m 中间 pending 锚点重钉为 `up 30→36` 后接 `down 39→51` / `up 52→56`。 |
+
+### 验证
+
+- `pytest` 线段测试族：285 passed / 0 failed。
+- `segment.py` 无算法改动；本次仅更新过期回归基线、断言结构性锚点与文档记录。
+
+## 2026-12-30 快照：S06-C 线段确认时间因果性
+
+### 现象
+
+线段此前只有 `end_ts`，`analysis._segment_confirmed_ts()` 只取 `break_bi_id` 对应笔的确认时间；缺口第二种情况的确认依赖第二特征序列完整分型右元素，该笔可能远晚于破坏笔/段尾，导致已确认段（及锚点段 `confirmed_at`）在回测中早于证据可观测时间。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/models.py` | `Segment` 新增 `detected_ts`、`confirmed_ts` 与 `extreme_ts` 别名（`extreme_ts == end_ts`）。 |
+| `src/chanlun/segment.py` | `_extend_segment(..., evidence_indices=...)` 追踪实际确认证据笔下标（第一特征序列右元素、缺口第二种情况第二特征序列右元素、71 课复杂情形后续扫描笔、延迟强推进笔等）；`_resolve_segment_confirmed_ts()` 取 `[start_idx, evidence_idx]` 内笔的 `confirmed_ts` 最大值（旧假笔回退 `detected_ts`/`end_ts`）；`_build_segment()` / `_merge_segments_same_direction()` 写入时间字段；`identify_segments(..., confirmation_floor_ts=...)` 支持结构重启等外部下界；未确认段 `confirmed_ts=None`。 |
+| `src/chanlun/analysis.py` | `_segment_confirmed_ts()` 优先返回 `Segment.confirmed_ts`，旧对象缺字段时保留破坏笔/段尾回退。 |
+| 导出链 | `export_structures_with_boxes.py` 与 `build_miniapp_publish_bundle.py` 输出 `detected_ts` / `confirmed_ts`。 |
+| 测试 | `test_s06c_segment_confirmed_ts_includes_second_feature_sequence_evidence`、`test_s06c_confirmation_floor_ts_blocks_early_segment_confirmation`、`test_segment_confirmed_ts_prefers_segment_evidence_ts_over_break_bi`、`test_export_segments_writes_expected_columns`；同步文档。 |
+
+### 闸门结果
+
+- `pytest tests/test_segment_rediscrimination_matrix.py tests/test_segment_lesson_boundary_fixtures.py tests/test_export_structures_with_boxes.py -q`：67 passed。
+- 线段测试族：271 passed / 14 failed；失败集合与既有基线一致，未新增回归。
+
+## 2026-12-30 快照：S12/S06-A 缺口捷径状态码与理论确认分离
+
+### 现象
+
+`segment-stop-reason-contract.md` 将 `feature_sequence_gap_fractal` 归入 `theory_confirmed`，但 practical 71 课捷径在未完成严格第二特征序列分型时也会产出该码，下游无法区分「严格理论确认」与「practical 捷径近似」。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | 新增 `feature_sequence_gap_shortcut`（`fallback_confirmed`）。`_evaluate_gap_candidate_state()` 在 `use_shortcut=True` 且即时确认时输出 `feature_sequence_gap_shortcut`；延迟确认仍输出 `feature_sequence_gap_fractal_delayed_true`；只有严格第二特征序列路径输出 `feature_sequence_gap_fractal`（`theory_confirmed`）。 |
+| `tests/test_segment_rediscrimination_matrix.py` | 新增 `test_s12_gap_shortcut_and_theory_gap_codes_are_separated`，锁定 shortcut 属 fallback 且不复用 theory 码；更新 R2 practical 预期与 stop_reason 分类桶。 |
+| 回归测试/文档 | 更新 practical 相关真实窗口预期（000591/00700/03690/300124 regression 与 regression suite），同步 `segment-stop-reason-contract.md`、`segment-spec.md`、`segment-implementation-guide.md`、`segment-mode-consumer-examples.md`、复核矩阵/任务/分析文档。 |
+
+### 闸门结果
+
+- `pytest tests/test_segment.py tests/test_segment_rediscrimination_matrix.py tests/test_segment_lesson_boundary_fixtures.py -q`：122 passed / 2 既有失败。
+- 线段测试族：264 passed / 14 failed；较此前基线 15 failed 减少 1 项（`00700-30m` 旧的 practical 缺口状态预期已按 S12 修正），未新增回归。
+
+## 2026-12-30 快照：S11 原始线段端点与实际区间契约
+
+### 核验结论
+
+第78课古怪线段允许段内实际最高/最低偏离真实转折端点。核心实现已正确区分：
+
+- `_build_segment()`（`segment.py:1252-1267`）与 `_merge_segments_same_direction()`（`segment.py:1418-1433`）保留 `start_price/end_price` 为真实转折端点，同时按完整构成笔窗口计算 `high=max(bi.high)`、`low=min(bi.low)`；
+- `identify_zhongshu(..., structure_level="segment")` 在 `zhongshu.py:191-192` 直接以 `item.low/item.high` 计算 `zs_low/zs_high`，`_overlaps_zone`、离开与 `peak_low/peak_high` 也全部使用整段实际区间；
+- 导出链已输出 `segment.high/low`，无需修改核心算法。
+
+### 修订
+
+| 位置 | 变更 |
+| --- | --- |
+| `docs/chanlun/segment-zhongshu-boundary.md` | 新增 §3.1 上游字段契约：区分 `start_price/end_price` 端点价、`high/low` 整段实际极值与端点区间；补 S11 反例：实际区间 `[65,110]` 与 `B=[102,120]`、`C=[95,115]` 重叠为 `[102,110]`，若误用端点区间 `[70,100]` 会误判无重叠。 |
+| `docs/chanlun/zhongshu-core-spec.md` / `segment-spec.md` / `segment-implementation-guide.md` | 同步说明 segment 级中枢必须使用整段实际区间，`start_price/end_price` 仅保留真实转折端点；导出字段语义明确。 |
+| `tests/test_zhongshu.py` | `_segment()` 支持显式 `start_price/end_price`；新增 `test_segment_level_zone_uses_actual_high_low_not_endpoint_range`，构造 core1 端点 `[70,100]` 而实际 `[65,110]`，断言中枢 `zs_low=102`、`zs_high=110`、`peak_low=65`、`peak_high=120`，并反证端点区间会误判无重叠。 |
+
+### 闸门结果
+
+- `pytest tests/test_zhongshu.py -q`：32 passed。
+
 ## 2026-12-30 快照：S02-B 弱同向笔后 71 课转折第一笔一致性回归
 
 ### 核验

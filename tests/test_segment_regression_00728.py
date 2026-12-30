@@ -2,15 +2,14 @@
 
 spec_id: SPEC.SEGMENT.CORE。
 
-锚点：71课复杂情形「第一笔破坏前线段 + 第三笔完全在第一笔范围内 →
-后续先破第一笔结束位置，前线段一定结束」。
+锚点：71课「第一笔破坏前线段 + 第三笔完全在第一笔范围内 → 后续先破第一笔结束位置，
+前线段一定结束」以及尾部的 71 课「第一笔破坏 + 第三笔破第一笔结束位置」分支。
 
-00728 day 尾部：
-- s8（down 61-65）转折第一笔 bi66 破坏前段（6.12 > 5.95），
-  第三笔 bi68 完全落在 bi66 [5.26, 6.12] 内，之后 bi70 先破 bi66 结束位置 6.12；
-- s9（up 66-70）同理，bi71 破坏前段、bi73 落在 bi71 内、bi77 先破 bi71 结束位置 5.22。
+新笔口径重钉后：
+- 中段 up bi12→26 仍是 contained-third 确认锚点（break=bi27）；
+- 尾部 up bi60→64 为 first_bi_break_then_third_extends（break=bi65），随后 down bi65→69。
 
-两者此前均被标成 `exhausted_confirmed_bis`（pending），按 71课原文应 theory-confirmed。
+旧 s8/s9（down 61-65、up 66-70）对应旧笔编号与旧几何，已不存在于当前冻结窗口。
 """
 
 from pathlib import Path
@@ -49,29 +48,31 @@ def _segment_by_start(segments, start_bi_id: int):
     return next(s for s in segments if s.start_bi_id == start_bi_id)
 
 
-def test_00728_day_s8_contained_third_confirms_down_segment() -> None:
-    """s8（down 61-65）：bi66 破坏前段、bi68 被 bi66 包含、bi70 先破 bi66 结束位置，
-    应 theory-confirmed，break=66。"""
+def test_00728_day_contained_third_confirms_up_segment() -> None:
+    """中段 up bi12→26：后续笔先破第一笔结束位置，按 71 课 contained-third 规则确认，break=bi27。"""
     segments = _segments_theory()
 
-    s8 = _segment_by_start(segments, 59)
-    assert s8.direction.value == "down"
-    assert s8.start_bi_id == 59
-    assert s8.end_bi_id == 63
-    assert s8.is_confirmed is True
-    assert s8.stop_reason == "first_bi_break_then_contained_third_breaks_end"
-    assert s8.break_bi_id == 64
+    segment = _segment_by_start(segments, 12)
+    assert segment.direction.value == "up"
+    assert segment.start_bi_id == 12
+    assert segment.end_bi_id == 26
+    assert segment.is_confirmed is True
+    assert segment.stop_reason == "first_bi_break_then_contained_third_breaks_end"
+    assert segment.break_bi_id == 27
 
 
-def test_00728_day_s9_contained_third_confirms_up_segment() -> None:
-    """s9（up 66-70）：bi71 破坏前段、bi73 被 bi71 包含、bi77 先破 bi71 结束位置，
-    应 theory-confirmed，break=71。"""
+def test_00728_day_tail_keeps_first_bi_third_extends_anchor() -> None:
+    """尾部 up bi60→64：第一笔破坏前段且第三笔破第一笔结束位置，break=bi65，随后 down 从 bi65 起。"""
     segments = _segments_theory()
 
-    s9 = _segment_by_start(segments, 64)
-    assert s9.direction.value == "up"
-    assert s9.start_bi_id == 64
-    assert s9.end_bi_id == 68
-    assert s9.is_confirmed is True
-    assert s9.stop_reason == "first_bi_break_then_contained_third_breaks_end"
-    assert s9.break_bi_id == 69
+    tail = _segment_by_start(segments, 60)
+    assert tail.direction.value == "up"
+    assert tail.start_bi_id == 60
+    assert tail.end_bi_id == 64
+    assert tail.is_confirmed is True
+    assert tail.stop_reason == "first_bi_break_then_third_extends"
+    assert tail.break_bi_id == 65
+
+    following = _segment_by_start(segments, 65)
+    assert following.direction.value == "down"
+    assert following.start_bi_id == tail.break_bi_id

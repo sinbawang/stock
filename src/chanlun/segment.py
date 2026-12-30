@@ -1,6 +1,7 @@
 """线段识别。"""
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -10,6 +11,7 @@ from .models import Bi, BiDirection, Segment, SegmentTailInterpretation
 STOP_REASON_LABELS = {
     "feature_sequence_fractal": "反向特征序列已形成无缺口分型，旧线段在该极值处终结",
     "feature_sequence_gap_fractal": "反向特征序列形成缺口分型，等待后续再分辨确认旧线段终结",
+    "feature_sequence_gap_shortcut": "practical 71课捷径：缺口分型后按先破终点/先破起点近似确认旧线段终结",
     "feature_sequence_gap_fractal_delayed_true": "practical 71课捷径：缺口分型经历至少一轮弱同向未突破后，由更晚一轮同向强推进确认终结",
     "first_bi_break_then_third_extends": "转折点第一笔破坏前线段，且第三笔破第一笔结束位置，前线段确认终结",
     "first_bi_break_then_contained_third_breaks_end": "转折点第一笔破坏前线段，第三笔被第一笔包含，后续先破第一笔结束位置，前线段确认终结",
@@ -36,6 +38,7 @@ class StopOutcomeCategory(str, Enum):
 STOP_REASON_CATEGORIES = {
     "feature_sequence_fractal": StopOutcomeCategory.THEORY_CONFIRMED,
     "feature_sequence_gap_fractal": StopOutcomeCategory.THEORY_CONFIRMED,
+    "feature_sequence_gap_shortcut": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "feature_sequence_gap_fractal_delayed_true": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "first_bi_break_then_third_extends": StopOutcomeCategory.THEORY_CONFIRMED,
     "first_bi_break_then_contained_third_breaks_end": StopOutcomeCategory.THEORY_CONFIRMED,
@@ -844,6 +847,8 @@ def _first_bi_break_with_contained_third_confirms(
     cursor: int,
     direction: BiDirection,
     last_reverse_extreme: float,
+    *,
+    evidence_indices: Optional[List[int]] = None,
 ) -> bool:
     """71课复杂情形：转折点第一笔破坏前线段，且第三笔完全在第一笔范围内。
 
@@ -879,6 +884,8 @@ def _first_bi_break_with_contained_third_confirms(
 
     # 从第二笔起扫描：看先破第一笔结束位置还是开始位置。
     for idx in range(cursor + 1, len(bis)):
+        if evidence_indices is not None:
+            evidence_indices.append(idx)
         bi = bis[idx]
         if first_bi.direction == BiDirection.UP:
             breaks_end = bi.high > first_bi_end
@@ -965,6 +972,7 @@ def _evaluate_gap_candidate_state(
     *,
     should_defer_after_local_gap_false: bool = False,
     use_shortcut: bool = False,
+    evidence_indices: Optional[List[int]] = None,
 ) -> tuple[GapCandidateState, bool, Optional[int], Optional[int], Optional[str]]:
     if gap_candidate_idx is None:
         return GapCandidateState.NONE, False, None, None, None
@@ -973,15 +981,17 @@ def _evaluate_gap_candidate_state(
         bis,
         gap_candidate_idx,
         use_shortcut=use_shortcut,
+        evidence_indices=evidence_indices,
     )
     if pending_gap_outcome is True:
         end_idx = gap_candidate_idx - 1
         break_idx = gap_candidate_idx
-        stop_reason = (
-            "feature_sequence_gap_fractal_delayed_true"
-            if is_delayed_true
-            else "feature_sequence_gap_fractal"
-        )
+        if is_delayed_true:
+            stop_reason = "feature_sequence_gap_fractal_delayed_true"
+        elif use_shortcut:
+            stop_reason = "feature_sequence_gap_shortcut"
+        else:
+            stop_reason = "feature_sequence_gap_fractal"
         return GapCandidateState.CONFIRMED, is_delayed_true, end_idx, break_idx, stop_reason
 
     if pending_gap_outcome is False:
@@ -1013,6 +1023,8 @@ def _evaluate_pending_gap_candidate(
 def _second_feature_sequence_gap_break_detail(
     bis: List[Bi],
     start_idx: int,
+    *,
+    evidence_indices: Optional[List[int]] = None,
 ) -> tuple[Optional[bool], bool]:
     """67/78 课严格再分辨：等待第二特征序列包含处理后的反向分型。
 
@@ -1034,6 +1046,8 @@ def _second_feature_sequence_gap_break_detail(
 
     feature_idx = start_idx + 1
     while feature_idx < len(bis):
+        if evidence_indices is not None:
+            evidence_indices.append(feature_idx)
         feature_bi = bis[feature_idx]
         if feature_bi.direction != feature_direction:
             return None, False
@@ -1089,6 +1103,8 @@ def _second_feature_sequence_gap_break_detail(
 def _rediscriminate_gap_break_detail_shortcut(
     bis: List[Bi],
     start_idx: int,
+    *,
+    evidence_indices: Optional[List[int]] = None,
 ) -> tuple[Optional[bool], bool]:
     """practical 工程近似：71 课同向第三笔先破第一笔终点，不等第二特征序列完整分型。"""
     if start_idx + 2 >= len(bis):
@@ -1101,6 +1117,8 @@ def _rediscriminate_gap_break_detail_shortcut(
     has_seen_weak_round = False
 
     while cursor < len(bis):
+        if evidence_indices is not None:
+            evidence_indices.append(cursor)
         reverse_bi = bis[cursor]
         if reverse_bi.direction == direction:
             return None, False
@@ -1111,6 +1129,8 @@ def _rediscriminate_gap_break_detail_shortcut(
         if cursor + 1 >= len(bis):
             return None, False
 
+        if evidence_indices is not None:
+            evidence_indices.append(cursor + 1)
         same_dir_bi = bis[cursor + 1]
         if same_dir_bi.direction != direction:
             return None, False
@@ -1129,14 +1149,23 @@ def _rediscriminate_gap_break_detail(
     start_idx: int,
     *,
     use_shortcut: bool = False,
+    evidence_indices: Optional[List[int]] = None,
 ) -> tuple[Optional[bool], bool]:
     """缺口分型后的再分辨细节。
 
     theory 使用 67/78 课第二特征序列严格分型；practical 可显式选择 71 课捷径工程近似。
     """
     if use_shortcut:
-        return _rediscriminate_gap_break_detail_shortcut(bis, start_idx)
-    return _second_feature_sequence_gap_break_detail(bis, start_idx)
+        return _rediscriminate_gap_break_detail_shortcut(
+            bis,
+            start_idx,
+            evidence_indices=evidence_indices,
+        )
+    return _second_feature_sequence_gap_break_detail(
+        bis,
+        start_idx,
+        evidence_indices=evidence_indices,
+    )
 
 
 def _segment_extremes(
@@ -1234,6 +1263,46 @@ def _resolve_theory_segment_extent(
     return end_idx
 
 
+def _bi_detected_ts(bi: Bi) -> datetime:
+    detected_ts = bi.detected_ts or bi.end_ts
+    return detected_ts if detected_ts >= bi.end_ts else bi.end_ts
+
+
+def _bi_confirmed_ts_floor(bi: Bi) -> datetime:
+    base_ts = _bi_detected_ts(bi)
+    confirmed_ts = bi.confirmed_ts
+    if confirmed_ts is not None and confirmed_ts >= base_ts:
+        return confirmed_ts
+    return base_ts
+
+
+def _segment_detected_ts(window: List[Bi]) -> Optional[datetime]:
+    if not window:
+        return None
+    return max(_bi_detected_ts(bi) for bi in window)
+
+
+def _resolve_segment_confirmed_ts(
+    bis: List[Bi],
+    start_idx: int,
+    evidence_idx: int,
+    *,
+    floor_ts: Optional[datetime] = None,
+    extra_ts: tuple[Optional[datetime], ...] = (),
+) -> Optional[datetime]:
+    if not bis:
+        return floor_ts
+    bounded_evidence_idx = min(max(start_idx, evidence_idx), len(bis) - 1)
+    timestamps = [
+        _bi_confirmed_ts_floor(bi)
+        for bi in bis[start_idx:bounded_evidence_idx + 1]
+    ]
+    timestamps.extend(ts for ts in extra_ts if ts is not None)
+    if floor_ts is not None:
+        timestamps.append(floor_ts)
+    return max(timestamps) if timestamps else None
+
+
 def _build_segment(
     segment_id: int,
     bis: List[Bi],
@@ -1245,6 +1314,8 @@ def _build_segment(
     last_reverse_extreme: float,
     break_bi_id: Optional[int],
     stop_reason: str,
+    confirmed_evidence_idx: Optional[int] = None,
+    confirmation_floor_ts: Optional[datetime] = None,
 ) -> Segment:
     window = bis[start_idx:end_idx + 1]
     start_bi = window[0]
@@ -1254,6 +1325,17 @@ def _build_segment(
     theory_candidate_idx = _resolve_theory_candidate_end_idx(bis, start_idx, end_idx)
     theory_candidate_end_bi = bis[theory_candidate_idx] if theory_candidate_idx is not None else end_bi
     theory_candidate_end_price = theory_candidate_end_bi.high if theory_candidate_end_bi.direction == BiDirection.UP else theory_candidate_end_bi.low
+    detected_ts = _segment_detected_ts(window)
+    confirmed_ts = (
+        _resolve_segment_confirmed_ts(
+            bis,
+            start_idx,
+            confirmed_evidence_idx if confirmed_evidence_idx is not None else end_idx,
+            floor_ts=confirmation_floor_ts,
+        )
+        if is_confirmed
+        else None
+    )
     return Segment(
         segment_id=segment_id,
         direction=start_bi.direction,
@@ -1268,6 +1350,8 @@ def _build_segment(
         norm_bar_range=(start_bi.norm_bar_range[0], end_bi.norm_bar_range[1]),
         bi_ids=[bi.bi_id for bi in window],
         is_confirmed=is_confirmed,
+        detected_ts=detected_ts,
+        confirmed_ts=confirmed_ts,
         theory_candidate_end_bi_id=theory_candidate_end_bi.bi_id,
         theory_candidate_end_ts=theory_candidate_end_bi.end_ts,
         theory_candidate_end_price=theory_candidate_end_price,
@@ -1420,6 +1504,34 @@ def _merge_segments_same_direction(
     theory_candidate_idx = _resolve_theory_candidate_end_idx(bis, start_idx, end_idx)
     theory_candidate_end_bi = bis[theory_candidate_idx] if theory_candidate_idx is not None else end_bi
     theory_candidate_end_price = theory_candidate_end_bi.high if theory_candidate_end_bi.direction == BiDirection.UP else theory_candidate_end_bi.low
+    detected_ts = _segment_detected_ts(window)
+    if detected_ts is not None:
+        detected_ts = max(
+            [
+                detected_ts,
+                *[
+                    ts
+                    for ts in (
+                        getattr(previous, "detected_ts", None),
+                        getattr(current, "detected_ts", None),
+                    )
+                    if ts is not None
+                ],
+            ]
+        )
+    confirmed_ts = (
+        _resolve_segment_confirmed_ts(
+            bis,
+            start_idx,
+            end_idx,
+            extra_ts=(
+                getattr(previous, "confirmed_ts", None),
+                getattr(current, "confirmed_ts", None),
+            ),
+        )
+        if current.is_confirmed
+        else None
+    )
     return Segment(
         segment_id=previous.segment_id,
         direction=previous.direction,
@@ -1434,6 +1546,8 @@ def _merge_segments_same_direction(
         norm_bar_range=(previous.norm_bar_range[0], current.norm_bar_range[1]),
         bi_ids=merged_ids,
         is_confirmed=current.is_confirmed,
+        detected_ts=detected_ts,
+        confirmed_ts=confirmed_ts,
         theory_candidate_end_bi_id=theory_candidate_end_bi.bi_id,
         theory_candidate_end_ts=theory_candidate_end_bi.end_ts,
         theory_candidate_end_price=theory_candidate_end_price,
@@ -1528,6 +1642,7 @@ def _extend_segment(
     enable_same_direction_fallback: bool = True,
     strict_second_feature_sequence: Optional[bool] = None,
     allow_weak_reextension: bool = True,
+    evidence_indices: Optional[List[int]] = None,
 ) -> Optional[Tuple[int, bool, Optional[int], str, Optional[int]]]:
     if start_idx + 2 >= len(bis):
         return None
@@ -1541,6 +1656,7 @@ def _extend_segment(
     initial = bis[start_idx:start_idx + 3]
     break_idx: Optional[int] = None
     is_confirmed = False
+    confirmation_evidence_idx: Optional[int] = None
 
     initial_forms = _forms_initial_segment(initial, strict_segment_rules=strict_segment_rules)
     established_idx: Optional[int] = None
@@ -1628,19 +1744,26 @@ def _extend_segment(
             # S02：弱同向笔被跳过后，保留此前已记录的候选段尾，不能回退到 cursor - 1。
             break_idx = cursor
             is_confirmed = True
+            confirmation_evidence_idx = cursor + 2
             break_bi_id = reverse_bi.bi_id
             stop_reason = "first_bi_break_then_third_extends"
             break
+        contained_third_evidence: List[int] = []
         if (
             not enable_fallback_reverse_break
             and _first_bi_break_with_contained_third_confirms(
-                bis, cursor, direction, last_reverse_extreme
+                bis,
+                cursor,
+                direction,
+                last_reverse_extreme,
+                evidence_indices=contained_third_evidence,
             )
         ):
             # 71课复杂情形：第一笔破坏前线段，第三笔被第一笔包含，
             # 后续先破第一笔结束位置 → 前线段一定结束。
             break_idx = cursor
             is_confirmed = True
+            confirmation_evidence_idx = max([cursor + 2, *contained_third_evidence])
             break_bi_id = reverse_bi.bi_id
             stop_reason = "first_bi_break_then_contained_third_breaks_end"
             break
@@ -1678,6 +1801,7 @@ def _extend_segment(
                 if feature_break is not None:
                     end_idx, break_idx, stop_reason = feature_break
                     is_confirmed = True
+                    confirmation_evidence_idx = max(reverse_indices)
                     break_bi_id = bis[break_idx].bi_id
                     break
 
@@ -1690,6 +1814,7 @@ def _extend_segment(
             ):
                 break_idx = cursor
                 is_confirmed = True
+                confirmation_evidence_idx = cursor
                 break_bi_id = reverse_bi.bi_id
                 stop_reason = "reverse_break"
                 break
@@ -1722,12 +1847,14 @@ def _extend_segment(
                     and evaluated_gap_break_idx == cursor
                     and cursor + 4 < len(bis)
                 )
+                gap_evidence: List[int] = []
                 gap_state, is_delayed_true, resolved_end_idx, resolved_break_idx, resolved_stop_reason = (
                     _evaluate_gap_candidate_state(
                         bis,
                         pending_gap_break_idx,
                         should_defer_after_local_gap_false=should_defer_after_local_gap_false,
                         use_shortcut=not strict_second_feature_sequence,
+                        evidence_indices=gap_evidence,
                     )
                 )
                 if gap_state == GapCandidateState.CONFIRMED:
@@ -1745,6 +1872,9 @@ def _extend_segment(
                         end_idx = resolved_end_idx
                         break_idx = resolved_break_idx
                         is_confirmed = True
+                        confirmation_evidence_idx = max(
+                            [pending_gap_break_idx, *gap_evidence]
+                        )
                         break_bi_id = bis[break_idx].bi_id
                         stop_reason = resolved_stop_reason
                         break
@@ -1789,6 +1919,9 @@ def _extend_segment(
                     ):
                         break_idx = cursor
                         is_confirmed = True
+                        confirmation_evidence_idx = max(
+                            [cursor, *gap_evidence]
+                        )
                         break_bi_id = reverse_bi.bi_id
                         stop_reason = "reverse_break"
                         break
@@ -1829,6 +1962,7 @@ def _extend_segment(
             elif enable_fallback_reverse_break and allow_fallback_reverse_break:
                 break_idx = cursor
                 is_confirmed = True
+                confirmation_evidence_idx = cursor
                 break_bi_id = reverse_bi.bi_id
                 stop_reason = "reverse_break"
                 break
@@ -1841,6 +1975,7 @@ def _extend_segment(
             if feature_break is not None:
                 end_idx, break_idx, stop_reason = feature_break
                 is_confirmed = True
+                confirmation_evidence_idx = max(reverse_indices)
                 break_bi_id = bis[break_idx].bi_id
                 break
 
@@ -1853,6 +1988,7 @@ def _extend_segment(
         ):
             break_idx = cursor
             is_confirmed = True
+            confirmation_evidence_idx = cursor
             break_bi_id = reverse_bi.bi_id
             stop_reason = "reverse_break"
             break
@@ -1869,6 +2005,7 @@ def _extend_segment(
                     if candidate_feature_break is not None:
                         end_idx, break_idx, stop_reason = candidate_feature_break
                         is_confirmed = True
+                        confirmation_evidence_idx = max(reverse_indices + [cursor + 2])
                         break_bi_id = bis[break_idx].bi_id
                         break
                     if not gap_false_locked:
@@ -1888,12 +2025,14 @@ def _extend_segment(
                             gap_candidate_idx,
                         )
                         if pending_gap_break_idx is not None:
+                            gap_evidence = []
                             gap_state, is_delayed_true, resolved_end_idx, resolved_break_idx, resolved_stop_reason = (
                                 _evaluate_gap_candidate_state(
                                     bis,
                                     pending_gap_break_idx,
                                     should_defer_after_local_gap_false=False,
                                     use_shortcut=not strict_second_feature_sequence,
+                                    evidence_indices=gap_evidence,
                                 )
                             )
                             if gap_state == GapCandidateState.CONFIRMED:
@@ -1901,6 +2040,9 @@ def _extend_segment(
                                 end_idx = resolved_end_idx
                                 break_idx = resolved_break_idx
                                 is_confirmed = True
+                                confirmation_evidence_idx = max(
+                                    [pending_gap_break_idx, *gap_evidence]
+                                )
                                 break_bi_id = bis[break_idx].bi_id
                                 stop_reason = resolved_stop_reason
                                 break
@@ -1944,6 +2086,9 @@ def _extend_segment(
                                 ):
                                     break_idx = cursor
                                     is_confirmed = True
+                                    confirmation_evidence_idx = max(
+                                        [cursor, *gap_evidence]
+                                    )
                                     break_bi_id = reverse_bi.bi_id
                                     stop_reason = "reverse_break"
                                     break
@@ -1958,6 +2103,7 @@ def _extend_segment(
                     ):
                         break_idx = cursor
                         is_confirmed = True
+                        confirmation_evidence_idx = cursor + 2
                         break_bi_id = next_reverse_bi.bi_id
                         stop_reason = "reverse_break"
                         break
@@ -2000,6 +2146,7 @@ def _extend_segment(
                         if candidate_feature_break is not None:
                             end_idx, break_idx, stop_reason = candidate_feature_break
                             is_confirmed = True
+                            confirmation_evidence_idx = max(reverse_indices + [cursor + 2])
                             break_bi_id = bis[break_idx].bi_id
                             break
                     if not gap_false_locked:
@@ -2019,12 +2166,14 @@ def _extend_segment(
                             gap_candidate_idx,
                         )
                         if pending_gap_break_idx is not None:
+                            gap_evidence = []
                             gap_state, is_delayed_true, resolved_end_idx, resolved_break_idx, resolved_stop_reason = (
                                 _evaluate_gap_candidate_state(
                                     bis,
                                     pending_gap_break_idx,
                                     should_defer_after_local_gap_false=False,
                                     use_shortcut=not strict_second_feature_sequence,
+                                    evidence_indices=gap_evidence,
                                 )
                             )
                             if gap_state == GapCandidateState.CONFIRMED:
@@ -2040,6 +2189,9 @@ def _extend_segment(
                                     end_idx = resolved_end_idx
                                     break_idx = resolved_break_idx
                                     is_confirmed = True
+                                    confirmation_evidence_idx = max(
+                                        [pending_gap_break_idx, *gap_evidence]
+                                    )
                                     break_bi_id = bis[break_idx].bi_id
                                     stop_reason = resolved_stop_reason
                                     break
@@ -2083,6 +2235,9 @@ def _extend_segment(
                                 ):
                                     break_idx = cursor
                                     is_confirmed = True
+                                    confirmation_evidence_idx = max(
+                                        [cursor, *gap_evidence]
+                                    )
                                     break_bi_id = reverse_bi.bi_id
                                     stop_reason = "reverse_break"
                                     break
@@ -2116,6 +2271,7 @@ def _extend_segment(
                             end_idx = cursor + 1
                             break_idx = cursor + 2
                         is_confirmed = True
+                        confirmation_evidence_idx = max(cursor + 2, break_idx or cursor)
                         break_bi_id = next_reverse_bi.bi_id
                         stop_reason = "reverse_break"
                         break
@@ -2149,6 +2305,17 @@ def _extend_segment(
         break_bi_id = None
         stop_reason = "exhausted_confirmed_bis"
 
+    if evidence_indices is not None:
+        if is_confirmed:
+            evidence_indices.append(
+                max(
+                    end_idx,
+                    break_idx if break_idx is not None else -1,
+                    confirmation_evidence_idx if confirmation_evidence_idx is not None else -1,
+                )
+            )
+        else:
+            evidence_indices.append(end_idx)
     return end_idx, is_confirmed, break_idx, stop_reason, break_bi_id
 
 
@@ -2159,6 +2326,7 @@ def identify_segments(
     bootstrap_skip_confirmed_bis: int = 0,
     strict_segment_rules: bool = DEFAULT_STRICT_SEGMENT_RULES,
     termination_mode: str = DEFAULT_SEGMENT_TERMINATION_MODE,
+    confirmation_floor_ts: Optional[datetime] = None,
 ) -> List[Segment]:
     """
     识别线段。
@@ -2184,6 +2352,9 @@ def identify_segments(
         - 这里记录的是函数级默认值；当前部分调用方会按周期覆写该参数
         - 例如当前报表/发布链路会对 1m 显式改用 first_valid_seed，以减少首段锚点右移
         - prefer_earlier_start 的评分逻辑属于工程启发式，不应视为严格理论公式
+
+    `confirmation_floor_ts` 是可选的外部确认时间下界（例如 `BiStructure.restart_detected_ts`
+    等结构重启/必要前提首次可用时间）；已确认线段的 `confirmed_ts` 不会早于该时刻。
     """
     _validate_bootstrap_config(bootstrap_mode, bootstrap_skip_confirmed_bis)
     _validate_termination_mode(termination_mode)
@@ -2231,6 +2402,7 @@ def identify_segments(
     anchor_idx: Optional[int] = None
     while index <= len(bis) - 3:
         current_enable_gap_false_defer = enable_gap_false_defer and not segments
+        evidence_indices: List[int] = []
         result = _extend_segment(
             bis,
             index,
@@ -2242,6 +2414,7 @@ def identify_segments(
             enable_same_direction_fallback=enable_same_direction_fallback,
             strict_second_feature_sequence=not practical_mode,
             allow_weak_reextension=True,
+            evidence_indices=evidence_indices,
         )
         if result is None:
             index += 1
@@ -2264,6 +2437,10 @@ def identify_segments(
             last_reverse_extreme=last_reverse_extreme,
             break_bi_id=break_bi_id,
             stop_reason=stop_reason,
+            confirmed_evidence_idx=max(
+                [effective_end_idx, *evidence_indices]
+            ) if evidence_indices else effective_end_idx,
+            confirmation_floor_ts=confirmation_floor_ts,
         )
 
         if not segments:

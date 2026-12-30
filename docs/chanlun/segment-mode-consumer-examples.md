@@ -91,7 +91,9 @@ python -m pytest -q tests/test_segment_lesson_boundary_fixtures.py
 | stop_reason | theory 消费结果 | practical 消费结果 | 说明 |
 | --- | --- | --- | --- |
 | `feature_sequence_fractal` | terminal（theory_confirmed） | terminal（theory_confirmed） | 理论主路径确认 |
-| `feature_sequence_gap_fractal_delayed_true` | terminal（theory_confirmed） | terminal（theory_confirmed） | 缺口分型延迟确认 |
+| `feature_sequence_gap_fractal` | terminal（theory_confirmed） | 不出现（practical 走捷径专用码） | 仅严格第二特征序列分型确认 |
+| `feature_sequence_gap_shortcut` | 不出现（仅 practical 捷径） | terminal（fallback_confirmed） | 71 课捷径即时确认，不得当作理论确认 |
+| `feature_sequence_gap_fractal_delayed_true` | 不出现（仅 practical 捷径） | terminal（fallback_confirmed） | 缺口分型延迟确认，属工程近似 |
 | `first_bi_break_then_third_extends` | terminal（theory_confirmed） | 不出现（practical 走 `reverse_break` 兜底） | 71课第一笔破坏前线段，theory 确认 |
 | `reverse_break` | pending（theory-mode-pending） | terminal（fallback_confirmed） | 实盘兜底确认，theory 不直接终结 |
 | `same_direction_not_extending` | pending | pending | 同向推进不足，保持待确认 |

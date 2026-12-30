@@ -31,6 +31,7 @@ tests: tests/test_segment_rediscrimination_matrix.py, tests/test_segment.py
 - `first_bi_break_then_contained_third_breaks_end`
 
 2. `fallback_confirmed`
+- `feature_sequence_gap_shortcut`（仅 practical 71 课捷径近似产出，非严格第二特征序列分型确认）
 - `feature_sequence_gap_fractal_delayed_true`（仅 practical 71 课捷径近似产出，非严格 theory 分型确认）
 - `reverse_break`
 - `reverse_break_after_gap`（保留码，当前实现不产出，见“保留码说明”）
@@ -45,9 +46,18 @@ tests: tests/test_segment_rediscrimination_matrix.py, tests/test_segment.py
 4. `unknown`
 - 空集合（仅用于未知码或空值兜底）
 
-> 分类边界（S06/S07）：`feature_sequence_gap_fractal` 在 theory 只表示第二特征序列严格包含处理后出现完整反向分型；`feature_sequence_gap_fractal_delayed_true` 只由 practical 的 71 课捷径近似产出，因此归入 `fallback_confirmed`，不得当作严格理论确认消费。
+> 分类边界（S06/S07/S12）：`feature_sequence_gap_fractal` **只用于 theory 严格第二特征序列完整分型确认**；practical 的 71 课捷径即使按「先破终点/先破起点」确认，也不得复用该 theory 状态码，而是产出 `feature_sequence_gap_shortcut`（即时捷径）或 `feature_sequence_gap_fractal_delayed_true`（弱同向轮次后的延迟捷径），二者均归入 `fallback_confirmed`，不得当作严格理论确认消费。
 >
 > 分类边界（S02）：`same_direction_not_extending` 属于 practical 弱同向停扫近似；theory 遇到同向笔未创新高/新低只保持候选极值并继续扫描，不把弱同向笔作为独立停扫条件。
+
+## 字段时间契约（S06-C）
+
+- `stop_reason` 属于 `theory_confirmed` / `fallback_confirmed` 的已确认线段必须提供
+  `confirmed_ts >= max(所有必要证据笔.confirmed_ts)`，不能只取 `break_bi_id` 对应笔的时间；
+  缺口第二种情况须覆盖第二特征序列完整分型右元素，71 课复杂情形须覆盖后续扫描得出结果的笔。
+- `stop_reason` 属于 `pending` 的未确认线段 `confirmed_ts=None`；`end_ts` 只是极值时间，
+  下游回测不得提前当作确认时间使用。
+- 结构重启等外部前提可通过 `identify_segments(confirmation_floor_ts=...)` 约束确认下界。
 
 ## 保留码说明
 

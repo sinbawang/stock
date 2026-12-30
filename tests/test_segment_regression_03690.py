@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from tests.real_fixture_support import frozen_csv
-from tests.segment_regression_support import assert_landmarks_equal, identify_segments_from_csv
+from tests.segment_regression_support import identify_segments_from_csv
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,9 +24,10 @@ def test_03690_day_segments_keep_current_landmarks() -> None:
     ]
 
     assert landmarks
-    assert landmarks[0][:4] == ("down", 1, 5, "feature_sequence_fractal")
+    assert landmarks[0] == ("down", 1, 3, "reverse_break", True)
+    assert ("up", 4, 8, "feature_sequence_fractal", True) in landmarks
     assert any(reason == "reverse_break" for _, _, _, reason, _ in landmarks)
-    assert landmarks[-1] == ("down", 103, 111, "reverse_break", True)
+    assert landmarks[-1] == ("down", 67, 72, "transition_pending", False)
 
 
 def test_03690_30m_segments_keep_gap_landmarks_and_tail() -> None:
@@ -45,32 +46,39 @@ def test_03690_30m_segments_keep_gap_landmarks_and_tail() -> None:
     ]
 
     assert landmarks == [
-        ("down", 0, 4, "reverse_break", True, (5, 37)),
-        ("up", 5, 7, "reverse_break", True, (37, 54)),
-        ("down", 8, 18, "reverse_break", True, (54, 108)),
-        ("up", 19, 21, "feature_sequence_fractal", True, (108, 129)),
-        ("down", 22, 24, "reverse_break", True, (129, 149)),
-        ("up", 25, 31, "reverse_break", True, (149, 187)),
-        ("down", 32, 54, "reverse_break", True, (187, 404)),
-        ("up", 55, 77, "feature_sequence_fractal", True, (404, 575)),
-        ("down", 78, 94, "feature_sequence_fractal", True, (575, 714)),
-        ("up", 95, 97, "feature_sequence_gap_fractal", True, (714, 738)),
-        ("down", 98, 100, "exhausted_confirmed_bis", False, (738, 763)),
+        ("up", 0, 4, "reverse_break", True, (30, 54)),
+        ("down", 5, 11, "reverse_break", True, (54, 97)),
+        ("up", 12, 14, "feature_sequence_fractal", True, (97, 129)),
+        ("down", 15, 17, "reverse_break", True, (129, 149)),
+        ("up", 18, 22, "reverse_break", True, (149, 187)),
+        ("down", 23, 37, "reverse_break", True, (187, 390)),
+        ("up", 38, 56, "feature_sequence_fractal", True, (390, 575)),
+        ("down", 57, 71, "reverse_break", True, (575, 714)),
+        ("up", 72, 74, "feature_sequence_fractal", True, (714, 738)),
+        ("down", 75, 77, "exhausted_confirmed_bis", False, (738, 763)),
     ]
+
+    theory = identify_segments_from_csv(SAMPLE_30M_CSV, termination_mode="theory")
+    gap_landmarks = [
+        (segment.direction.value, segment.start_bi_id, segment.end_bi_id, segment.stop_reason)
+        for segment in theory
+        if segment.stop_reason == "feature_sequence_gap_fractal"
+    ]
+    assert gap_landmarks == [("down", 57, 71, "feature_sequence_gap_fractal")]
 
 
 def test_03690_30m_long_up_segment_keeps_current_restart_anchor() -> None:
     segments = identify_segments_from_csv(SAMPLE_30M_CSV)
 
-    assert len(segments) >= 9
-    long_up = segments[7]
-    following = segments[8]
+    assert len(segments) >= 8
+    long_up = segments[6]
+    following = segments[7]
 
     assert long_up.direction.value == "up"
-    assert long_up.end_bi_id == 77
-    assert long_up.break_bi_id == 78
+    assert long_up.end_bi_id == 56
+    assert long_up.break_bi_id == 57
     assert long_up.stop_reason == "feature_sequence_fractal"
     assert following.direction.value == "down"
     assert following.start_bi_id == long_up.break_bi_id
-    assert following.start_bi_id == 78
+    assert following.start_bi_id == 57
 

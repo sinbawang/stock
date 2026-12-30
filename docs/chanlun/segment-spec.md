@@ -145,7 +145,7 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 
 > **81 课原图对照（S10，仅限原文对应图形）**：0~9 点逐笔图中比较相邻高点 5 与 7：`5=7` 或 `5<7` → 1 段；`5>7` → 3 段。三组结论属于第二种情况，必须考虑第二特征序列及其包含处理；其中第二特征序列最后元素可以已进入后续反向线段并越过前候选极值，必须先完成分型判定再判断候选是否失效。该结论只针对原文对应图形，不得脱离图形推广为一般公式。回归见 `test_lesson81_original_figure_three_point7_relations`。
 
-> `feature_sequence_gap_fractal_delayed_true` 的「弱同向轮次后延迟确认」属于 practical 工程扩展，非原文定义；theory 不应产出该码。
+> `feature_sequence_gap_shortcut`（practical 即时捷径）与 `feature_sequence_gap_fractal_delayed_true`（弱同向轮次后延迟确认）属于 practical 工程扩展，非原文定义，均归 `fallback_confirmed`；theory 不应产出这两码，practical 捷径也不得复用 theory 的 `feature_sequence_gap_fractal`。
 
 ### 5.3 反向笔破坏关键点（practical 工程兜底，非理论终结）
 
@@ -222,6 +222,23 @@ practical 模式下发生有效破坏时，前一线段标记 `is_confirmed=True
   方向-起止价矛盾的段视为伪段。`test_segment_chain_integrity.py` 的全窗口 theory 链闸门自
   2026-12-20 起直接拦截该情况。
 
+### 6.2 确认时间因果性（S06-C）
+
+- 线段的 `end_ts`（别名 `extreme_ts`）只表示转折端点极值实际发生时间，**不得**当作该段在当时
+  已经被确认、可供确认态信号或回测使用的时间。
+- 已确认线段必须输出 `confirmed_ts`，且满足：
+  `confirmed_ts >= max(所有必要证据笔的 confirmed_ts)`。
+  必要证据笔至少包括构成该段窗口的全部笔与破坏笔/确认笔；缺口第二种情况还必须包括使第二特征
+  序列形成完整反向分型的右元素笔；71 课复杂情形向后扫描得出结果的那一笔、延迟确认时的更晚
+  强推进笔等同样必须纳入。
+- 示例：候选线段极值为 10:00，第二特征序列右元素在 10:45 形成、对应笔直到 10:50 才确认，
+  则必须有 `end_ts = 10:00` 且 `confirmed_ts >= 10:50`。
+- 未确认尾段 `confirmed_ts = None`。`detected_ts` 表示该段构成窗口内必要笔全部可被识别的
+  最晚时间；时间不变量为 `extreme_ts <= detected_ts <= confirmed_ts`。
+- 若线段依赖结构重启等外部必要前提，其确认时间还必须不早于重启边界/前提首次可观测时间
+  （如 `BiStructure.restart_detected_ts`）。回放与回测不得在 `confirmed_ts` 之前把该段当作
+  已确认线段使用。
+
 ## 7. theory / practical 双模式
 
 - **theory**：只认原文可严格确认的终结：
@@ -229,7 +246,7 @@ practical 模式下发生有效破坏时，前一线段标记 `is_confirmed=True
   - `feature_sequence_gap_fractal`（第二种情况：第二特征序列严格包含处理后出现反向分型）；
   - `first_bi_break_then_third_extends` / `first_bi_break_then_contained_third_breaks_end`（71 课第一笔破坏前线段特殊分支）。
   不把 `reverse_break` 等 fallback 反向破坏当确认，也不使用 71 课捷径冒充缺口第二种情况。
-- **practical**：允许消费 fallback 确认（当前实际产出为 `reverse_break`；`reverse_break_after_gap` 为保留码，当前不产出），并在缺口第二种情况保留 71 课「先破终点/先破起点」捷径的工程近似（可产出 `feature_sequence_gap_fractal_delayed_true`）。该近似与 theory 严格流程分离，不能反向覆盖 theory 口径。
+- **practical**：允许消费 fallback 确认（当前实际产出为 `reverse_break`；`reverse_break_after_gap` 为保留码，当前不产出），并在缺口第二种情况保留 71 课「先破终点/先破起点」捷径的工程近似（可产出 `feature_sequence_gap_shortcut` 或 `feature_sequence_gap_fractal_delayed_true`，均属 `fallback_confirmed`）。该近似与 theory 严格流程分离，不能反向覆盖 theory 口径，也不能复用 `feature_sequence_gap_fractal`。
 
 消费语义与状态码分类见 [segment-stop-reason-contract.md](segment-stop-reason-contract.md)。
 
@@ -237,6 +254,7 @@ practical 模式下发生有效破坏时，前一线段标记 `is_confirmed=True
 
 - 上游：以 [base-structure-spec.md](base-structure-spec.md) 的已确认笔为输入。
 - 下游：segment 级标准中枢（[zhongshu-core-spec.md](zhongshu-core-spec.md)）、走势类型、买卖点绑定。
+- **原始端点与标准化区间（S11）**：线段划分保留真实转折端点 `start_price/end_price`；古怪线段允许段内实际最高/最低不在端点。线段作为无内部结构组件进入中枢分析时，使用整段实际区间 `[low, high]`，不得用端点价格区间替代。字段契约见 [segment-zhongshu-boundary.md](segment-zhongshu-boundary.md) §3.1。
 - 边界：`bootstrap_mode`、窗口截断、工程评分属于实现层稳定性策略，不属于原文线段定义本身；`stop_reason` 是工程消费契约，不应反向当作理论定义。
 
 ## 9. 维护建议
