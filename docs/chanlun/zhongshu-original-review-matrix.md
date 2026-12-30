@@ -31,6 +31,12 @@
 - 第38课：同级别分解唯一性与中枢操作层级边界。
 - 第39课：同级别分解的机械节奏与中枢震荡内迭代规则。
 
+第二轮专项（3课，2026-12）：
+
+- 第33课：走势的多义性（`a+A+b+B+c` 中 a、c 可缺失，b 可为跳空缺口）。
+- 第45课：持股与持币（最弱走势类型 `A1+A2+A3`，最小中枢 = 3 段重叠，不要求进入/离开段）。
+- 第61课：区间套定位标准图解（5 段 = 第三类买卖点结构：3 中枢 + 离开 + 回抽）。
+
 ## 2. 逐课对照矩阵
 
 | 课次 | 原文关键点（摘要） | 当前文档映射 | 判定 | 后续动作 |
@@ -48,9 +54,17 @@
 | 83 | 笔级最小中枢稳定性差，线段级更稳；心理结构上支持线段作为更高稳定输入。 | `zhongshu-dual-track-spec` 已设中枢主（线段）/类中枢辅（笔级）。 | 基本一致 | 在规则文档增加“为何中枢主输入选线段”的理论注释，引用第83课。 |
 | 92 | 中枢震荡监视器（Z/ Zn）用于震荡强弱和变盘预警，不直接替代买卖点定义。 | `zhongshu-visual-example-library` §4 + `zhongshu-consumer-display-examples` 已补监视器预警与负例；`zs_monitor_*` 字段语义已同步。 | 基本一致 | 后续补图文对照样例，统一发布层解释口径。 |
 
+### 2.1 第二轮专项：进入段与五段门槛（第 33 / 45 / 61 课，2026-12）
+
+| 课次 | 原文关键点（摘要） | 当前文档映射 | 判定 | 后续动作 |
+| --- | --- | --- | --- | --- |
+| 33 | 走势的多义性：`a+A+b+B+c` 中 a、c 并不是必然存在的，b 完全可以是一个跳空缺口；走势可简化为两个孤零零的中枢。 | [zhongshu-core-spec §3/§4](zhongshu-core-spec.md) 已把 entering / departure / retest 降为非必要角色；[segment-zhongshu-boundary §2](segment-zhongshu-boundary.md) 已标注进入段为工程锚定。 | 理论一致（工程分叉已标注） | 保持主链工程口径，不再把进入段写成成立必要条件。 |
+| 45 | 持股与持币：最弱的 30 分钟走势类型用 `A1+A2+A3` 表示，三个相互重叠的 5 分钟走势类型即可构成最小结构，没有要求额外进入段或离开段。 | [zhongshu-core-spec §4/§4.1](zhongshu-core-spec.md) 锁定“最小中枢本体 = 3 段重叠”；[zhongshu-input-qualification §2.1](zhongshu-input-qualification.md) 把 5 段门槛定性为工程选择。 | 理论一致 | 无（`len(items) < 5` 维持工程选择并显式标注）。 |
+| 61 | 区间套定位标准图解：一个第三类买卖点至少需要 5 段次级别走势——前三段构成中枢，第四段离开中枢，第五段构成第三类买卖点。 | [zhongshu-core-spec §4.1](zhongshu-core-spec.md) 最少完成单元表；[zhongshu-input-qualification §2.1](zhongshu-input-qualification.md) 五段门槛定性。 | 理论一致（五段属三买结构，不属中枢本体） | 保持“工程选择”标注，不得反向认定任意三段重叠都输出新中枢。 |
+
 ## 3. 关键偏差清单（当前）
 
-首轮 12 课规范对齐已闭环；当前无阻塞性偏差项。
+首轮 12 课规范对齐已闭环；当前无阻塞性偏差项。第二轮 33/45/61 三课已完成口径定性：`core`（3 段重叠）是唯一成立必要条件，`entering / departure / retest` 不是；当前实现的 `len(items) < 5` 仍是工程选择，待后续若切 theory 视图再议。
 
 后续优化项（非阻塞）：
 
@@ -101,3 +115,6 @@
 - `books/chanzhongshuochan_lessons/articles_md/lesson_053_教你炒股票53：三类买卖点的再分辨.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_083_教你炒股票83：笔-线段与线段-最小中枢结构的不同心理意义1.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_092_教你炒股票92：中枢震荡的监视器.md`
+- `books/chanzhongshuochan_lessons/articles_md/lesson_033_教你炒股票33：走势的多义性.md`
+- `books/chanzhongshuochan_lessons/articles_md/lesson_045_教你炒股票45：持股与持币，两种最基本的操作。.md`
+- `books/chanzhongshuochan_lessons/articles_md/lesson_061_教你炒股票61：区间套定位标准图解（分析示范六）.md`

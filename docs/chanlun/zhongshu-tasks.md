@@ -121,7 +121,8 @@
 
 - 已新增 [zhongshu-input-qualification.md](zhongshu-input-qualification.md)，把“只基于已确认线段、仅裁链尾未确认段、中间 pending 段保留、缩回单个未确认尾段整体清空、restart/overlap 修正后必须重建”写成资格表与清空/保留/重建规则。
 - 已新增 `tests/test_zhongshu.py::test_identify_segment_zhongshu_trims_only_unconfirmed_tail_and_still_forms`，锁住“尾段未确认只裁尾、前面 confirmed 段仍照常成立中枢”，补齐资格裁剪后仍有足够段的覆盖缺口。
-- 口径取舍已冻结并写入 [zhongshu-core-spec.md](zhongshu-core-spec.md) 第 10.1 节：主链继续“已确认 + 固定区间 + ≥5 段”，严格“3 段重叠即成立”保留为后续 theory 视图或 pending → confirmed 升级方向，当前不进入主产物。
+- 口径取舍已写入 [zhongshu-core-spec.md](zhongshu-core-spec.md) 第 10.1 节：主链继续“已确认 + 固定区间 + ≥5 段”，严格“3 段重叠即成立”保留为后续 theory 视图或 pending → confirmed 升级方向，当前不进入主产物。
+- 2026-12 原文复核（第33 / 45 / 61课）：`len(items) < 5` 明确为**工程选择**——理论最小中枢是 3 段重叠（第45课 `A1+A2+A3`，第33课 a/c 可缺失）；第61课的 5 段门槛针对第三类买卖点结构（3 本体 + 离开 + 回抽），不针对中枢本体。已写入 core-spec §4.1 与 [zhongshu-input-qualification.md](zhongshu-input-qualification.md) §2.1。
 
 #### ZS1.2 锁定进入段 / 离开段边界
 

@@ -111,7 +111,7 @@ tests: tests/test_segment.py, tests/test_zhongshu.py, tests/test_chanlun_analysi
 ### 4.3 中枢
 
 - 中枢是走势类型的核心组织单元。
-- 严格中枢必须区分进入段、中枢本体、离开段。
+- 严格中枢必须区分进入段、中枢本体、离开段（角色区分，不代表三者都是成立必要条件；仅 `core` 必要条件，见 `zhongshu-core-spec` §3 / 第33 / 45课）。
 - 标准中枢与类中枢必须严格分层，不能混名混义。
 - 细节定义看 [zhongshu-core-spec.md](zhongshu-core-spec.md)。
 - 主辅消费边界看 [zhongshu-dual-track-spec.md](zhongshu-dual-track-spec.md)。
@@ -147,7 +147,7 @@ review 任一结构结论时，至少逐项检查：
 1. 是否先定位到正确模块，而不是在总纲中补细节。
 2. 基础结构是否已完成包含处理、标准化、分型、成笔确认。
 3. 线段是否有明确起点、终点和终结依据。
-4. 中枢是否区分进入段、本体、离开段。
+4. 中枢是否区分进入段、本体、离开段（并区分 `core` 必要 vs `entering/departure/retest` 非必要）。
 5. 走势类型是否建立在同级别分解之上。
 6. 背驰是否明确比较对象、最近中枢和离开方向。
 7. 买卖点是否绑定最近中枢与阶段语义。
