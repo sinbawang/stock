@@ -59,6 +59,46 @@ def _bi(bi_id: int, direction: BiDirection, high: float, low: float) -> Bi:
     )
 
 
+def _bis_from_prices(prices: list[float]) -> list[Bi]:
+    bis: list[Bi] = []
+    for bi_id, (start_price, end_price) in enumerate(zip(prices, prices[1:])):
+        direction = (
+            BiDirection.UP if end_price > start_price else BiDirection.DOWN
+        )
+        bis.append(
+            _bi(
+                bi_id,
+                direction,
+                max(start_price, end_price),
+                min(start_price, end_price),
+            )
+        )
+    return bis
+
+
+def _stalled_gap_bis() -> list[Bi]:
+    return [
+        _bi(0, BiDirection.DOWN, 6.155, 5.800),
+        _bi(1, BiDirection.UP, 6.000, 5.800),
+        _bi(2, BiDirection.DOWN, 6.000, 5.820),
+        _bi(3, BiDirection.UP, 6.000, 5.820),
+        _bi(4, BiDirection.DOWN, 6.000, 5.140),
+        _bi(5, BiDirection.UP, 5.200, 5.140),   # 左元素
+        _bi(6, BiDirection.DOWN, 5.200, 5.105),
+        _bi(7, BiDirection.UP, 5.150, 5.105),   # 中间开始
+        _bi(8, BiDirection.DOWN, 5.150, 4.955),  # 新低
+        _bi(9, BiDirection.UP, 5.160, 4.955),    # 包含 bi7
+        _bi(10, BiDirection.DOWN, 5.160, 5.105),  # 弱 down
+        _bi(11, BiDirection.UP, 5.135, 5.105),    # 被 bi9 包含
+        _bi(12, BiDirection.DOWN, 5.135, 5.070),  # 弱 down
+        _bi(13, BiDirection.UP, 5.160, 4.950),    # 继续包含中间
+        _bi(14, BiDirection.DOWN, 5.160, 5.060),  # 弱 down
+        _bi(15, BiDirection.UP, 5.210, 5.060),    # 右元素（第三根反向笔）
+        _bi(16, BiDirection.DOWN, 5.210, 5.160),
+        _bi(17, BiDirection.UP, 5.400, 5.160),
+    ]
+
+
 R_CASES = [
     {
         "id": "R1",
@@ -667,43 +707,68 @@ def test_theory_mode_looks_ahead_two_reverse_bis_for_stalled_down_gap_fractal() 
     assert practical[0].stop_reason == "reverse_break"
 
 
-def test_theory_does_not_confirm_stalled_gap_without_strict_second_feature_fractal() -> None:
-    """S06：停扫窗口中第二特征序列尚未形成完整分型时，theory 保持 pending。
+def test_theory_continues_after_stalled_gap_until_strict_feature_fractal() -> None:
+    """S02/S06：theory 不在弱同向停扫；继续扫描到 bi15 形成严格底分型后确认。
 
-    本夹具继承自旧 71 课捷径前视用例；按 67/78 严格口径，第二特征序列经包含
-    处理后仍无反向分型，不能因更晚同向笔越过前低而提前确认。practical 保留
-    旧捷径行为作为工程近似。
+    候选极值仍保持在 bi8 的新低；后续扫描发现更晚的严格特征序列分型后，
+    确认原向下段结束。practical 保留旧捷径行为作为工程近似。
     """
-    bis = [
-        _bi(0, BiDirection.DOWN, 6.155, 5.800),
-        _bi(1, BiDirection.UP, 6.000, 5.800),
-        _bi(2, BiDirection.DOWN, 6.000, 5.820),
-        _bi(3, BiDirection.UP, 6.000, 5.820),
-        _bi(4, BiDirection.DOWN, 6.000, 5.140),
-        _bi(5, BiDirection.UP, 5.200, 5.140),   # 左元素
-        _bi(6, BiDirection.DOWN, 5.200, 5.105),
-        _bi(7, BiDirection.UP, 5.150, 5.105),   # 中间开始
-        _bi(8, BiDirection.DOWN, 5.150, 4.955),  # 新低
-        _bi(9, BiDirection.UP, 5.160, 4.955),    # 包含 bi7
-        _bi(10, BiDirection.DOWN, 5.160, 5.105),  # 弱 down
-        _bi(11, BiDirection.UP, 5.135, 5.105),    # 被 bi9 包含
-        _bi(12, BiDirection.DOWN, 5.135, 5.070),  # 弱 down
-        _bi(13, BiDirection.UP, 5.160, 4.950),    # 继续包含中间
-        _bi(14, BiDirection.DOWN, 5.160, 5.060),  # 弱 down
-        _bi(15, BiDirection.UP, 5.210, 5.060),    # 右元素（第三根反向笔）
-        _bi(16, BiDirection.DOWN, 5.210, 5.160),
-        _bi(17, BiDirection.UP, 5.400, 5.160),
-    ]
+    bis = _stalled_gap_bis()
 
     theory = identify_segments(bis, termination_mode="theory")
     assert theory[0].direction == BiDirection.DOWN
-    assert theory[0].is_confirmed is False
-    assert theory[0].stop_reason == "exhausted_confirmed_bis"
+    assert theory[0].is_confirmed is True
+    assert theory[0].stop_reason == "feature_sequence_fractal"
+    assert theory[0].theory_candidate_end_bi_id == 8
 
     practical = identify_segments(bis, termination_mode="practical")
     assert practical[0].direction == BiDirection.DOWN
     assert practical[0].is_confirmed is True
     assert practical[0].stop_reason == "reverse_break"
+
+
+@pytest.mark.parametrize(
+    "prices",
+    [
+        [10, 20, 15, 30, 22, 27, 23, 35],
+        [10, 20, 15, 30, 22, 27, 23, 26, 24, 40],
+        [10, 20, 15, 30, 22, 27, 23, 26, 24, 28, 25, 40],
+    ],
+    ids=["one_weak_round", "two_weak_rounds", "three_weak_rounds"],
+)
+def test_theory_keeps_scanning_weak_same_direction_bis_until_new_extreme(
+    prices: list[float],
+) -> None:
+    """S02：同向笔未创新高只暂不更新候选端点，后续再创新高仍属同一段。"""
+    bis = _bis_from_prices(prices)
+
+    theory = identify_segments(bis, termination_mode="theory")
+    assert len(theory) == 1
+    assert theory[0].direction == BiDirection.UP
+    assert theory[0].is_confirmed is False
+    assert theory[0].stop_reason == "exhausted_confirmed_bis"
+    assert theory[0].end_bi_id == len(bis) - 1
+    assert theory[0].high == prices[-1]
+
+
+def test_theory_keeps_scanning_weak_same_direction_in_non_first_segment() -> None:
+    bis = _stalled_gap_bis() + [
+        _bi(18, BiDirection.DOWN, 5.400, 5.300),
+        _bi(19, BiDirection.UP, 5.380, 5.300),
+        _bi(20, BiDirection.DOWN, 5.380, 5.320),
+        _bi(21, BiDirection.UP, 5.390, 5.320),
+        _bi(22, BiDirection.DOWN, 5.390, 5.340),
+        _bi(23, BiDirection.UP, 5.600, 5.340),
+    ]
+
+    theory = identify_segments(bis, termination_mode="theory")
+    assert len(theory) == 2
+    assert theory[0].direction == BiDirection.DOWN
+    assert theory[0].is_confirmed is True
+    assert theory[1].direction == BiDirection.UP
+    assert theory[1].is_confirmed is False
+    assert theory[1].end_bi_id == 23
+    assert theory[1].stop_reason == "exhausted_confirmed_bis"
 
 
 def test_reverse_break_after_gap_documented_scenario_pins_current_resolution() -> None:

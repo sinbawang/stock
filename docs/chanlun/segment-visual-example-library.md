@@ -49,21 +49,26 @@ flowchart LR
 
 ## 2. 段内两笔一组扩展示例
 
-场景目标：演示当前实现为什么按“反向一笔 + 同向一笔”扩展。
+场景目标：演示按“反向一笔 + 同向一笔”观察，以及 S02 弱同向笔只暂不更新候选极值的口径。
 
 ```mermaid
 flowchart LR
   A[当前同向推进笔] --> B[反向回撤笔]
   B --> C[下一根同向推进笔]
   C --> D{是否继续创新高/新低}
-  D -- 是 --> E[线段延伸]
-  D -- 否 --> F[线段停驻/待终结]
+  D -- 是 --> E[更新候选极值，继续延伸]
+  D -- 否 --> F[保持候选极值，继续扫描后续笔]
+  F --> G{出现严格特征序列终结/71课破坏?}
+  G -- 是 --> H[确认原段终结]
+  G -- 否 --> I{输入耗尽?}
+  I -- 是 --> J[保留未确认状态]
+  I -- 否 --> B
 ```
 
 图注模板：
 
-- 必填：上一同向极值、当前同向极值。
-- 说明：这里是当前工程扩展节奏，不是所有原文表述的唯一图法。
+- 必填：候选极值、当前同向笔极值、反向特征序列合并后的分型判断。
+- 说明：`D -- 否` 绝不能直接写成“线段停住”；只有有效线段破坏成立才确认原段结束（第78课）。`same_direction_not_extending` 仅属 practical 工程近似。
 
 ## 3. 直接特征序列分型终结示例
 
@@ -394,6 +399,18 @@ flowchart LR
 - 原图 0~9 点转录与对照实现：`tests/segment_lesson_boundary_fixtures.py::LESSON_81_BASE_POINTS` / `lesson81_bis()`；
 - 回归：`tests/test_segment_lesson_boundary_fixtures.py::test_lesson81_original_figure_three_point7_relations`；
 - 口径边界：三关系只针对第81课原文对应图形，不能脱离图形推广为一般公式；practical 的 71 课捷径为工程近似。
+
+### 7.11 规范回归案例 I: S02 多轮弱同向笔后再创新高
+
+```text
+B1 10→20(up)  B2 20→15(down)  B3 15→30(up)  B4 30→22(down)
+B5 22→27(up，未创新高)  B6 27→23(down)  B7 23→35(up，重新创新高)
+```
+
+- B5 高点 27 < 30：候选端点暂不更新；反向特征序列 `X2=[22,30]` 包含 `X3=[23,27]`，合并后无完整顶分型。
+- B7 到 35 重新创新高：仍属同一向上线段（theory `up 0-6` 未确认，`exhausted_confirmed_bis`）。
+- 连续 2/3 轮弱同向（如 `...22→27→23→26→24→40`）同样继续扫描，不因固定轮数停住。
+- 回归：`tests/test_segment_rediscrimination_matrix.py::test_theory_keeps_scanning_weak_same_direction_bis_until_new_extreme`（1/2/3 轮参数化）与 `test_theory_keeps_scanning_weak_same_direction_in_non_first_segment`。
 
 ## 8. 重写 / 吸收 / 复用对照示例
 

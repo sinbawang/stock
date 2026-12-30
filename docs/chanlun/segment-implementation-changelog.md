@@ -7,6 +7,31 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：S02 弱同向笔只暂不更新候选极值，不停止扫描
+
+### 现象
+
+用户复核指出 `segment-spec.md` §4 仍规定「同向笔未创新高/新低时线段在已有位置停住」，把「候选端点暂不更新」误写成「停止寻找原线段延伸」。反例 `10→20→15→30→22→27→23→35`：B5 高点 27 未创 30 新高，但反向特征序列 `X2=[22,30]` 包含 `X3=[23,27]`（合并为 `[23,30]`）没有完整顶分型；随后 B7 到 35 重新创新高，不能提前放弃原段。第78课明确线段不要求每一波都创新高/新低。
+
+### 根因
+
+- `segment.py::_extend_segment()` theory 弱同向分支仍依赖 `reextends_immediately` 只检查紧邻下一轮 `cursor + 3`；否则返回 `exhausted_confirmed_bis` 并 `break`，连续 2/3+ 轮未推进后重新新高会被截断。
+- 底部无条件用弱同向笔覆盖 `last_same_extreme` / `end_idx`，候选端点会被错误回退。
+- 弱同向继续扫描后暴露出三处联动问题：theory 段链下一段仍用 `break_idx` 会跳空截断；71课确认回写 `cursor - 1` 会回退候选段尾；已确认段后的同向候选重新推进前段极值时原逻辑拒绝吸收，导致失败转折无法恢复原方向延伸。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | theory 弱同向分支保持 `last_same_extreme` / `end_idx` 并 `cursor += 2; continue`，不再因固定轮次 break；71课两个分支确认时保留已记录候选 `end_idx`；theory 确认后下一段从 `effective_end_idx + 1` 起步；theory 同向候选若推进前段极值则合流吸收失败转折（不再要求 `not previous.is_confirmed`）。practical 保留 `reextends_immediately` / `same_direction_not_extending` 工程近似。 |
+| `tests/test_segment_rediscrimination_matrix.py` | 新增 `_bis_from_prices` / `_stalled_gap_bis` 夹具；参数化 `test_theory_keeps_scanning_weak_same_direction_bis_until_new_extreme`（1/2/3 轮弱同向再新高）；新增非首段 `test_theory_keeps_scanning_weak_same_direction_in_non_first_segment`；S06 stopped-gap 用例改名并更新为继续扫描至 bi15 严格分型后确认。 |
+| 文档 | `segment-spec.md` §4 改为事件表 + 原始原则 + 数值反例；同步更新 `segment-implementation-guide.md`、`segment-stop-reason-contract.md`、`segment-original-review-matrix.md`、`segment-tasks.md`、本文件。 |
+
+### 闸门结果
+
+- `pytest tests/test_segment.py tests/test_segment_rediscrimination_matrix.py tests/test_segment_lesson_boundary_fixtures.py -q`：113 passed / 2 failed（2 个均为 HEAD 既有 fixture 失败）。
+- 线段测试族：254 passed / 15 failed，失败集合与 HEAD 基线完全一致，无新增回归；`tests/test_segment_chain_integrity.py` 59 passed。
+
 ## 2026-12-30 快照：S10 第81课勘误与「5 与 7」三段对照
 
 ### 现象

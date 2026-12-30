@@ -1510,7 +1510,7 @@ def _extend_segment(
             # 判定不限于 seed 后的首个转折轮次：reclaim 把段尾推进到新极值后，
             # 新极值后的第一根反向笔同样是「转折点第一笔」；否则会漏判并靠
             # 特征序列缺口把段尾错误地定在更高的低点，产出方向与价格矛盾的伪段。
-            end_idx = cursor - 1
+            # S02：弱同向笔被跳过后，保留此前已记录的候选段尾，不能回退到 cursor - 1。
             break_idx = cursor
             is_confirmed = True
             break_bi_id = reverse_bi.bi_id
@@ -1524,7 +1524,6 @@ def _extend_segment(
         ):
             # 71课复杂情形：第一笔破坏前线段，第三笔被第一笔包含，
             # 后续先破第一笔结束位置 → 前线段一定结束。
-            end_idx = cursor - 1
             break_idx = cursor
             is_confirmed = True
             break_bi_id = reverse_bi.bi_id
@@ -1847,25 +1846,28 @@ def _extend_segment(
                         break_bi_id = next_reverse_bi.bi_id
                         stop_reason = "reverse_break"
                         break
-                # 弱同向笔本身没创新高，但紧邻的下一根同向笔已越过段内高点（真实创新高），
-                # 说明特征序列尚未成顶分型、线段仍在延伸，不应在此提前终结。
-                # 仅对非首段（左侧已有确认段、上下文可靠）放开，首段 bootstrap 左界不稳不做延伸。
+                # practical 工程近似：弱同向笔本身没创新高，但紧邻的下一根同向笔
+                # 已越过段内高点（真实创新高）时继续延伸；theory 走下方 S02 无条件继续扫描。
                 reextends_immediately = (
                     allow_weak_reextension
                     and cursor + 3 < len(bis)
                     and bis[cursor + 3].direction == direction
                     and bis[cursor + 3].high > last_same_extreme
                 )
-                if reextends_immediately:
-                    pass
-                elif enable_same_direction_fallback:
-                    break_bi_id = same_dir_bi.bi_id
-                    stop_reason = "same_direction_not_extending"
-                    break
+                if enable_same_direction_fallback:
+                    if reextends_immediately:
+                        pass
+                    else:
+                        break_bi_id = same_dir_bi.bi_id
+                        stop_reason = "same_direction_not_extending"
+                        break
                 else:
-                    break_bi_id = same_dir_bi.bi_id
-                    stop_reason = "exhausted_confirmed_bis"
-                    break
+                    # S02：theory 下同向笔未创新高只表示候选端点暂不更新，
+                    # 不等于原线段停止；保持 last_same_extreme / end_idx，
+                    # 继续扫描后续反向笔与同向笔，直到形成有效线段破坏或输入耗尽。
+                    last_reverse_extreme = reverse_bi.low
+                    cursor += 2
+                    continue
             last_reverse_extreme = reverse_bi.low
             last_same_extreme = same_dir_bi.high
         else:
@@ -2002,25 +2004,26 @@ def _extend_segment(
                         break_bi_id = next_reverse_bi.bi_id
                         stop_reason = "reverse_break"
                         break
-                # 对称：弱同向笔没创新低，但紧邻的下一根同向笔已越过段内低点（真实创新低），
-                # 特征序列尚未成底分型、线段仍在延伸，不应提前终结。
-                # 仅对非首段放开，首段 bootstrap 左界不稳不做延伸。
+                # 对称：practical 工程近似，弱同向笔没创新低但紧邻下一根同向笔创新低时继续延伸；
+                # theory 走下方 S02 无条件继续扫描。
                 reextends_immediately = (
                     allow_weak_reextension
                     and cursor + 3 < len(bis)
                     and bis[cursor + 3].direction == direction
                     and bis[cursor + 3].low < last_same_extreme
                 )
-                if reextends_immediately:
-                    pass
-                elif enable_same_direction_fallback:
-                    break_bi_id = same_dir_bi.bi_id
-                    stop_reason = "same_direction_not_extending"
-                    break
+                if enable_same_direction_fallback:
+                    if reextends_immediately:
+                        pass
+                    else:
+                        break_bi_id = same_dir_bi.bi_id
+                        stop_reason = "same_direction_not_extending"
+                        break
                 else:
-                    break_bi_id = same_dir_bi.bi_id
-                    stop_reason = "exhausted_confirmed_bis"
-                    break
+                    # S02：与向上分支对称，弱同向笔未创新低时保持候选端点继续扫描。
+                    last_reverse_extreme = reverse_bi.high
+                    cursor += 2
+                    continue
             last_reverse_extreme = reverse_bi.high
             last_same_extreme = same_dir_bi.low
 
@@ -2171,10 +2174,7 @@ def identify_segments(
                 # 否则候选不是新线段，段链在上一段处终止。
                 # 06088 1m 2026-11-30 13:02~13:34：候选高点 2.43 < 前段高点 2.445
                 # → 不再输出 13:34 起的伪 up 段，避免出现「段-笔-段」空档。
-                if (
-                    not previous.is_confirmed
-                    and _segment_advances_extreme(previous, candidate)
-                ):
+                if _segment_advances_extreme(previous, candidate):
                     segments[-1] = _merge_segments_same_direction(previous, candidate, bis)
                 else:
                     break
@@ -2206,8 +2206,13 @@ def identify_segments(
             break
 
         if break_idx is not None:
-            index = break_idx
-            anchor_idx = break_idx
+            if termination_mode == SEGMENT_TERMINATION_MODE_THEORY:
+                # S02：弱同向笔跳过后候选段尾可能早于确认笔；新段仍须从
+                # 候选段尾的下一笔起，保持 theory 段链首尾相接。
+                index = effective_end_idx + 1
+            else:
+                index = break_idx
+            anchor_idx = index
         else:
             index = end_idx + 1
             anchor_idx = None
