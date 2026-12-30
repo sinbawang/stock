@@ -7,6 +7,46 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：S16 practical 直接分型提前确认改用 fallback 专用码
+
+### 问题
+
+S15 收口后，theory 的 `feature_sequence_fractal` 已要求反向方向 `established`，但 practical 仍关闭反向方向校验并复用同一状态码；下游无法区分「严格分型 + 反向方向成立」与「仅满足几何分型条件的 practical 近似确认」。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | 新增 `feature_sequence_fractal_shortcut`（`fallback_confirmed`）。`_evaluate_theory_stop()` 在 theory / practical 两种模式下都调用 `_reverse_direction_state()`：反向方向 `established` 时返回原有 `feature_sequence_fractal`；theory 遇 `pending` / `invalidated` 返回 `None`；practical 遇 `pending` / `invalidated` 仍可提前确认，但改产 `feature_sequence_fractal_shortcut`，不得复用严格 theory 码。 |
+| `tests/test_segment_rediscrimination_matrix.py` | 新增 `test_s16_practical_geometric_fractal_uses_fallback_code_when_reverse_not_established`，断言 practical 几何捷径输出 `feature_sequence_fractal_shortcut` / `fallback_confirmed`，theory 不产出该码，且 practical 反向方向成立时仍输出 `feature_sequence_fractal`；同步 stop_reason 契约分桶测试。 |
+| 文档 | 同步 `segment-stop-reason-contract.md`、`segment-mode-consumer-examples.md`、`segment-implementation-guide.md`、`segment-spec.md`、`segment-original-review-matrix.md`、`chanlun-line-segment-original-and-comparison.md`、`segment-review-entry.md`、`segment-tasks.md` 与本快照。 |
+
+### 验证
+
+- `tests/test_segment_rediscrimination_matrix.py`：57 passed。
+- 全部 `tests/test_segment*.py`：285 passed。
+- `tests/test_chanlun_analysis.py -q`：201 passed / 11 failed（失败集合与修改前基线一致）。
+
+## 2026-12-30 快照：S15 pending 反向方向不得提前确认
+
+### 问题
+
+`segment-implementation-guide.md` §4 此前把 `_reverse_direction_state()` 的 `pending` 写成「保持既有确认口径」，与 `segment-spec.md` §5「反向方向成立后分型才生效」冲突；代码也仅拒绝 `invalidated`，导致 `pending` 仍允许 `feature_sequence_fractal` 立即确认。前缀回放 T1 `10→24→15→30→18→26→22→25→21` 会在 T1 就确认 30 为 up 段终点；追加 `21→35` 后又必须撤销历史确认，违反 S13 / S06-C。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | `_evaluate_theory_stop()` 的严格反向方向校验改为只有 `established` 才允许返回 `feature_sequence_fractal`；`pending` 不确认并保留未确认候选，`invalidated` 继续让旧段延伸。theory 尾段经 `_resolve_theory_segment_extent()` 保留候选极值 30，`confirmed_ts=None`；practical 当时保留宽口径，随后由上方 S16 快照改为专用 `feature_sequence_fractal_shortcut` fallback 码。 |
+| `tests/test_segment_rediscrimination_matrix.py` | 新增 `test_s15_pending_reverse_direction_keeps_candidate_unconfirmed`：T1 输出单段未确认候选 30；追加 `21→35` 原段延伸至 35；改为追加 `21→24→17` 先跌破 18 后，才以 `feature_sequence_fractal` 确认 30。 |
+| 文档 | 同步 `segment-spec.md` §5、`segment-implementation-guide.md` §4、`segment-review-entry.md`、`segment-tasks.md`。 |
+
+### 验证
+
+- `pytest tests/test_segment_rediscrimination_matrix.py -q`：56 passed。
+- `tests/test_segment*.py`：284 passed。
+- `tests/test_chanlun_analysis.py -q`：201 passed / 11 failed（失败集合与本次修改前基线一致）。
+
 ## 2026-12-30 快照：特征序列分型反向方向校验（低段数修复）
 
 ### 现象

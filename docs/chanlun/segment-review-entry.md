@@ -51,7 +51,7 @@
 | 终结是否已有足够右侧确认 | `pending_confirmation` 应与 confirmed 分开 | 图上像结束，但结构上仍未闭合 |
 | 确认时间是否满足因果性（S06-C） | 已确认段 `confirmed_ts >= max(必要证据笔.confirmed_ts)`（含第二特征序列右元素等）；未确认段 `None` | 把 `end_ts` 当确认时间，或只取破坏笔确认时间导致回测提前 |
 | 严格分型是否被后续新高撤销（S13） | 无缺口严格 `feature_sequence_fractal` 不可撤销；第一种情况笔破坏失败仅限严格分型前的段内延伸 | 把 78 课笔破坏失败误套到已确认段上导致合流/reclaim |
-| 特征序列分型是否过早确认 | 分型后的反向新段若先突破首笔起点（方向失效），不得确认分型；旧段继续延伸（`_reverse_direction_state`） | 提前确认后段链在下一同向候选处终止，出现只有 1~3 段的塌缩 |
+| 特征序列分型是否过早确认 | 反向方向三态：`pending` 保留候选未确认、`invalidated` 撤销候选并继续延伸、仅 `established` 才确认（`_reverse_direction_state`）；practical 未成立时提前确认只能产出 `feature_sequence_fractal_shortcut`（fallback_confirmed） | 把 pending 当 established 提前确认后，后续反向失效需撤销历史，或段链在下一同向候选处终止出现只有 1~3 段的塌缩；practical 复用 theory 严格码会让工程近似进入严格消费路径（S16） |
 | 再分辨是否只是最小闭环 | 71 课当前仍有工程近似边界 | 把“已实现主路径”误读成“完整严格实现” |
 | `stop_reason` 是什么层级 | 它是消费契约，不是原文定义本身 | 下游反向把契约字段当理论结论 |
 

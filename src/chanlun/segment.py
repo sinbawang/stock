@@ -10,6 +10,7 @@ from .models import Bi, BiDirection, Segment, SegmentTailInterpretation
 
 STOP_REASON_LABELS = {
     "feature_sequence_fractal": "反向特征序列已形成无缺口分型，旧线段在该极值处终结",
+    "feature_sequence_fractal_shortcut": "practical 几何分型捷径：反向特征序列已形成无缺口分型，但反向方向尚未成立，按宽口径确认旧线段终结",
     "feature_sequence_gap_fractal": "反向特征序列形成缺口分型，等待后续再分辨确认旧线段终结",
     "feature_sequence_gap_shortcut": "practical 71课捷径：缺口分型后按先破终点/先破起点近似确认旧线段终结",
     "feature_sequence_gap_fractal_delayed_true": "practical 71课捷径：缺口分型经历至少一轮弱同向未突破后，由更晚一轮同向强推进确认终结",
@@ -37,6 +38,7 @@ class StopOutcomeCategory(str, Enum):
 
 STOP_REASON_CATEGORIES = {
     "feature_sequence_fractal": StopOutcomeCategory.THEORY_CONFIRMED,
+    "feature_sequence_fractal_shortcut": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "feature_sequence_gap_fractal": StopOutcomeCategory.THEORY_CONFIRMED,
     "feature_sequence_gap_shortcut": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "feature_sequence_gap_fractal_delayed_true": StopOutcomeCategory.FALLBACK_CONFIRMED,
@@ -1630,10 +1632,12 @@ def _evaluate_theory_stop(
     if result is None or result[2] != "feature_sequence_fractal":
         return result
     break_idx = result[1]
-    if validate_reverse_direction and 0 <= break_idx < len(bis):
+    if 0 <= break_idx < len(bis):
         reverse_state, _reverse_idx = _reverse_direction_state(bis, break_idx)
-        if reverse_state == "invalidated":
-            return None
+        if reverse_state != "established":
+            if validate_reverse_direction:
+                return None
+            return result[0], result[1], "feature_sequence_fractal_shortcut"
     return result
 
 

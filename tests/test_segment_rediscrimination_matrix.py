@@ -911,6 +911,7 @@ def test_stop_reason_category_buckets_match_expected_semantics() -> None:
         "first_bi_break_then_contained_third_breaks_end",
     )
     assert contract[StopOutcomeCategory.FALLBACK_CONFIRMED.value] == (
+        "feature_sequence_fractal_shortcut",
         "feature_sequence_gap_shortcut",
         "feature_sequence_gap_fractal_delayed_true",
         "reverse_break",
@@ -1303,3 +1304,70 @@ def test_feature_fractal_confirmation_rejected_when_reverse_direction_invalidate
     assert theory[0].high == 33
     assert theory[0].is_confirmed is False
     assert theory[0].stop_reason == "exhausted_confirmed_bis"
+
+
+def test_s15_pending_reverse_direction_keeps_candidate_unconfirmed() -> None:
+    """S15：特征序列分型出现但反向方向仍 pending 时不得提前确认。
+
+    T1 序列反向三笔尚未跌破首笔终点 18，也未突破首笔起点 30；30 只能作为
+    未确认候选。随后 21→35 先突破 30 时旧段继续延伸至 35；只有追加 21→24→17
+    先跌破 18（established）后，才允许确认 30 为原向上段终点。
+    """
+    t1 = _bis_from_prices([10, 24, 15, 30, 18, 26, 22, 25, 21])
+    theory_t1 = identify_segments(t1, termination_mode="theory")
+    assert len(theory_t1) == 1
+    assert theory_t1[0].direction == BiDirection.UP
+    assert (theory_t1[0].start_bi_id, theory_t1[0].end_bi_id) == (0, 2)
+    assert theory_t1[0].high == 30
+    assert theory_t1[0].is_confirmed is False
+    assert theory_t1[0].confirmed_ts is None
+    assert theory_t1[0].theory_candidate_end_price == 30
+    assert theory_t1[0].stop_reason == "exhausted_confirmed_bis"
+
+    t1_invalidated = _bis_from_prices([10, 24, 15, 30, 18, 26, 22, 25, 21, 35])
+    theory_invalidated = identify_segments(t1_invalidated, termination_mode="theory")
+    assert len(theory_invalidated) == 1
+    assert theory_invalidated[0].direction == BiDirection.UP
+    assert theory_invalidated[0].high == 35
+    assert theory_invalidated[0].is_confirmed is False
+
+    t1_established = _bis_from_prices([10, 24, 15, 30, 18, 26, 22, 25, 21, 24, 17])
+    theory_established = identify_segments(t1_established, termination_mode="theory")
+    assert [(s.direction.value, s.start_bi_id, s.end_bi_id) for s in theory_established] == [
+        ("up", 0, 2),
+        ("down", 3, 9),
+    ]
+    first = theory_established[0]
+    assert first.stop_reason == "feature_sequence_fractal"
+    assert first.is_confirmed is True
+    assert first.end_price == 30
+    assert first.confirmed_ts is not None
+    assert theory_established[1].is_confirmed is False
+
+
+def test_s16_practical_geometric_fractal_uses_fallback_code_when_reverse_not_established() -> None:
+    """S16：practical 仅凭几何分型提前确认时必须使用 fallback_confirmed 专用码。"""
+    bis = [
+        _bi(0, BiDirection.UP, 120, 100),
+        _bi(1, BiDirection.DOWN, 110, 105),
+        _bi(2, BiDirection.UP, 125, 106),
+        _bi(3, BiDirection.DOWN, 112, 107),
+        _bi(4, BiDirection.UP, 126, 108),
+        _bi(5, BiDirection.DOWN, 111, 107.5),
+        _bi(6, BiDirection.UP, 127, 109),
+        _bi(7, BiDirection.DOWN, 109, 107.2),
+    ]
+
+    practical = identify_segments(bis, termination_mode="practical")
+    assert practical[0].stop_reason == "feature_sequence_fractal_shortcut"
+    assert practical[0].is_confirmed is True
+    assert classify_stop_reason(practical[0].stop_reason) == StopOutcomeCategory.FALLBACK_CONFIRMED
+    assert is_theory_confirmed_stop_reason(practical[0].stop_reason) is False
+    assert is_fallback_confirmed_stop_reason(practical[0].stop_reason) is True
+
+    theory = identify_segments(bis, termination_mode="theory")
+    assert all(segment.stop_reason != "feature_sequence_fractal_shortcut" for segment in theory)
+
+    established = _bis_from_prices([10, 20, 15, 30, 18, 25, 16, 35])
+    practical_established = identify_segments(established, termination_mode="practical")
+    assert practical_established[0].stop_reason == "feature_sequence_fractal"

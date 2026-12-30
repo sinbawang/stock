@@ -741,7 +741,7 @@ class TestIdentifySegments:
         assert result[0].direction == BiDirection.UP
         assert result[0].bi_ids == [0, 1, 2]
         assert result[0].break_bi_id == 3
-        assert result[0].stop_reason == "feature_sequence_fractal"
+        assert result[0].stop_reason == "feature_sequence_fractal_shortcut"
         assert result[0].is_confirmed is True
 
     def test_theory_feature_sequence_break_takes_priority_over_early_reverse_break(self):

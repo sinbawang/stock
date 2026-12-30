@@ -67,7 +67,7 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 
 严格理论下，线段终结由反向特征序列的分型确认（67 课）：
 
-- **第一种情况**：标准反向特征序列形成顶/底分型，且第一、第二元素无缺口 → 分型成立即确认线段在该极值处终结。**反向方向有效性前提（78 课笔破坏失败排除）**：分型指向的反向新段从破坏笔开始，若其方向尚未成立就先被反向笔突破起点（即反向走势失败、随后原方向再创新高/新低），则属于「第一种情况笔破坏没有发展成线段破坏」，旧线段继续延伸，不得按该分型提前确认；反向方向成立后分型才生效。
+- **第一种情况**：标准反向特征序列形成顶/底分型，且第一、第二元素无缺口 → 分型成立后仍需校验分型指向的反向新段方向。**反向方向有效性前提（78 课笔破坏失败排除，S15）**：从破坏笔开始的反向走势分为 `pending`（证据不足，保留候选转折但不得确认）、`invalidated`（先突破首笔起点，属于「第一种情况笔破坏没有发展成线段破坏」，撤销候选并让旧段继续延伸）、`established`（后续同向笔先突破首笔结束位置）三态；只有 `established` 才允许按该分型确认线段终结，`pending` 只能输出未确认候选，`invalidated` 不得确认。该状态机避免先确认后再因后续反向失效而撤销历史（违反 S13 / S06-C）。
 - **第二种情况**：第一、第二元素存在缺口 → 不得立即确认；必须从候选极值点开始构造反向走势的**第二特征序列**，整段严格做包含处理，等待该序列出现反向分型后才确认旧线段终结。
 
 71 课「转折点第一笔破坏前线段」是带有明确前提的独立特殊分支（见 §5.4），只适用于该前提，不能扩大为所有缺口第二种情况的普遍捷径。
@@ -153,6 +153,8 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 > **81 课原图对照（S10，仅限原文对应图形）**：0~9 点逐笔图中比较相邻高点 5 与 7：`5=7` 或 `5<7` → 1 段；`5>7` → 3 段。三组结论属于第二种情况，必须考虑第二特征序列及其包含处理；其中第二特征序列最后元素可以已进入后续反向线段并越过前候选极值，必须先完成分型判定再判断候选是否失效。该结论只针对原文对应图形，不得脱离图形推广为一般公式。回归见 `test_lesson81_original_figure_three_point7_relations`。
 
 > `feature_sequence_gap_shortcut`（practical 即时捷径）与 `feature_sequence_gap_fractal_delayed_true`（弱同向轮次后延迟确认）属于 practical 工程扩展，非原文定义，均归 `fallback_confirmed`；theory 不应产出这两码，practical 捷径也不得复用 theory 的 `feature_sequence_gap_fractal`。
+>
+> `feature_sequence_fractal_shortcut`（practical 直接分型几何捷径）同为工程扩展：反向方向尚未 `established` 时，practical 若按宽口径提前确认旧段终结，只能产出该码并归入 `fallback_confirmed`；theory 不应产出该码，practical 反向方向成立时仍使用 `feature_sequence_fractal`（S16）。
 
 ### 5.3 反向笔破坏关键点（practical 工程兜底，非理论终结）
 
@@ -250,11 +252,11 @@ practical 模式下发生有效破坏时，前一线段标记 `is_confirmed=True
 ## 7. theory / practical 双模式
 
 - **theory**：只认原文可严格确认的终结：
-  - `feature_sequence_fractal`（第一种情况直接分型）；
+  - `feature_sequence_fractal`（第一种情况直接分型，且反向方向必须 `established`）；
   - `feature_sequence_gap_fractal`（第二种情况：第二特征序列严格包含处理后出现反向分型）；
   - `first_bi_break_then_third_extends` / `first_bi_break_then_contained_third_breaks_end`（71 课第一笔破坏前线段特殊分支）。
   不把 `reverse_break` 等 fallback 反向破坏当确认，也不使用 71 课捷径冒充缺口第二种情况。
-- **practical**：允许消费 fallback 确认（当前实际产出为 `reverse_break`；`reverse_break_after_gap` 为保留码，当前不产出），并在缺口第二种情况保留 71 课「先破终点/先破起点」捷径的工程近似（可产出 `feature_sequence_gap_shortcut` 或 `feature_sequence_gap_fractal_delayed_true`，均属 `fallback_confirmed`）。该近似与 theory 严格流程分离，不能反向覆盖 theory 口径，也不能复用 `feature_sequence_gap_fractal`。
+- **practical**：允许消费 fallback 确认（`reverse_break`、`feature_sequence_fractal_shortcut`；`reverse_break_after_gap` 为保留码，当前不产出）。practical 与 theory 共用 `feature_sequence_fractal` 的反向方向 `established` 前提；反向方向未成立时若仍按几何分型提前确认，必须产出 `feature_sequence_fractal_shortcut`（`fallback_confirmed`），不得复用严格 theory 码（S16）。缺口第二种情况保留 71 课「先破终点/先破起点」捷径的工程近似（可产出 `feature_sequence_gap_shortcut` 或 `feature_sequence_gap_fractal_delayed_true`，均属 `fallback_confirmed`）。该近似与 theory 严格流程分离，不能反向覆盖 theory 口径，也不能复用 `feature_sequence_gap_fractal`。
 
 消费语义与状态码分类见 [segment-stop-reason-contract.md](segment-stop-reason-contract.md)。
 

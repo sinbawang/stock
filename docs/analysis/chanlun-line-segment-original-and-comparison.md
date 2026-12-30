@@ -208,7 +208,7 @@
 
 | 原文边界语义 | 当前状态机入口 | 典型 stop_reason / category | 调用方建议 |
 | --- | --- | --- | --- |
-| 无缺口特征序列分型成立，旧段终结 | `_evaluate_theory_stop()` -> `_feature_sequence_break()` | `feature_sequence_fractal` / `theory_confirmed` | 可直接作为理论终结信号使用 |
+| 无缺口特征序列分型成立，旧段终结 | `_evaluate_theory_stop()` -> `_feature_sequence_break()` | `feature_sequence_fractal` / `theory_confirmed`（要求反向方向 `established`） | 可直接作为理论终结信号使用；practical 反向方向未成立时走 `feature_sequence_fractal_shortcut` / `fallback_confirmed` |
 | 缺口分型后经再分辨确认终结 | `_evaluate_gap_candidate_state()` | theory：`feature_sequence_gap_fractal` / `theory_confirmed`；practical：`feature_sequence_gap_shortcut` 或 `feature_sequence_gap_fractal_delayed_true` / `fallback_confirmed` | practical 捷径需与理论确认分开展示，不得复用 theory 码 |
 | 转折第一笔破坏旧段后，第三笔先破第一笔终点 | `_first_bi_breaks_prior_segment_and_third_extends()` | `first_bi_break_then_third_extends` / `theory_confirmed` | 前线段确认结束，下一段从该转折第一笔开始 |
 | 转折第一笔破坏旧段后，第三笔先破第一笔起点 | `_evaluate_transition_state()` | `TransitionState.RECLAIMED`（回收旧段） | 视为旧段延续，前一次“新段尝试”失效 |

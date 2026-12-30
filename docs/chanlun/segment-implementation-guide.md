@@ -137,7 +137,15 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 
 ### 直接特征序列分型终结
 
-> **反向方向有效性校验（theory）**：`_evaluate_theory_stop()` 在返回 `feature_sequence_fractal` 前，用 `_reverse_direction_state(bis, break_idx)` 检查从破坏笔开始的反向新段方向：若反向笔先突破首笔起点（`invalidated`），视为 78 课「第一种情况笔破坏未形成线段破坏」，忽略该分型并让旧段继续延伸；若后续同向笔先突破首笔结束位置（`established`），分型有效并纳入确认时间证据；数据不足时为 `pending`，保持既有确认口径。practical 模式保留历史宽口径，不使用该严格校验。回归：`test_feature_fractal_confirmation_rejected_when_reverse_direction_invalidated`、`test_s13_first_type_failed_vs_strict_feature_fractal_boundary`。
+> **反向方向有效性校验（theory，S15）**：`_evaluate_theory_stop()` 在返回 `feature_sequence_fractal` 前，用 `_reverse_direction_state(bis, break_idx)` 检查从破坏笔开始的反向新段方向。三种状态必须严格区分：
+>
+> | 方向状态 | 原段行为 | `is_confirmed` |
+> | --- | --- | --- |
+> | `pending` | 保留候选转折，等待后续证据；不能把“尚未证明失败”当作“已经证明成立” | `False` |
+> | `invalidated` | 反向笔先突破首笔起点（78 课第一种情况笔破坏未形成线段破坏），撤销候选，旧段继续延伸 | `False` |
+> | `established` | 后续同向笔先突破首笔结束位置，分型有效；满足其余终结条件后才确认旧段终点，并把方向成立笔纳入确认时间证据 | `True` |
+>
+> 只有 `established` 才允许返回 `feature_sequence_fractal`（theory / practical 共用；practical 若自身已有其他证据证明反向方向成立，也继续使用该严格码）。theory 下 `pending` 输出未确认候选，待后续笔成立后再确认，避免先确认后因后续反向失效而撤销历史（违反 S13 / S06-C）；practical 下 `pending` / `invalidated` 若仍按几何分型提前确认，则必须改为 `feature_sequence_fractal_shortcut`（`fallback_confirmed`），不得复用严格 theory 状态码（S16）。回归：`test_s15_pending_reverse_direction_keeps_candidate_unconfirmed`、`test_s16_practical_geometric_fractal_uses_fallback_code_when_reverse_not_established`、`test_feature_fractal_confirmation_rejected_when_reverse_direction_invalidated`、`test_s13_first_type_failed_vs_strict_feature_fractal_boundary`。
 
 在判顶/底分型前，当前实现会先把反向特征序列做一次标准化：
 
@@ -219,7 +227,8 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 
 完整分类与消费口径见 [segment-stop-reason-contract.md](segment-stop-reason-contract.md)。
 
-- `feature_sequence_fractal`：反向特征序列已经形成可直接确认的顶/底分型，旧线段在该分型对应极值处终结
+- `feature_sequence_fractal`：反向特征序列已经形成可直接确认的顶/底分型，且反向方向已 `established`（theory / practical 共用严格口径），旧线段在该分型对应极值处终结
+- `feature_sequence_fractal_shortcut`：practical 几何分型捷径——反向方向尚未成立时仍按宽口径提前确认旧线段终结（`fallback_confirmed`，不得当作严格理论确认）
 - `feature_sequence_gap_fractal`：theory 严格第二特征序列分型确认旧线段终结（不得由 practical 捷径产出）
 - `feature_sequence_gap_shortcut`：practical 71 课捷径按先破终点/先破起点近似确认旧线段终结（`fallback_confirmed`）
 - `feature_sequence_gap_fractal_delayed_true`：缺口分型进入再分辨后，先经历至少一轮“弱同向未突破”，随后由更晚一轮同向强推进确认旧线段终结（`fallback_confirmed`）
@@ -326,7 +335,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 - 段越长，分越高：`segment_len * 3`
 - 若首段已经被确认终结，额外加分：`+80`
 - 若终结原因属于较强确认类型，额外加分：`+40`
-- 对应状态码：`feature_sequence_fractal`、`feature_sequence_gap_fractal`、`feature_sequence_gap_shortcut`、`feature_sequence_gap_fractal_delayed_true`、`first_bi_break_then_third_extends`、`reverse_break`（以及保留码 `reverse_break_after_gap`，当前不产出）
+- 对应状态码：`feature_sequence_fractal`、`feature_sequence_fractal_shortcut`、`feature_sequence_gap_fractal`、`feature_sequence_gap_shortcut`、`feature_sequence_gap_fractal_delayed_true`、`first_bi_break_then_third_extends`、`reverse_break`（以及保留码 `reverse_break_after_gap`，当前不产出）
 - 若终结或停驻原因偏弱，扣分：`-20`
 - 对应状态码：`unexpected_same_direction`、`same_direction_slot_not_filled`、`same_direction_not_extending`
 - 若只是因为确认笔用尽而停住，重扣：`-120`

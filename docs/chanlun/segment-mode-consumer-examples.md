@@ -90,7 +90,8 @@ python -m pytest -q tests/test_segment_lesson_boundary_fixtures.py
 
 | stop_reason | theory 消费结果 | practical 消费结果 | 说明 |
 | --- | --- | --- | --- |
-| `feature_sequence_fractal` | terminal（theory_confirmed） | terminal（theory_confirmed） | 理论主路径确认 |
+| `feature_sequence_fractal` | terminal（theory_confirmed） | terminal（theory_confirmed，仅反向方向 established） | 严格直接分型确认；practical 反向方向未成立时不得复用 |
+| `feature_sequence_fractal_shortcut` | 不出现（仅 practical 捷径） | terminal（fallback_confirmed） | practical 几何分型提前确认，反向方向未成立，属工程近似 |
 | `feature_sequence_gap_fractal` | terminal（theory_confirmed） | 不出现（practical 走捷径专用码） | 仅严格第二特征序列分型确认 |
 | `feature_sequence_gap_shortcut` | 不出现（仅 practical 捷径） | terminal（fallback_confirmed） | 71 课捷径即时确认，不得当作理论确认 |
 | `feature_sequence_gap_fractal_delayed_true` | 不出现（仅 practical 捷径） | terminal（fallback_confirmed） | 缺口分型延迟确认，属工程近似 |
