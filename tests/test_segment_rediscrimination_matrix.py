@@ -775,6 +775,49 @@ def test_theory_keeps_scanning_weak_same_direction_in_non_first_segment() -> Non
     assert theory[1].stop_reason == "exhausted_confirmed_bis"
 
 
+def test_s02a_first_type_failed_turn_without_gap_extends_old_segment() -> None:
+    """S02-A：71/78 第一种情况笔破坏失败属于段内延伸，不受 S08 合流前提阻止。
+
+    反例：10→20→15→30→14→26→17→35。
+    B4（30→14）笔破坏后，第三笔 B6（26→17）完全位于 B4 范围内；第一特征序列
+    X1=[15,20]、X2=[14,30] 无缺口，不属于第二种情况。B7 先突破 30 → 原向上
+    线段直接延伸至 35，不能停在 30 待定。
+    """
+    bis = _bis_from_prices([10, 20, 15, 30, 14, 26, 17, 35])
+
+    theory = identify_segments(bis, termination_mode="theory")
+    assert len(theory) == 1
+    assert theory[0].direction == BiDirection.UP
+    assert theory[0].start_bi_id == 0
+    assert theory[0].end_bi_id == 6
+    assert theory[0].bi_ids == list(range(7))
+    assert theory[0].high == 35
+    assert theory[0].end_price == 35
+    assert theory[0].is_confirmed is False
+    assert theory[0].stop_reason == "exhausted_confirmed_bis"
+    assert theory[0].is_reclaimed is False
+
+
+def test_s02b_lesson71_first_bi_turn_must_match_candidate_tail() -> None:
+    """S02-B：弱同向笔后，71课第一笔必须紧邻候选段尾，不能用更晚局部高点。
+
+    `10→20→15→30→22→27→21→26→19→35`：向上段候选极值始终是 30；
+    30→22 才是候选转折第一笔，27→21 已是第三笔。第二特征序列经严格包含后
+    无完整底分型，不能提前把 30 确认为旧段终点；theory 应延伸至 35。
+    """
+    bis = _bis_from_prices([10, 20, 15, 30, 22, 27, 21, 26, 19, 35])
+
+    theory = identify_segments(bis, termination_mode="theory")
+    assert len(theory) == 1
+    assert theory[0].direction == BiDirection.UP
+    assert theory[0].start_bi_id == 0
+    assert theory[0].end_bi_id == 8
+    assert theory[0].high == 35
+    assert theory[0].end_price == 35
+    assert theory[0].is_confirmed is False
+    assert theory[0].stop_reason == "exhausted_confirmed_bis"
+
+
 def test_reverse_break_after_gap_documented_scenario_pins_current_resolution() -> None:
     """锁住文档 `reverse_break_after_gap` 场景的当前实现解析。
 

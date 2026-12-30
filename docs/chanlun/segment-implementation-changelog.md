@@ -7,6 +7,47 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：S02-B 弱同向笔后 71 课转折第一笔一致性回归
+
+### 核验
+
+反例 `10→20→15→30→22→27→21→26→19→35`：向上段候选极值始终为 30；`30→22` 是候选转折第一笔，`27→21` 已是第三笔。第二特征序列 `F1=[22,27]`、`F2=[21,26]`、`F3=[19,35]` 经严格包含合并为 `F1=[22,27]`、`F23=[19,26]`，无完整底分型，不能提前确认 30。当前 theory 已正确输出单段 `up 0→8`（高 35，`exhausted_confirmed_bis`），无需改算法。
+
+### 审计与回归
+
+| 位置 | 变更 |
+| --- | --- |
+| `tests/test_segment_rediscrimination_matrix.py` | 新增 `test_s02b_lesson71_first_bi_turn_must_match_candidate_tail`，锁定不得提前确认 30、应延伸至 35。 |
+| 文档 | `segment-spec.md`、`segment-implementation-guide.md`、`segment-original-review-matrix.md`、`segment-tasks.md`、`segment-visual-example-library.md` 明确约束：弱同向笔保留候选极值时，71 课第一笔必须属于同一候选转折点（下标 = 候选段尾下标 + 1）。 |
+
+直接将该约束做成全局硬门槛会改变既有 `300124-1m` / `600900-1m-replay` 真实窗口链语义，当前仅作为回归锁定与后续真实窗口审计项，不引入算法改动。
+
+### 闸门结果
+
+- `pytest tests/test_segment_rediscrimination_matrix.py -q`：51 passed。
+- 线段测试族在未改算法下保持既有基线：261 passed / 15 failed。
+
+## 2026-12-30 快照：S02-A 无缺口失败转折属于段内延伸（仅补回归与澄清）
+
+### 现象
+
+复核指出 `segment-spec.md` §6.1 将候选转折失败恢复描述为受 S08 全部前提约束，可能把「段内延伸」误纳入「段间合流」。反例 `10→20→15→30→14→26→17→35`：B4 笔破坏后 B6 完全位于 B4 内，第一特征序列 `X1=[15,20]`、`X2=[14,30]` 无缺口；B7 突破 30 后原向上段应直接延伸至 35，而不是停在 30 待定。
+
+### 结论
+
+当前 `_extend_segment` 段内扫描已正确处理该反例（theory 输出单段 `up 0→6`，`high=35`，`is_confirmed=False`，`stop_reason=exhausted_confirmed_bis`），**无需改算法**。
+
+### 修复（仅文档与回归）
+
+| 位置 | 变更 |
+| --- | --- |
+| `tests/test_segment_rediscrimination_matrix.py` | 新增 `test_s02a_first_type_failed_turn_without_gap_extends_old_segment` 锁定 `10→35` 正确结果。 |
+| 文档 | `segment-spec.md` §6.1、`segment-implementation-guide.md`、`segment-original-review-matrix.md`、`segment-tasks.md`、`segment-visual-example-library.md` 明确区分段内延伸（71/78 第一种情况笔破坏失败，不要求第二种情况前提、不受 S08 合流前提约束）与段间合流（78 第二种情况 A+B+C，需要 S08 完整前提）。 |
+
+### 闸门结果
+
+- `pytest tests/test_segment_rediscrimination_matrix.py -q`：50 passed。
+
 ## 2026-12-30 快照：S08 回归修复（03690/00728 5m 段链截断）
 
 ### 现象
