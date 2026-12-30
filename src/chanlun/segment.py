@@ -1588,13 +1588,53 @@ def _resolve_later_confirmed_seed(
         cursor = seed_start_idx
 
 
+def _reverse_direction_state(bis: List[Bi], start_idx: int) -> tuple[str, Optional[int]]:
+    """反向新段方向状态：established / invalidated / pending。
+
+    用于校验特征序列分型确认后，从 `break_idx` 开始的反向走势是否已经/仍可能成立；
+    若反向笔先跌破起点，则该分型并非可持续的线段破坏（78 课笔破坏失败），旧段应继续。
+    """
+    if start_idx + 2 >= len(bis):
+        return "pending", None
+    first = bis[start_idx]
+    direction = first.direction
+    first_end = first.high if direction == BiDirection.UP else first.low
+    first_start = first.low if direction == BiDirection.UP else first.high
+
+    for idx in range(start_idx + 1, len(bis)):
+        bi = bis[idx]
+        if bi.direction == direction:
+            if direction == BiDirection.UP and bi.high > first_end:
+                return "established", idx
+            if direction == BiDirection.DOWN and bi.low < first_end:
+                return "established", idx
+        else:
+            if idx <= start_idx + 1:
+                continue
+            if direction == BiDirection.UP and bi.low < first_start:
+                return "invalidated", None
+            if direction == BiDirection.DOWN and bi.high > first_start:
+                return "invalidated", None
+    return "pending", None
+
+
 def _evaluate_theory_stop(
     bis: List[Bi],
     reverse_indices: List[int],
     direction: BiDirection,
+    *,
+    validate_reverse_direction: bool = True,
 ) -> Optional[Tuple[int, int, str]]:
     """理论主路径：先只看特征序列分型，避免早于理论判定就进入兜底分支。"""
-    return _feature_sequence_break(bis, reverse_indices, direction)
+    result = _feature_sequence_break(bis, reverse_indices, direction)
+    if result is None or result[2] != "feature_sequence_fractal":
+        return result
+    break_idx = result[1]
+    if validate_reverse_direction and 0 <= break_idx < len(bis):
+        reverse_state, _reverse_idx = _reverse_direction_state(bis, break_idx)
+        if reverse_state == "invalidated":
+            return None
+    return result
 
 
 def _extend_segment(
@@ -1764,7 +1804,12 @@ def _extend_segment(
             if should_defer_break:
                 defer_next_reverse_break = False
             else:
-                feature_break = _evaluate_theory_stop(bis, reverse_indices, direction)
+                feature_break = _evaluate_theory_stop(
+                    bis,
+                    reverse_indices,
+                    direction,
+                    validate_reverse_direction=bool(strict_second_feature_sequence),
+                )
                 if feature_break is not None:
                     end_idx, break_idx, stop_reason = feature_break
                     is_confirmed = True
@@ -1938,7 +1983,12 @@ def _extend_segment(
         if should_defer_break:
             defer_next_reverse_break = False
         else:
-            feature_break = _evaluate_theory_stop(bis, reverse_indices, direction)
+            feature_break = _evaluate_theory_stop(
+                bis,
+                reverse_indices,
+                direction,
+                validate_reverse_direction=bool(strict_second_feature_sequence),
+            )
             if feature_break is not None:
                 end_idx, break_idx, stop_reason = feature_break
                 is_confirmed = True
@@ -1968,6 +2018,7 @@ def _extend_segment(
                         bis,
                         reverse_indices + [cursor + 2],
                         direction,
+                        validate_reverse_direction=bool(strict_second_feature_sequence),
                     )
                     if candidate_feature_break is not None:
                         end_idx, break_idx, stop_reason = candidate_feature_break
@@ -2109,6 +2160,7 @@ def _extend_segment(
                             bis,
                             reverse_indices + [cursor + 2],
                             direction,
+                            validate_reverse_direction=bool(strict_second_feature_sequence),
                         )
                         if candidate_feature_break is not None:
                             end_idx, break_idx, stop_reason = candidate_feature_break
@@ -2274,11 +2326,17 @@ def _extend_segment(
 
     if evidence_indices is not None:
         if is_confirmed:
+            reverse_evidence_idx: Optional[int] = None
+            if stop_reason == "feature_sequence_fractal" and break_idx is not None:
+                reverse_state, reverse_idx = _reverse_direction_state(bis, break_idx)
+                if reverse_state == "established":
+                    reverse_evidence_idx = reverse_idx
             evidence_indices.append(
                 max(
                     end_idx,
                     break_idx if break_idx is not None else -1,
                     confirmation_evidence_idx if confirmation_evidence_idx is not None else -1,
+                    reverse_evidence_idx if reverse_evidence_idx is not None else -1,
                 )
             )
         else:

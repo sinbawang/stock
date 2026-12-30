@@ -7,6 +7,26 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：特征序列分型反向方向校验（低段数修复）
+
+### 现象
+
+资金矿业 DAY（`601899_day_20220118_to_20261230`，81 confirmed bis）仅输出 3 段，中国电信 00728 5m（`00728_5m_20261117_to_20261230`，62 confirmed bis）仅输出 1 段。根因：`_evaluate_theory_stop()` 在特征序列分型出现时立即作为 `feature_sequence_fractal` 确认，但分型后的反向走势随后先突破首笔起点（78 课第一种情况笔破坏失败），旧段本应继续延伸；提前确认后 theory 段链在下一次同向候选处终止，导致段数塌缩。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | 新增 `_reverse_direction_state(bis, break_idx)`（`established` / `invalidated` / `pending`）；theory 严格路径的 `_evaluate_theory_stop()` 遇到 `invalidated` 不再确认该 `feature_sequence_fractal`，旧段继续扫描；`established` 时把反向方向成立笔纳入 `confirmed_ts` 证据范围。practical 保持原宽口径（`validate_reverse_direction=False`）。 |
+| `tests/test_segment_rediscrimination_matrix.py` | 新增 `test_feature_fractal_confirmation_rejected_when_reverse_direction_invalidated`，锁定早期分型反向失效时 up 段从 bi8 高点 28 继续延伸至 bi14 高点 33，不得提前确认截断。 |
+| 文档 | 同步 `segment-spec.md` §5、`segment-implementation-guide.md` 直接分型终结、本快照。 |
+
+### 真实窗口结果
+
+- `601899 day`：3 → 4 段（`up 0→4`、`down 5→9`、`up 10→66`、`down 67→79` 尾段未确认）。
+- `00728 5m`：1 → 4 段（`down 2→32`、`up 33→37`、`down 38→46`、`up 47→61` 尾段未确认）。
+- 线段测试族：285 passed / 0 failed（新增回归后 286 passed）。
+
 ## 2026-12-30 快照：S01 起段定义统一（文档）
 
 ### 结论

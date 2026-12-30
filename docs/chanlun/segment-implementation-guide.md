@@ -137,6 +137,8 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 
 ### 直接特征序列分型终结
 
+> **反向方向有效性校验（theory）**：`_evaluate_theory_stop()` 在返回 `feature_sequence_fractal` 前，用 `_reverse_direction_state(bis, break_idx)` 检查从破坏笔开始的反向新段方向：若反向笔先突破首笔起点（`invalidated`），视为 78 课「第一种情况笔破坏未形成线段破坏」，忽略该分型并让旧段继续延伸；若后续同向笔先突破首笔结束位置（`established`），分型有效并纳入确认时间证据；数据不足时为 `pending`，保持既有确认口径。practical 模式保留历史宽口径，不使用该严格校验。回归：`test_feature_fractal_confirmation_rejected_when_reverse_direction_invalidated`、`test_s13_first_type_failed_vs_strict_feature_fractal_boundary`。
+
 在判顶/底分型前，当前实现会先把反向特征序列做一次标准化：
 
 - 只在同一条反向特征序列内部处理包含关系

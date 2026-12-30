@@ -1282,3 +1282,24 @@ def test_s13_first_type_failed_vs_strict_feature_fractal_boundary() -> None:
     assert practical_b[0].end_bi_id == 2
     assert practical_b[0].high == 30
     assert all(not segment.is_reclaimed for segment in practical_b)
+
+
+def test_feature_fractal_confirmation_rejected_when_reverse_direction_invalidated() -> None:
+    """特征序列分型后若反向新段方向先失效，则属于78课笔破坏失败，旧段继续延伸。
+
+    构造：早期特征序列分型把 up 段候选终点指向 bi8（高点 28）；但从 bi9 开始的
+    反向 down 走势既未跌破首笔低点 21，随后又被 up bi14 突破首笔高点 28 而失效。
+    该分型不是可持续的线段破坏，up 段必须延伸并越过 28 到 bi14 高点 33；
+    若只看特征序列分型立即确认，会在 bi8 错误结束并截断后续段链。
+    """
+    bis = _bis_from_prices([15, 17, 15, 23, 19, 22, 18, 27, 22, 28, 21, 25, 21, 28, 24, 33, 31])
+
+    theory = identify_segments(bis, termination_mode="theory")
+
+    assert len(theory) == 1
+    assert theory[0].direction == BiDirection.UP
+    assert theory[0].start_bi_id == 0
+    assert theory[0].end_bi_id == 14
+    assert theory[0].high == 33
+    assert theory[0].is_confirmed is False
+    assert theory[0].stop_reason == "exhausted_confirmed_bis"
