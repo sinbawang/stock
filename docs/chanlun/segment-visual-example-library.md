@@ -423,6 +423,7 @@ B5 22→27(up，未创新高)  B6 27→23(down)  B7 23→35(up，重新创新高
 
 - 实现入口：`_is_lesson78_abc_merge_candidate()`；只有五项前提全部成立才 `_merge_segments_same_direction()`。
 - 红线：不能只凭同向候选推进前段极值合流；`_segment_advances_extreme()` 只是必要条件之一。
+- 回溯补充：缺口候选必须扫描到 C 首次突破 A 极值之前（03690 5m 候选在第 3 个反向元素才成形）；另设 `_is_lesson78_first_type_failed_reversal()` 处理「第一种情况笔破坏未成反向线段」的旧段延续（00728 5m 2→5 段，03690 5m 4→14 段）。
 
 ## 8. 重写 / 吸收 / 复用对照示例
 

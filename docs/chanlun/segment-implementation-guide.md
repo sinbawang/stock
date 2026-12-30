@@ -42,7 +42,7 @@ tests: tests/test_segment.py, tests/test_segment_regression_suite.py
 
 关于 78 课：第二特征序列必须严格按包含关系处理，不能声称 71 课捷径「蕴含」完整分型——分型左条件与「先破终点」几何接近，但左条件成立不代表第三元素能确认完整分型（见 S06 反例测试 `test_78_second_feature_sequence_requires_complete_fractal_not_left_condition` 与 `test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence`）。
 
-78 课的「缺口后 C 段未成第二特征序列分型又直接新高/新低 → A+B+C 只算一个线段」规则（S08）已从「仅看同向推进」收紧为显式前提校验：`_is_lesson78_abc_merge_candidate()` 必须同时验证 A 有明确方向、B 对 A 构成第二种情况缺口候选、B 的第二特征序列尚未形成完整分型、C 突破 A 对应极值、突破前 B 未取得严格终结证据（同一笔同时确认分型并创新高时先确认分型）。只有全部满足才调用 `_merge_segments_same_direction()`，并以 `is_reclaimed=True` / `absorbed_segment_ids` 记录吸收身份。第二分型已严格确认或缺少第二种情况前提时不得合流。回归见 `tests/test_segment_rediscrimination_matrix.py` 的四条 S08 对照测试、`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata` 与 `test_lesson81_original_figure_three_point7_relations`。
+78 课的「缺口后 C 段未成第二特征序列分型又直接新高/新低 → A+B+C 只算一个线段」规则（S08）已从「仅看同向推进」收紧为显式前提校验：`_is_lesson78_abc_merge_candidate()` 必须同时验证 A 有明确方向、B 对 A 构成第二种情况缺口候选、B 的第二特征序列尚未形成完整分型、C 突破 A 对应极值、突破前 B 未取得严格终结证据（同一笔同时确认分型并创新高时先确认分型）。缺口候选扫描必须覆盖到 C 首次突破 A 极值之前的全部反向元素（03690 5m 曾在 `candidate_start+3` 才出现候选，旧实现只看 `start+1` 导致误截断）。只有全部满足才调用 `_merge_segments_same_direction()`，并以 `is_reclaimed=True` / `absorbed_segment_ids` 记录吸收身份。第二分型已严格确认或缺少第二种情况前提时不得合流。另按第 78 课「第一种情况笔破坏未形成反向线段」规则，`_is_lesson78_first_type_failed_reversal()` 处理 A 由 `feature_sequence_fractal` 确认、B 为单根反向笔、C 同向突破 A 极值的旧段延续（00728 5m 实例）。回归见 `tests/test_segment_rediscrimination_matrix.py` S08 四条对照、03690 回溯用例、`test_s08_first_type_failed_reversal_continues_prior_segment`、`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata` 与 `test_lesson81_original_figure_three_point7_relations`。
 
 ## 1. 输入口径
 
@@ -103,8 +103,10 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 现在的处理：
 
 - 同向候选：仅当 `_is_lesson78_abc_merge_candidate()` 验证通过（A 明确方向、C 推进/突破 A 极值、
-  B 起点构成 A 的第二种情况缺口候选、B 第二特征序列未完整分型且突破前无严格终结证据）时，
-  按 78 课 A+B+C 合流进前段（`_merge_segments_same_direction()`，`bi_ids` 覆盖连续窗口、含过渡笔）；
+  B 起点构成 A 的第二种情况缺口候选、B 第二特征序列未完整分型且突破前无严格终结证据），或
+  `_is_lesson78_first_type_failed_reversal()` 验证通过（A 由 `feature_sequence_fractal` 确认、
+  B 为单根反向笔且 C 突破 A 极值）时，按 78 课旧段延续合流进前段
+  （`_merge_segments_same_direction()`，`bi_ids` 覆盖连续窗口、含过渡笔）；
   仅同向推进但无第二种情况前提、或第二分型已成立时，**终止扫描**，链尾保持待定/保留已成立分界。
 - 反向候选：必须紧邻起段，否则终止扫描。
 - practical 分支保留旧的宽口径（允许跳过 pending 中段 / strict 同向合流），不受本不变量约束。

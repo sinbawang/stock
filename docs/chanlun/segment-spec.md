@@ -139,7 +139,9 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 > | 同一笔同时确认第二分型并创新高 | 先确认分型，不得撤销分界 |
 > | 只有同向推进，没有第二种情况前提 | 不得直接套用 A+B+C 规则 |
 >
-> 实现入口：`_is_lesson78_abc_merge_candidate()`；只有当上述前提全部成立时才调用 `_merge_segments_same_direction()`。回归见 `tests/test_segment_rediscrimination_matrix.py` 的四条 S08 对照测试与 `test_lesson81_original_figure_three_point7_relations`。
+> 实现入口：`_is_lesson78_abc_merge_candidate()`；只有当上述前提全部成立时才调用 `_merge_segments_same_direction()`。缺口候选必须扫描到 C 首次突破 A 极值之前（不能只看 C 起段后一根反向笔），因为标准特征序列尾部可能随后续反向元素才形成。回归见 `tests/test_segment_rediscrimination_matrix.py` 的 S08 对照测试、03690 5m 回溯用例与 `test_lesson81_original_figure_three_point7_relations`。
+>
+> **78 课古怪线段（第一种情况笔破坏未形成反向线段，S08 联动）**：若前段 A 由无缺口直接特征序列分型确认（`feature_sequence_fractal`），随后仅一根反向笔 B 未形成反向线段，C 随即同向突破 A 极值，则旧段 A 延续并吸收 B/C，而不是终止段链；该路径与上述「B 对 A 第二种情况缺口候选」的 A+B+C 规则分开实现（`_is_lesson78_first_type_failed_reversal()`）。回归见 `test_s08_first_type_failed_reversal_continues_prior_segment`；00728 5m 与 03690 5m 为该类/回溯修复样本。
 
 > **81 课原图对照（S10，仅限原文对应图形）**：0~9 点逐笔图中比较相邻高点 5 与 7：`5=7` 或 `5<7` → 1 段；`5>7` → 3 段。三组结论属于第二种情况，必须考虑第二特征序列及其包含处理；其中第二特征序列最后元素可以已进入后续反向线段并越过前候选极值，必须先完成分型判定再判断候选是否失效。该结论只针对原文对应图形，不得脱离图形推广为一般公式。回归见 `test_lesson81_original_figure_three_point7_relations`。
 

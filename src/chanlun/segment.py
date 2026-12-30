@@ -1308,10 +1308,12 @@ def _is_lesson78_abc_merge_candidate(
     previous_start_idx = index_by_bi_id.get(previous.start_bi_id)
     previous_end_idx = index_by_bi_id.get(previous.end_bi_id)
     candidate_start_idx = index_by_bi_id.get(candidate.start_bi_id)
+    candidate_end_idx = index_by_bi_id.get(candidate.end_bi_id)
     if (
         previous_start_idx is None
         or previous_end_idx is None
         or candidate_start_idx is None
+        or candidate_end_idx is None
     ):
         return False
 
@@ -1319,22 +1321,41 @@ def _is_lesson78_abc_merge_candidate(
     if b_start_idx >= len(bis) or bis[b_start_idx].direction == previous.direction:
         return False
 
-    # B 对 A 构成第二种情况候选：A 的反向特征序列必须在 B 起点形成缺口候选。
-    # 只观察到 C 起段后的首个反向笔即可，继续向后看会因后续包含关系改写标准序列。
-    reverse_end_idx = min(candidate_start_idx + 1, len(bis) - 1)
-    reverse_indices = [
-        idx
-        for idx in range(previous_start_idx + 1, reverse_end_idx + 1)
-        if bis[idx].direction != previous.direction
-    ]
-    if not reverse_indices:
+    # C 突破 A 对应极值的首次位置；缺口候选必须在这次突破之前已经出现。
+    break_idx: Optional[int] = None
+    candidate_upper_idx = min(candidate_end_idx, len(bis) - 1)
+    for idx in range(candidate_start_idx, candidate_upper_idx + 1):
+        bi = bis[idx]
+        if bi.direction != previous.direction:
+            continue
+        if previous.direction == BiDirection.UP and bi.high > previous.high:
+            break_idx = idx
+            break
+        if previous.direction == BiDirection.DOWN and bi.low < previous.low:
+            break_idx = idx
+            break
+    if break_idx is None:
         return False
-    gap_candidate_idx = _gap_feature_sequence_candidate(
-        bis,
-        reverse_indices,
-        previous.direction,
-    )
-    if gap_candidate_idx != b_start_idx:
+
+    # B 对 A 构成第二种情况候选：A 的反向特征序列在突破前必须于 B 起点
+    # 形成缺口候选。逐次加入反向元素检查，因为后续包含关系可能改写尾部标准序列。
+    reverse_indices: List[int] = []
+    has_gap_candidate_at_b = False
+    for idx in range(previous_start_idx + 1, break_idx + 1):
+        if bis[idx].direction == previous.direction:
+            continue
+        reverse_indices.append(idx)
+        if (
+            _gap_feature_sequence_candidate(
+                bis,
+                reverse_indices,
+                previous.direction,
+            )
+            == b_start_idx
+        ):
+            has_gap_candidate_at_b = True
+            break
+    if not has_gap_candidate_at_b:
         return False
 
     second_outcome, _is_delayed_true = _second_feature_sequence_gap_break_detail(
@@ -1344,6 +1365,39 @@ def _is_lesson78_abc_merge_candidate(
     # True：第二特征序列分型先成立（含同一笔同时确认分型与创新极值）→ 保留分界；
     # False：尚未构成完整分型即被 C 突破 A 极值 → 才允许 A+B+C 合一。
     return second_outcome is False
+
+
+def _is_lesson78_first_type_failed_reversal(
+    bis: List[Bi],
+    previous: Segment,
+    candidate: Segment,
+) -> bool:
+    """78课古怪线段：第一种情况笔破坏后未形成反向线段，旧段延续。
+
+    前提：A 由无缺口直接特征序列分型确认；随后只有一根反向破坏笔 B 未形成
+    反向线段，C 随即同向突破 A 极值 → 旧段吸收 B/C 延续。
+    """
+    if previous.direction != candidate.direction:
+        return False
+    if previous.stop_reason != "feature_sequence_fractal":
+        return False
+    if not _segment_advances_extreme(previous, candidate):
+        return False
+
+    index_by_bi_id = {bi.bi_id: idx for idx, bi in enumerate(bis)}
+    previous_end_idx = index_by_bi_id.get(previous.end_bi_id)
+    candidate_start_idx = index_by_bi_id.get(candidate.start_bi_id)
+    if previous_end_idx is None or candidate_start_idx is None:
+        return False
+
+    b_start_idx = previous_end_idx + 1
+    if (
+        b_start_idx >= len(bis)
+        or bis[b_start_idx].direction == previous.direction
+        or candidate_start_idx != b_start_idx + 1
+    ):
+        return False
+    return True
 
 
 def _merge_segments_same_direction(
@@ -2236,7 +2290,11 @@ def identify_segments(
                 # 时才视作旧段延续并合流；否则候选不是新线段，段链在上一段处终止。
                 # 06088 1m 2026-11-30 13:02~13:34：候选高点 2.43 < 前段高点 2.445
                 # → 不再输出 13:34 起的伪 up 段，避免出现「段-笔-段」空档。
-                if _is_lesson78_abc_merge_candidate(bis, previous, candidate):
+                if _is_lesson78_abc_merge_candidate(
+                    bis, previous, candidate
+                ) or _is_lesson78_first_type_failed_reversal(
+                    bis, previous, candidate
+                ):
                     segments[-1] = _merge_segments_same_direction(previous, candidate, bis)
                 else:
                     break

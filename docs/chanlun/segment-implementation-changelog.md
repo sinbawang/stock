@@ -7,6 +7,31 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：S08 回归修复（03690/00728 5m 段链截断）
+
+### 现象
+
+云发布 `03690`（美团）5m 结构图只有 4 根线段（112~113 笔）；排查全部 22 个持仓的云端图表后，`00728` 5m 也只有 2 根线段（61 笔，末段停在 bi11）。其余标的时间框未出现同量级截断。
+
+### 根因
+
+1. `_is_lesson78_abc_merge_candidate()` 只看到 `candidate_start + 1` 的反向元素；03690 5m 的缺口候选要到 C 起段后第 3 根反向元素（bi46）才出现，而首次跌破 A 低点在 bi47。预览太短导致 A+B+C 前提误判为 False，theory 同向候选分支直接 `break`，段链停在 bi41。
+2. 00728 5m 不是第二种情况 A+B+C：前段 A（down 3→11）由无缺口 `feature_sequence_fractal` 确认，随后仅一根反向笔 B（up12）未能起段，C（down13→33）创新低。这是第78课「第一种情况笔破坏后未形成反向线段 → 旧段延续」，S08 helper 未覆盖，导致段链停在 bi11。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | A+B+C 缺口候选改为从 A 起点逐次加入反向元素，扫描到 C 首次突破 A 极值之前（含同笔先分型判定）；新增 `_is_lesson78_first_type_failed_reversal()` 处理 A 为 `feature_sequence_fractal`、B 单根反向笔、C 同向突破 A 极值的旧段延续；theory 同向合流允许二者之一成立。 |
+| `tests/test_segment_rediscrimination_matrix.py` | 新增 `test_s08_abc_merge_looks_ahead_to_break_for_gap_candidate`（03690 5m 回溯快照）与 `test_s08_first_type_failed_reversal_continues_prior_segment`（00728 5m 构造）。 |
+| 文档 | `segment-spec.md` §5.2、`segment-implementation-guide.md`、`segment-original-review-matrix.md`、`segment-tasks.md`、`segment-visual-example-library.md` 同步两种规则边界与测试入口。 |
+
+### 闸门结果
+
+- `pytest tests/test_segment_rediscrimination_matrix.py -q`：49 passed。
+- 线段测试族：260 passed / 15 failed，失败集合与 HEAD 基线一致，无新增回归。
+- 云端 22 持仓全时间框复核：03690 5m 4→14 段、00728 5m 2→5 段；同时修复 601899 day 3→4、000591 1m 2→5，03690 day 尾部边界由 63→69 修正为 63→75；其余图表与修复前一致。
+
 ## 2026-12-30 快照：S08 A+B+C 合一改为显式前提校验
 
 ### 现象

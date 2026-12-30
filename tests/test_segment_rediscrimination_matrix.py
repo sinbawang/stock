@@ -32,6 +32,7 @@ from chanlun.segment import (
     _extend_segment,
     _gap_feature_sequence_candidate,
     _is_lesson78_abc_merge_candidate,
+    _is_lesson78_first_type_failed_reversal,
     _merge_segments_same_direction,
     _second_feature_sequence_gap_break_detail,
     _rediscriminate_gap_break,
@@ -1018,10 +1019,11 @@ def test_s08_abc_merge_allows_when_second_fractal_not_confirmed() -> None:
         _bi(1, BiDirection.DOWN, 20, 15),
         _bi(2, BiDirection.UP, 30, 15),
         _bi(3, BiDirection.DOWN, 30, 22),  # B 起点，A 的缺口候选
-        _bi(4, BiDirection.UP, 35, 20),    # C 直接突破 A 高点，第二序列尚未成完整分型
+        _bi(4, BiDirection.UP, 25, 20),    # 先形成缺口候选，尚未突破 A 高点
         _bi(5, BiDirection.DOWN, 28, 5),
+        _bi(6, BiDirection.UP, 35, 20),    # C 直接突破 A 高点，第二序列尚未成完整分型
     ]
-    previous, candidate = _s08_abc_stubs(final_end_bi_id=4, final_high=35.0)
+    previous, candidate = _s08_abc_stubs(final_end_bi_id=6, final_high=35.0)
 
     assert _second_feature_sequence_gap_break_detail(bis, 3) == (False, False)
     assert _is_lesson78_abc_merge_candidate(bis, previous, candidate) is True
@@ -1074,9 +1076,82 @@ def test_s08_abc_merge_rejects_advance_without_second_type_premise() -> None:
         _bi(1, BiDirection.DOWN, 20, 15),
         _bi(2, BiDirection.UP, 30, 15),
         _bi(3, BiDirection.DOWN, 18, 12),  # 与左元素重叠，不构成缺口候选
-        _bi(4, BiDirection.UP, 35, 12),
+        _bi(4, BiDirection.UP, 25, 12),
         _bi(5, BiDirection.DOWN, 28, 5),
+        _bi(6, BiDirection.UP, 35, 10),
     ]
-    previous, candidate = _s08_abc_stubs(final_end_bi_id=4, final_high=35.0)
+    previous, candidate = _s08_abc_stubs(final_end_bi_id=6, final_high=35.0)
 
     assert _is_lesson78_abc_merge_candidate(bis, previous, candidate) is False
+
+
+def test_s08_abc_merge_looks_ahead_to_break_for_gap_candidate() -> None:
+    """03690 5m：缺口候选在 C 起段后第 3 根反向笔才成形，不能只看到 start+1。"""
+    bis = [
+        _bi(31, BiDirection.DOWN, 69.9, 67.6),
+        _bi(32, BiDirection.UP, 69.4, 67.6),
+        _bi(33, BiDirection.DOWN, 69.4, 67.9),
+        _bi(34, BiDirection.UP, 69.7, 67.9),
+        _bi(35, BiDirection.DOWN, 69.7, 68.5),
+        _bi(36, BiDirection.UP, 69.4, 68.5),
+        _bi(37, BiDirection.DOWN, 69.4, 65.2),
+        _bi(38, BiDirection.UP, 66.55, 65.2),
+        _bi(39, BiDirection.DOWN, 66.55, 65.85),
+        _bi(40, BiDirection.UP, 66.75, 65.85),
+        _bi(41, BiDirection.DOWN, 66.75, 64.1),
+        _bi(42, BiDirection.UP, 67.25, 64.1),
+        _bi(43, BiDirection.DOWN, 67.25, 64.25),
+        _bi(44, BiDirection.UP, 65.6, 64.25),
+        _bi(45, BiDirection.DOWN, 65.6, 64.95),
+        _bi(46, BiDirection.UP, 66.15, 64.95),
+        _bi(47, BiDirection.DOWN, 66.15, 63.7),  # 首次跌破 A 低点
+        _bi(48, BiDirection.UP, 65.1, 63.7),
+        _bi(49, BiDirection.DOWN, 65.1, 63.7),
+        _bi(50, BiDirection.UP, 64.2, 63.7),
+        _bi(51, BiDirection.DOWN, 64.2, 63.0),
+    ]
+    previous = SimpleNamespace(
+        direction=BiDirection.DOWN,
+        start_bi_id=31,
+        end_bi_id=41,
+        high=69.9,
+        low=64.1,
+    )
+    candidate = SimpleNamespace(
+        direction=BiDirection.DOWN,
+        start_bi_id=43,
+        end_bi_id=51,
+        high=67.25,
+        low=63.0,
+    )
+
+    assert _is_lesson78_abc_merge_candidate(bis, previous, candidate) is True
+
+
+def test_s08_first_type_failed_reversal_continues_prior_segment() -> None:
+    """00728 5m：第一种情况笔破坏未形成反向线段，后续同向突破 → 旧段延续。"""
+    bis = [
+        _bi(8, BiDirection.DOWN, 20, 10),
+        _bi(9, BiDirection.UP, 12, 10),
+        _bi(10, BiDirection.DOWN, 12, 8),
+    ]
+    previous = SimpleNamespace(
+        direction=BiDirection.DOWN,
+        start_bi_id=8,
+        end_bi_id=8,
+        high=20,
+        low=10,
+        stop_reason="feature_sequence_fractal",
+    )
+    candidate = SimpleNamespace(
+        direction=BiDirection.DOWN,
+        start_bi_id=10,
+        end_bi_id=10,
+        high=12,
+        low=8,
+        stop_reason="exhausted_confirmed_bis",
+    )
+
+    assert _is_lesson78_first_type_failed_reversal(bis, previous, candidate) is True
+    previous.stop_reason = "exhausted_confirmed_bis"
+    assert _is_lesson78_first_type_failed_reversal(bis, previous, candidate) is False
