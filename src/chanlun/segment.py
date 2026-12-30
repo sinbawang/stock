@@ -644,10 +644,11 @@ def _build_standard_feature_sequence(
             continue
 
         previous = elements[-1]
-        if current.high >= previous.high and current.low >= previous.low:
-            trend_up = True
-        elif current.high <= previous.high and current.low <= previous.low:
-            trend_up = False
+        if initial_trend_up is None:
+            if current.high >= previous.high and current.low >= previous.low:
+                trend_up = True
+            elif current.high <= previous.high and current.low <= previous.low:
+                trend_up = False
         elements.append(current)
 
     return elements
@@ -1037,12 +1038,6 @@ def _second_feature_sequence_gap_break_detail(
         if feature_bi.direction != feature_direction:
             return None, False
 
-        if candidate_direction == BiDirection.DOWN:
-            if feature_bi.high > pivot_extreme:
-                return False, False
-        elif feature_bi.low < pivot_extreme:
-            return False, False
-
         current = _FeatureSequenceElement(
             high=feature_bi.high,
             low=feature_bi.low,
@@ -1077,6 +1072,14 @@ def _second_feature_sequence_gap_break_detail(
                 )
             if is_fractal:
                 return True, False
+
+        # 第81课：右元素本身可能已经进入下一条反向线段并越过候选极值；
+        # 必须先检查它是否完成第二特征序列分型，不能在成型的同一元素上先撤销候选。
+        if candidate_direction == BiDirection.DOWN:
+            if feature_bi.high > pivot_extreme:
+                return False, False
+        elif feature_bi.low < pivot_extreme:
+            return False, False
 
         feature_idx += 2
 
@@ -2120,7 +2123,7 @@ def identify_segments(
             enable_fallback_reverse_break=enable_fallback_reverse_break,
             enable_same_direction_fallback=enable_same_direction_fallback,
             strict_second_feature_sequence=not practical_mode,
-            allow_weak_reextension=bool(segments),
+            allow_weak_reextension=True,
         )
         if result is None:
             index += 1

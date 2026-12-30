@@ -108,6 +108,8 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 
 > **78 课 A+B+C 合一（精确前提）**：当线段 B 对 A 属于第二种情况，而线段 C 没有形成第二特征序列分型又直接新高/新低时，A、B、C 只能合起来算一个线段。不能把「任意同向候选推进前段极值」都泛化为该规则。
 
+> **81 课原图对照（S10，仅限原文对应图形）**：0~9 点逐笔图中比较相邻高点 5 与 7：`5=7` 或 `5<7` → 1 段；`5>7` → 3 段。三组结论属于第二种情况，必须考虑第二特征序列及其包含处理；其中第二特征序列最后元素可以已进入后续反向线段并越过前候选极值，必须先完成分型判定再判断候选是否失效。该结论只针对原文对应图形，不得脱离图形推广为一般公式。回归见 `test_lesson81_original_figure_three_point7_relations`。
+
 > `feature_sequence_gap_fractal_delayed_true` 的「弱同向轮次后延迟确认」属于 practical 工程扩展，非原文定义；theory 不应产出该码。
 
 ### 5.3 反向笔破坏关键点（practical 工程兜底，非理论终结）

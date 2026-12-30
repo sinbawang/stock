@@ -149,7 +149,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 
 ### 有缺口的第二种情况
 
-- **theory（S06 严格路径）**：若反向特征序列分型的第一、第二元素之间存在缺口，不立刻终结旧线段；由 `_second_feature_sequence_gap_break_detail()` 从候选极值点开始构造反向走势的第二特征序列，整段严格做包含处理，等待完整反向分型后才确认旧线段在候选极值处终结（`feature_sequence_gap_fractal`）。若反向笔先突破候选极值，则候选失效、旧段延续。只满足分型左侧条件或同向第三笔先破第一笔终点都不足以确认。
+- **theory（S06/S10 严格路径）**：若反向特征序列分型的第一、第二元素之间存在缺口，不立刻终结旧线段；由 `_second_feature_sequence_gap_break_detail()` 从候选极值点开始构造反向走势的第二特征序列，整段严格做包含处理，等待完整反向分型后才确认旧线段在候选极值处终结（`feature_sequence_gap_fractal`）。先检查完整分型，再检查候选极值越界（81 课：右元素进入下一条线段并创出新高/新低不先撤销前段顶底）。若反向笔先突破候选极值且未形成完整分型，则候选失效、旧段延续。只满足分型左侧条件或同向第三笔先破第一笔终点都不足以确认。81 课三关系回归见 `test_lesson81_original_figure_three_point7_relations`。
 - **practical（71 课捷径近似）**：显式通过 `use_shortcut=True` 调用 `_rediscriminate_gap_break_detail_shortcut()`，按「后续同向第三笔先破第一笔终点 → 确认；后续反向笔先破第一笔起点 → 撤销候选」近似处理，可产出 `feature_sequence_gap_fractal` 或 `feature_sequence_gap_fractal_delayed_true`。该路径与 theory 严格第二特征序列流程分离，不能作为理论证明。
 
 ### 第一笔破坏前线段（71 课特殊分支）

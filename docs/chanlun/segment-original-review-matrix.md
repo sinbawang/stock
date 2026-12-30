@@ -16,6 +16,7 @@
 - 第67课：线段划分标准与第一/第二种情况。
 - 第71课：线段划分标准的再分辨。
 - 第78课：继续说线段的划分（第二种情况第二特征序列的包含处理、A+B+C 合一）。
+- 第81课：图例、更正及分型、走势类型的哲学本质（5 与 7 原图、71 课最后一图勘误、第二种情况必须考虑第二特征序列与包含关系）。
 
 说明：
 
@@ -27,10 +28,11 @@
 | 课次 | 原文关键点（摘要） | 当前文档映射 | 判定 | 后续动作 |
 | --- | --- | --- | --- | --- |
 | 62 | 线段必须建立在笔的结构稳定性之上，不能脱离分型、笔的确认链。 | [segment-implementation-guide.md](segment-implementation-guide.md) 已明确线段仅基于确认笔生成。 | 基本一致 | 补“未确认尾笔不入段”的标准负例图。 |
-| 63 | 基本概念梳理；线段必须在笔的稳定结构之上，不能把候选状态误写成已确认结构（该课不是线段替代/确认规则的主要原文出处）。 | [segment-implementation-guide.md](segment-implementation-guide.md) 已区分确认线段与未确认尾段。 | 仅作背景参考 | 已补“候选终结 vs 已确认终结”的对照模板，见 [segment-visual-example-library.md](segment-visual-example-library.md) 第 6 节；真实样本先看 `SZ.000651 30m` 的尾部待确认案例。 |
+| 63 | 基本概念梳理（递归定义、图表周期与走势级别区分）；线段必须在笔的稳定结构之上，不能把候选状态误写成已确认结构。**该课不作为线段替代/确认边界的主要原文依据**，替代与确认边界必须回到 67、71、78、81 课。 | [segment-implementation-guide.md](segment-implementation-guide.md) 已区分确认线段与未确认尾段；与基础结构复核矩阵对第 63 课的定位保持一致。 | 仅作背景参考，非替代/确认边界依据 | 已补“候选终结 vs 已确认终结”的对照模板，见 [segment-visual-example-library.md](segment-visual-example-library.md) 第 6 节；真实样本先看 `SZ.000651 30m` 的尾部待确认案例。 |
 | 67 | 起段三笔必须满足公共重叠；反向特征序列分型和第一/第二种情况是线段确认核心。 | [segment-spec.md](segment-spec.md) 与 [segment-implementation-guide.md](segment-implementation-guide.md) 已覆盖起段三笔公共重叠、直接分型终结、缺口第二种情况的严格第二特征序列流程。 | theory 基本一致；practical 有明确近似层 | 已补“第一种情况/第二种情况/再分辨”并列模板，见 [segment-visual-example-library.md](segment-visual-example-library.md) 第 7 节；当前可先对照 `SZ.000591 15m` 与 `HK.00700 15m` 两个真实回归窗口。 |
 | 71 | 在「转折点第一笔已破坏前线段」前提下：第一笔延伸出三笔且第三笔破第一笔结束位置 → 新段成立；若第三笔被第一笔包含，则按后续先破终点/先破起点决定新段或旧段延续。该规则有前提，不是所有缺口第二种情况的捷径；此外特征序列包含处理的前提是同一特征序列，假设转折点前后两个元素（e₁、e₂）不做普通包含合并（S04）。 | [segment-spec.md](segment-spec.md) §5.1.1（S04 包含关系适用范围）与 §5.4（71 课特殊分支）已单列；[segment-implementation-guide.md](segment-implementation-guide.md) 记录 `_contains` 的 prior/new 边界豁免与 theory 独立分支；背景分析见 [../analysis/chanlun-line-segment-original-and-comparison.md](../analysis/chanlun-line-segment-original-and-comparison.md)。 | theory 特殊分支与 S04 分界点豁免已落地；practical 捷径为工程近似 | 已补 S04 回归：`test_s04_feature_sequence_boundary_exemption_skips_cross_boundary_merge`（e₁/e₂ 不并、e₂/e₃ 可并）与 `test_s04_only_prior_new_boundary_is_exempt_from_inclusion`；同时保留 R6 与“先破起点撤销候选”反例。 |
 | 78 | 第二种情况的第二特征序列分型判断必须严格按包含关系处理；缺口后 C 段未形成第二特征序列分型又直接新高/新低时，A+B+C 只能算一个线段。 | **theory**：`_second_feature_sequence_gap_break_detail()` 严格构造第二特征序列、整段包含处理并等待完整反向分型（不满足左侧条件不等于确认，见 S06 反例测试；且第二特征序列不适用 §5.1.1 第一种情况的跨界不并豁免）；**practical**：保留 71 课捷径近似（`_rediscriminate_gap_break_detail_shortcut()`）并产出 `feature_sequence_gap_fractal_delayed_true`。A+B+C 当前仍由「缺口候选失效 → 旧段延续吸收 B → 同方向候选经 `_merge_segments_same_direction` 合流」近似承接，`_segment_advances_extreme` 不是完整 A/B/C 前提证明。 | theory 一致（第二特征序列严格包含）；practical 明确为近似；A+B+C 映射待真实窗口继续核对 | 已更新 S06 反例与流程分离用例：`test_78_second_feature_sequence_requires_complete_fractal_not_left_condition`、`test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence`；A+B+C metadata 用例仍为 `test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`。 |
+| 81 | 原图 5 与 7 的比较（只针对原文对应图形）：`5=7` 或 `5<7` 为 1 段，`5>7` 为 3 段；属于第二种线段破坏，必须考虑第二特征序列及其包含处理。同时明确更正 71 课最后一图画错：类似 7 的位置应低于类似 5 才是三段。 | [segment-feature-sequence-and-fractal-confirmation.md](segment-feature-sequence-and-fractal-confirmation.md) §4.2 已逐笔还原 0~9 点；`tests/segment_lesson_boundary_fixtures.py` 已正式转录原图为 `LESSON_81_BASE_POINTS` / `lesson81_bis()`；`_second_feature_sequence_gap_break_detail()` 先判定完整分型再检查候选极值越界，避免第三段新高误撤销前段顶。 | theory 与原图三关系一致；不能脱离原图推广为一般公式；practical 仍保留捷径近似 | 三个只改变点 7 的对照回归：`test_lesson81_original_figure_three_point7_relations`（`5=7→1段`、`5<7→1段`、`5>7→3段`）。 |
 
 ## 3. 当前偏差与边界
 
@@ -64,3 +66,4 @@
 - `books/chanzhongshuochan_lessons/articles_md/lesson_067_教你炒股票67：线段的划分标准.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_071_教你炒股票71：线段划分标准的再分辨.md`
 - `books/chanzhongshuochan_lessons/articles_md/lesson_078_教你炒股票78：继续说线段的划分.md`
+- `books/chanzhongshuochan_lessons/articles_md/lesson_081_教你炒股票81：图例、更正及分型、走势类型的哲学本质.md`

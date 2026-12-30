@@ -26,6 +26,7 @@
 5. `books/chanzhongshuochan_lessons/articles_md/lesson_067_教你炒股票67：线段的划分标准.md`
 6. `books/chanzhongshuochan_lessons/articles_md/lesson_071_教你炒股票71：线段划分标准的再分辨.md`
 7. `books/chanzhongshuochan_lessons/articles_md/lesson_078_教你炒股票78：继续说线段的划分.md`
+8. `books/chanzhongshuochan_lessons/articles_md/lesson_081_教你炒股票81：图例、更正及分型、走势类型的哲学本质.md`
 
 当前 review 时应优先回答三件事：
 

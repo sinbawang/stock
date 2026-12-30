@@ -7,6 +7,31 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：S10 第81课勘误与「5 与 7」三段对照
+
+### 现象
+
+复核指出 `segment-original-review-matrix.md` 只覆盖 62/63/67/71/78，缺少第81课；81课明确更正71课最后一图，并给出原图相邻高点 5/7 的三组答案：`5=7` 与 `5<7` 为 1 段，`5>7` 为 3 段。原图三关系是第二种情况 + 第二特征序列 + 包含处理的最佳原始回归样本。
+
+### 根因
+
+- 第二特征序列判定原先在加入当前特征元素后、分型检查前就因 `feature_bi` 越过候选极值返回 False，导致 `5>7` 时第三段新高点9误撤销前段顶；
+- 第一段弱同向未创出新高时禁止 `weak_reextension`，导致 `5=7` 相等高点在首段被过早截断为多个 pending 段；
+- 复核矩阵缺少 81 课且第 63 课定位措辞不够明确（该课仅背景/基本概念，不是线段替代/确认边界主要依据）。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | `_second_feature_sequence_gap_break_detail()` 先做完整第二特征序列分型检查，再做候选极值越界撤销；`identify_segments()` 首段也允许弱同向后的后续同向笔创出新高/新低时继续延伸。 |
+| `tests/segment_lesson_boundary_fixtures.py` / `tests/test_segment_lesson_boundary_fixtures.py` | 正式转录81课原图 `LESSON_81_BASE_POINTS` / `lesson81_bis()`，新增三个只改变点7关系的对照测试 `test_lesson81_original_figure_three_point7_relations`。 |
+| 文档 | `segment-original-review-matrix.md` 增加第81课行并修正第63课定位；`segment-feature-sequence-and-fractal-confirmation.md`、`segment-review-entry.md`、`segment-tasks.md` 同步。 |
+
+### 闸门结果
+
+- `pytest tests/test_segment_lesson_boundary_fixtures.py -q`：12 passed（含81课三个对照）。
+- 线段测试族：247 passed / 15 failed，失败集合与修改前 HEAD 基线一致，无新增回归。
+
 ## 2026-12-30 快照：S04 特征序列包含关系缺少必要例外
 
 ### 现象

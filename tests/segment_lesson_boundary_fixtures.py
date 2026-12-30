@@ -36,6 +36,42 @@ def _bi(bi_id: int, direction: BiDirection, high: float, low: float) -> Bi:
     )
 
 
+# 第81课原图 0~9 点逐笔转录（相邻两点为一笔）：
+# 0 低点 → 1 高点 → 2 低点 → 3 首段假设顶 → 4 低点 → 5 高点 → 6 低点 → 7 高点 → 8 低点 → 9 高点。
+# 缠师答案只比较相邻高点 5 与 7：5=7 或 5<7 为一段，5>7 为三段；点9高于点3属于后续第三段新高。
+LESSON_81_BASE_POINTS: tuple[float | None, ...] = (
+    10.0,  # 0
+    13.0,  # 1
+    11.0,  # 2
+    18.0,  # 3 首段假设顶
+    14.0,  # 4
+    16.0,  # 5
+    13.0,  # 6
+    None,  # 7 对照位（由测试参数填入）
+    14.0,  # 8
+    19.0,  # 9 第三段新高（高于点3）
+)
+
+
+def lesson81_bis(point7: float) -> list[Bi]:
+    points = tuple(point7 if value is None else value for value in LESSON_81_BASE_POINTS)
+    directions = (
+        BiDirection.UP,
+        BiDirection.DOWN,
+        BiDirection.UP,
+        BiDirection.DOWN,
+        BiDirection.UP,
+        BiDirection.DOWN,
+        BiDirection.UP,
+        BiDirection.DOWN,
+        BiDirection.UP,
+    )
+    return [
+        _bi(index, directions[index], max(points[index], points[index + 1]), min(points[index], points[index + 1]))
+        for index in range(len(directions))
+    ]
+
+
 def get_lesson_boundary_cases() -> list[LessonBoundaryCase]:
     return [
         LessonBoundaryCase(

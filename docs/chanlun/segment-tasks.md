@@ -109,6 +109,7 @@
 ## 当前 blocker
 
 - **S04 已落地（theory）**：第 71/78 课特征序列包含关系适用范围已单列 `segment-spec.md` §5.1.1；实现层 `_contains(...)` 对 `belongs_to_prior_segment ↔ belongs_to_new_segment` 的跨假设转折点边界返回 `False`，`_boundary_feature_sequence_triplet()` 按候选转折点切分前/后序列分别标准化（e₁↔e₂ 不并、e₂↔e₃ 可并），第二特征序列仍整段严格包含处理。回归锁定：`test_s04_feature_sequence_boundary_exemption_skips_cross_boundary_merge`、`test_s04_only_prior_new_boundary_is_exempt_from_inclusion`。
+- **S10 已落地（theory）**：第81课原图 0~9 点已转录为 `tests/segment_lesson_boundary_fixtures.py::lesson81_bis()`，并新增三个只改变点 7 的点位关系对照（`5=7→1段`、`5<7→1段`、`5>7→3段`，`test_lesson81_original_figure_three_point7_relations`）。实现修复两处：第二特征序列先检查完整反向分型再检查候选极值越界（右元素进入下一段新高不先撤销前段顶）；首段弱同向未创新高允许后续同向笔再创新高时继续延伸。该三关系只适用于81课原图，不推广为一般公式。
 - **S06/S07 已落地（theory）**：缺口第二种情况 strict theory 由 `_second_feature_sequence_gap_break_detail()` 等待第二特征序列严格包含处理后的完整反向分型，不再用「同向第三笔先破第一笔终点」或分型左侧条件提前确认；71 课「第一笔破坏前线段」保留为有明确前提的独立分支。practical 的 71 课捷径单列于 `_rediscriminate_gap_break_detail_shortcut()`，只作工程近似并产出 `feature_sequence_gap_fractal_delayed_true`。回归锁定：`test_78_second_feature_sequence_requires_complete_fractal_not_left_condition`（E1/E2/E3 反例）、`test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence`。
 - 78 课「A+B+C 合一」的精确前提（B 对 A 第二种情况、C 未形成第二特征序列分型又直接新高/新低）目前仍由 `_segment_advances_extreme` 的工程映射近似承接，需在真实窗口继续审计，不能等同于完整原文证明。
 - reclaim / 重写 与 gap 再分辨交界仍是理论语义最复杂的一环，后续继续在真实窗口核对段链与 pending 边界。

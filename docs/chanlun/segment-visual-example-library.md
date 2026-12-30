@@ -383,6 +383,18 @@ flowchart LR
 - 当前使用方式：先把它作为后续截图落点和人工核图入口；下一步重点应画清第 2 段 `feature_sequence_gap_fractal` 与第 5 段 `exhausted_confirmed_bis` 之间的结构连接，说明为什么中段已出现缺口分型确认，而尾段仍未闭合。
 - 消费红线：若只看到首个或中间某个 `reverse_break` confirmed 地标，就把整个窗口压缩成“已经完全确认结束”，会忽略同窗口中仍存在的 `feature_sequence_gap_fractal` 转折链和最后一段未稳定尾部。
 
+### 7.10 规范回归案例 H: S10 第81课原图「5 与 7」三关系对照
+
+| 关系 | 点7 | 预期 theory 段数 | 预期结构 |
+| --- | --- | --- | --- |
+| `5 = 7` | 16.0 | 1 段 | `up 0-8`（无第二特征序列底分型，旧段延续） |
+| `5 < 7` | 16.5 | 1 段 | `up 0-8`（f₂ 包含 f₁，二次序列压缩后无分型） |
+| `5 > 7` | 15.5 | 3 段 | `up 0-2`（`feature_sequence_gap_fractal`）→ `down 3-5`（`feature_sequence_fractal`）→ `up 6-8` |
+
+- 原图 0~9 点转录与对照实现：`tests/segment_lesson_boundary_fixtures.py::LESSON_81_BASE_POINTS` / `lesson81_bis()`；
+- 回归：`tests/test_segment_lesson_boundary_fixtures.py::test_lesson81_original_figure_three_point7_relations`；
+- 口径边界：三关系只针对第81课原文对应图形，不能脱离图形推广为一般公式；practical 的 71 课捷径为工程近似。
+
 ## 8. 重写 / 吸收 / 复用对照示例
 
 场景目标：解释为什么同一段历史图会在后续右侧结构出现后改口，以及这种改口应如何稳定映射到字段、文案和图例，而不是让旧结论和新结论并存冲突。

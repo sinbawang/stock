@@ -8,7 +8,7 @@ from chanlun.segment import (
     classify_stop_reason,
     identify_segments,
 )
-from tests.segment_lesson_boundary_fixtures import get_lesson_boundary_cases
+from tests.segment_lesson_boundary_fixtures import get_lesson_boundary_cases, lesson81_bis
 
 
 LESSON_CASES = get_lesson_boundary_cases()
@@ -68,3 +68,38 @@ def test_lesson78_practical_is_not_shorter_than_theory() -> None:
     )
 
     assert len(practical_segments) >= len(theory_segments)
+
+
+@pytest.mark.parametrize(
+    ("point5", "point7", "expected_segment_count"),
+    [
+        (16.0, 16.0, 1),
+        (16.0, 16.5, 1),
+        (16.0, 15.5, 3),
+    ],
+    ids=["5=7->1段", "5<7->1段", "5>7->3段"],
+)
+def test_lesson81_original_figure_three_point7_relations(
+    point5: float, point7: float, expected_segment_count: int
+) -> None:
+    """S10：81 课原图逐笔转录，只改变点 7 与点 5 的关系。"""
+    assert point5 == 16.0
+    segments = identify_segments(
+        lesson81_bis(point7),
+        termination_mode="theory",
+        bootstrap_mode=SEGMENT_BOOTSTRAP_FIRST_VALID_SEED,
+        strict_segment_rules=True,
+    )
+
+    assert len(segments) == expected_segment_count
+    if expected_segment_count == 1:
+        assert segments[0].direction.value == "up"
+        assert (segments[0].start_bi_id, segments[0].end_bi_id) == (0, 8)
+    else:
+        assert [
+            (segment.direction.value, segment.start_bi_id, segment.end_bi_id)
+            for segment in segments
+        ] == [("up", 0, 2), ("down", 3, 5), ("up", 6, 8)]
+        assert segments[0].stop_reason == "feature_sequence_gap_fractal"
+        assert segments[0].is_confirmed is True
+        assert segments[1].stop_reason == "feature_sequence_fractal"
