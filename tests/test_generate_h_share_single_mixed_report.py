@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 SCRIPTS = ROOT / "scripts"
@@ -406,3 +408,141 @@ def test_save_technical_report_respects_custom_output_dir_and_writes_artifacts(t
     else:
         assert payload["precision_window_display"] is None
         assert payload["summary"]["precision_window_display"] is None
+
+def test_hk_minute_fetch_falls_back_to_local_store_rows(monkeypatch) -> None:
+    local_rows = [
+        {"ts": "2026-06-30 10:00", "open": 1.0, "high": 1.1, "low": 0.9, "close": 1.0, "volume": 1},
+        {"ts": "2026-12-29 16:00", "open": 2.0, "high": 2.1, "low": 1.9, "close": 2.0, "volume": 2},
+    ]
+    calls: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        module,
+        "load_local_rows",
+        lambda symbol, market, timeframe: (calls.append((symbol, market, timeframe)) or local_rows),
+    )
+    monkeypatch.setattr(
+        module,
+        "fetch_hk_minute_with_policy",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("xueqiu HTTP 400")),
+    )
+    monkeypatch.setattr(
+        module,
+        "get_last_fetch_metadata",
+        lambda: {
+            "source_attempts": [
+                {"source": "xueqiu", "status": "error", "error": "HTTP 400"},
+                {"source": "akshare", "status": "error", "error": "failed"},
+            ]
+        },
+    )
+
+    rows, used_source, fetch_meta = module._fetch_hk_minute_rows_with_local_fallback(
+        symbol="00175",
+        timeframe="30m",
+        period="30",
+        start="2026-07-03 09:30",
+        end=None,
+        adjust="",
+        primary_source="xueqiu",
+        fallback_sources=("akshare",),
+        min_rows=480,
+        stop_on_sufficient_rows=True,
+    )
+
+    assert calls == [("00175", "HK", "30m")]
+    assert [row["ts"] for row in rows] == ["2026-12-29 16:00"]
+    assert used_source == "local_store_fallback"
+    assert fetch_meta["actual_source"] == "local_store_fallback"
+    assert fetch_meta["source_attempts"][-1] == {
+        "source": "local_store_fallback",
+        "status": "ok",
+        "row_count": 1,
+    }
+    assert "RuntimeError: xueqiu HTTP 400" in str(fetch_meta["remote_error"])
+
+
+def test_hk_minute_fetch_reraises_when_local_store_has_no_rows(monkeypatch) -> None:
+    monkeypatch.setattr(module, "load_local_rows", lambda symbol, market, timeframe: [])
+    monkeypatch.setattr(
+        module,
+        "fetch_hk_minute_with_policy",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("xueqiu HTTP 400")),
+    )
+    monkeypatch.setattr(module, "get_last_fetch_metadata", lambda: {"source_attempts": []})
+
+    with pytest.raises(RuntimeError, match="xueqiu HTTP 400"):
+        module._fetch_hk_minute_rows_with_local_fallback(
+            symbol="00175",
+            timeframe="30m",
+            period="30",
+            start="2026-07-03 09:30",
+            end=None,
+            adjust="",
+            primary_source="xueqiu",
+            fallback_sources=("akshare",),
+            min_rows=480,
+            stop_on_sufficient_rows=True,
+        )
+
+
+def test_save_technical_report_uses_local_store_fallback_when_hk_fetch_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    rows = [
+        {"ts": "2026-07-03 09:30", "open": 10.0, "high": 10.2, "low": 9.8, "close": 10.1, "volume": 100},
+        {"ts": "2026-12-29 16:00", "open": 14.4, "high": 14.6, "low": 14.3, "close": 14.5, "volume": 200},
+    ]
+    raw_bars = [SimpleNamespace(ts="2026-07-03 09:30"), SimpleNamespace(ts="2026-12-29 16:00")]
+    monkeypatch.setattr(module, "fetch_hk_minute_with_policy", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("xueqiu HTTP 400")))
+    monkeypatch.setattr(module, "load_local_rows", lambda symbol, market, timeframe: rows)
+    monkeypatch.setattr(
+        module,
+        "get_last_fetch_metadata",
+        lambda: {"source_attempts": [{"source": "xueqiu", "status": "error", "error": "HTTP 400"}]},
+    )
+    monkeypatch.setattr(module, "save_hk_minute_csv", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "read_bars_from_csv", lambda *args, **kwargs: raw_bars)
+    monkeypatch.setattr(module, "clean_bars", lambda bars: bars)
+    monkeypatch.setattr(module, "normalize_bars", lambda bars: [SimpleNamespace(idx=0), SimpleNamespace(idx=1)])
+    monkeypatch.setattr(module, "write_normalized_csv", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "identify_fractals", lambda *args, **kwargs: [])
+    monkeypatch.setattr(module, "filter_consecutive_fractals", lambda fractals: fractals)
+    monkeypatch.setattr(module, "identify_bis", lambda *args, **kwargs: [])
+    monkeypatch.setattr(module, "identify_segments", lambda *args, **kwargs: [])
+    monkeypatch.setattr(module, "identify_zhongshu", lambda *args, **kwargs: [])
+    monkeypatch.setattr(module, "calculate_macd", lambda *args, **kwargs: [])
+    monkeypatch.setattr(module, "export_fractals", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "export_confirmed_fractals", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "export_bis", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "export_segments", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "export_zhongshus", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "export_macd", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "prune_analyze_csv_families", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "analyze_current_state", lambda *args, **kwargs: "analysis")
+    monkeypatch.setattr(module, "extract_signals", lambda *args, **kwargs: {})
+    monkeypatch.setattr(module, "build_advice", lambda *args, **kwargs: "建议：观察")
+    monkeypatch.setattr(
+        module,
+        "build_technical_summary",
+        lambda *args, **kwargs: {"conclusion": "偏强", "suggestion": "观察"},
+    )
+
+    _, output_path = module._save_technical_report(
+        symbol="00175",
+        name="吉利汽车",
+        output_dir=tmp_path,
+        start="2026-07-03 09:30",
+        end=None,
+        adjust="",
+        primary_source="xueqiu",
+        fallback_sources=("akshare",),
+        export_structure_images=False,
+        generate_lower_precision=False,
+    )
+
+    payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["source"] == "local_store_fallback"
+    assert payload["source_actual"] == "local_store_fallback"
+    assert payload["data_fetch"]["actual_source"] == "local_store_fallback"
+    assert payload["data_fetch"]["source_attempts"][-1]["source"] == "local_store_fallback"
+    assert "RuntimeError: xueqiu HTTP 400" in payload["data_fetch"]["remote_error"]

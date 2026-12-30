@@ -26,6 +26,7 @@ from chanlun.default_ranges import default_structure_start
 from chanlun.data import read_bars_from_csv
 from chanlun.data.cleaner import clean_bars
 from chanlun.data.hk_minute_fetcher import fetch_hk_minute_with_policy, get_last_fetch_metadata, save_to_csv as save_hk_minute_csv
+from chanlun.data.local_bar_store import load_local_rows
 from chanlun.data.source_profiles import available_source_profiles, resolve_hk_minute_source_selection
 from chanlun.fractal import filter_consecutive_fractals, identify_fractals
 from chanlun.normalize import normalize_bars
@@ -201,6 +202,70 @@ def _resolve_minute_fallback_sources(primary_source: str, fallback_sources: tupl
     return resolved_fallback_sources
 
 
+def _load_hk_local_store_fallback_rows(symbol: str, timeframe: str, start: str | None) -> list[dict]:
+    try:
+        rows = load_local_rows(symbol, "HK", timeframe)
+    except OSError:
+        return []
+    if not rows:
+        return []
+    if start:
+        start_text = str(start).strip()
+        filtered = [row for row in rows if str(row.get("ts") or "") >= start_text]
+        if filtered:
+            return filtered
+    return rows
+
+
+def _fetch_hk_minute_rows_with_local_fallback(
+    *,
+    symbol: str,
+    timeframe: str,
+    period: str,
+    start: str,
+    end: str | None,
+    adjust: str,
+    primary_source: str,
+    fallback_sources: tuple[str, ...] | None,
+    min_rows: int,
+    stop_on_sufficient_rows: bool,
+) -> tuple[list[dict], str, dict[str, object]]:
+    try:
+        rows, used_source = fetch_hk_minute_with_policy(
+            symbol,
+            period=period,
+            start=start,
+            end=end,
+            adjust=adjust,
+            primary_source=primary_source,
+            fallback_sources=fallback_sources,
+            min_rows=min_rows,
+            stop_on_sufficient_rows=stop_on_sufficient_rows,
+        )
+        return rows, used_source, get_last_fetch_metadata()
+    except Exception as exc:  # noqa: BLE001 - 远端源失败时复用已同步的本地 K 线缓存
+        local_rows = _load_hk_local_store_fallback_rows(symbol, timeframe, start)
+        if not local_rows:
+            raise
+        failed_meta = get_last_fetch_metadata() or {}
+        remote_error = f"{type(exc).__name__}: {exc}"
+        print(
+            f"WARN {symbol} {timeframe} 港股分钟远端抓取失败，改用本地 K 线缓存 "
+            f"{len(local_rows)} 根: {remote_error}",
+            flush=True,
+        )
+        source_attempts = list(failed_meta.get("source_attempts") or [])
+        source_attempts.append(
+            {"source": "local_store_fallback", "status": "ok", "row_count": len(local_rows)}
+        )
+        meta: dict[str, object] = {
+            "actual_source": "local_store_fallback",
+            "source_attempts": source_attempts,
+            "remote_error": remote_error,
+        }
+        return local_rows, "local_store_fallback", meta
+
+
 def _load_existing_fundamental_ref(base_path: Path) -> FundamentalBriefRef | None:
     if not base_path.exists():
         return None
@@ -261,8 +326,9 @@ def _build_lower_precision_entry(
     signals: dict[str, object],
     export_structure_images: bool,
 ) -> dict[str, object] | None:
-    rows, used_source = fetch_hk_minute_with_policy(
-        symbol,
+    rows, used_source, fetch_meta = _fetch_hk_minute_rows_with_local_fallback(
+        symbol=symbol,
+        timeframe=LOWER_PRECISION_TIMEFRAME,
         period="5",
         start=start,
         end=end,
@@ -272,7 +338,6 @@ def _build_lower_precision_entry(
         min_rows=LOWER_PRECISION_SOURCE_PROBE_MIN_ROWS,
         stop_on_sufficient_rows=True,
     )
-    fetch_meta = get_last_fetch_metadata()
     actual_source = str(fetch_meta.get("actual_source") or used_source)
     if not rows:
         return None
@@ -306,6 +371,7 @@ def _build_lower_precision_entry(
         source=used_source,
         actual_source=actual_source,
         source_attempts=list(fetch_meta.get("source_attempts") or []),
+        remote_error=str(fetch_meta.get("remote_error") or "") or None,
         export_structure_images=export_structure_images,
     )
     return build_lower_timeframe_precision_entry(
@@ -337,7 +403,8 @@ def _write_lower_precision_report(
     source: str,
     actual_source: str,
     source_attempts: list[dict[str, object]],
-    export_structure_images: bool,
+    remote_error: str | None = None,
+    export_structure_images: bool = True,
 ) -> None:
     write_normalized_csv(layout.normalized_csv, normalized_bars)
 
@@ -410,6 +477,7 @@ def _write_lower_precision_report(
                 "fulfilled_min_rows": len(raw_bars) >= LOWER_PRECISION_SOURCE_PROBE_MIN_ROWS,
                 "bar_count_policy": BAR_COUNT_POLICY,
                 "source_probe_min_rows": LOWER_PRECISION_SOURCE_PROBE_MIN_ROWS,
+                **({"remote_error": remote_error} if remote_error else {}),
             },
             "pending_reverse_mode": LOWER_PRECISION_PENDING_REVERSE_MODE,
             "zhongshu_level": "segment",
@@ -468,8 +536,9 @@ def _save_technical_report(
     generate_lower_precision: bool = True,
 ) -> tuple[TechnicalRef, Path]:
     started_total = time.perf_counter()
-    rows, used_source = fetch_hk_minute_with_policy(
-        symbol,
+    rows, used_source, fetch_meta = _fetch_hk_minute_rows_with_local_fallback(
+        symbol=symbol,
+        timeframe=PRIMARY_TECHNICAL_TIMEFRAME,
         period="30",
         start=start,
         end=end,
@@ -479,7 +548,6 @@ def _save_technical_report(
         min_rows=PRIMARY_TECHNICAL_SOURCE_PROBE_MIN_ROWS,
         stop_on_sufficient_rows=True,
     )
-    fetch_meta = get_last_fetch_metadata()
     actual_source = str(fetch_meta.get("actual_source") or used_source)
     if not rows:
         raise RuntimeError("未抓到任何30M数据")
@@ -608,6 +676,7 @@ def _save_technical_report(
                 "fulfilled_min_rows": len(raw_bars) >= PRIMARY_TECHNICAL_SOURCE_PROBE_MIN_ROWS,
                 "bar_count_policy": BAR_COUNT_POLICY,
                 "source_probe_min_rows": PRIMARY_TECHNICAL_SOURCE_PROBE_MIN_ROWS,
+                **({"remote_error": fetch_meta["remote_error"]} if fetch_meta.get("remote_error") else {}),
             },
             "zhongshu_level": "segment",
             "structure": {
