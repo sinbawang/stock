@@ -7,6 +7,30 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：S04 特征序列包含关系缺少必要例外
+
+### 现象
+
+用户复核指出：文档 §2.4 已写明「第一种情况假设转折点前后两个元素不合并、假设转折点之后同性质元素可合并、第二种情况第二特征序列必须严格包含」，但 `segment-spec.md` 只写「按包含规则标准化」，且 `_build_standard_feature_sequence()` 仍把全部反向特征元素按同一 `feature_sequence_id` 无条件合并，未落地第 71/78 课的包含关系适用范围。
+
+### 根因
+
+- `feature_sequence_id` 在 `_build_standard_feature_sequence()` 中恒为 `reverse_indices[0]`，因此 `_contains()` 的跨序列拒绝对同列表内元素永不触发。
+- 第一特征序列假设转折点前后的 e₁↔e₂ 若存在包含，会被普通包含处理提前合并，抹掉转折点信息；第二特征序列与第一特征序列未在实现上显式分离规则。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | `_contains()` 对 `belongs_to_prior_segment` ↔ `belongs_to_new_segment` 的跨分界点比较返回 `False`；`_build_standard_feature_sequence()` 支持 `prior_prefix_count` / `initial_trend_up` 按侧标准化；新增 `_boundary_feature_sequence_triplet()` 按候选转折点切分前后序列（e₁↔e₂ 不并、e₂↔e₃ 可并），`_feature_sequence_break()` / `_gap_feature_sequence_candidate()` 改为仅接受右元素包含最新反向笔的完整三元素分型；第二特征序列仍整段严格包含处理。 |
+| `tests/test_segment.py` | 新增 S04 回归：`test_s04_feature_sequence_boundary_exemption_skips_cross_boundary_merge`、`test_s04_only_prior_new_boundary_is_exempt_from_inclusion`。 |
+| 文档 | `segment-spec.md` 新增 §5.1.1「特征序列包含关系适用范围（S04）」；同步更新 `segment-implementation-guide.md`、`segment-original-review-matrix.md`、`segment-tasks.md`。 |
+
+### 闸门结果
+
+- `pytest tests/test_segment.py tests/test_segment_rediscrimination_matrix.py tests/test_segment_lesson_boundary_fixtures.py -q`：104 passed / 2 failed（与 HEAD 基线相同的两个既有失败：`test_nested_deferred_then_invalidated_anchor_health[600900-5m]`、`test_practical_recovers_past_pending_segment_to_later_confirmed_anchor`）。
+- 新增 S04 定向用例 3 passed。
+
 ## 2026-12-21 快照：包含第三笔的种子未纳入方向成立笔（S22/S30 伪段与过早 pending）
 
 ### 现象
@@ -42,7 +66,7 @@
   吸收旧中段 pending，S13 up 173-175 保持 71 课确认，S14 down 176-190（gap fractal，break=191），
   S20 down 210-222（feature fractal，break=223）。
 - `300124 1m` / `00700 1m` 冻结窗口：移除 3 笔伪 pending 段（81-83 / 94-96），两卡锚点按上表更新。
-- 已知未在本轮变动范围：`_build_standard_feature_sequence()` 仍以单一 `feature_sequence_id` 合并全部相邻包含元素，未实现恢复文档 §2.4 的「e1↔e2 跨分界不合并 / 段方向合并」，作为后续单独收口项。
+- 已知未在本轮变动范围：`_build_standard_feature_sequence()` 仍以单一 `feature_sequence_id` 合并全部相邻包含元素，未实现恢复文档 §2.4 的「e1↔e2 跨分界不合并 / 段方向合并」，作为后续单独收口项（已于 2026-12-30 S04 快照收口）。
 
 ### 闸门结果
 

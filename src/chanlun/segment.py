@@ -521,6 +521,13 @@ def _contains(left: _FeatureSequenceElement, right: _FeatureSequenceElement) -> 
         and left.feature_sequence_id != right.feature_sequence_id
     ):
         return False
+    # 71 课：假设转折点前后的两个特征元素分属不同性质，不能跨分界点做包含合并；
+    # 该豁免只作用于第一特征序列的分界点，不适用于第二种情况的第二特征序列。
+    if (
+        (left.belongs_to_prior_segment and right.belongs_to_new_segment)
+        or (right.belongs_to_prior_segment and left.belongs_to_new_segment)
+    ):
+        return False
 
     return (
         (left.high >= right.high and left.low <= right.low)
@@ -594,23 +601,32 @@ def _merge_feature_sequence_element(
 def _build_standard_feature_sequence(
     bis: List[Bi],
     reverse_indices: List[int],
+    *,
+    prior_prefix_count: Optional[int] = None,
+    feature_sequence_id: Optional[int] = None,
+    initial_trend_up: Optional[bool] = None,
 ) -> List[_FeatureSequenceElement]:
     if not reverse_indices:
         return []
 
-    elements: List[_FeatureSequenceElement] = []
-    trend_up: Optional[bool] = None
-    sequence_id = reverse_indices[0] if reverse_indices else None
+    if prior_prefix_count is None:
+        prior_prefix_count = 1
+    prior_prefix_count = max(0, min(len(reverse_indices), prior_prefix_count))
 
-    for reverse_idx in reverse_indices:
+    elements: List[_FeatureSequenceElement] = []
+    trend_up: Optional[bool] = initial_trend_up
+    sequence_id = feature_sequence_id if feature_sequence_id is not None else reverse_indices[0]
+
+    for position, reverse_idx in enumerate(reverse_indices):
         reverse_bi = bis[reverse_idx]
+        belongs_to_prior = position < prior_prefix_count
         current = _FeatureSequenceElement(
             high=reverse_bi.high,
             low=reverse_bi.low,
             source_indices=[reverse_idx],
             feature_sequence_id=sequence_id,
-            belongs_to_prior_segment=not elements,
-            belongs_to_new_segment=bool(elements),
+            belongs_to_prior_segment=belongs_to_prior,
+            belongs_to_new_segment=not belongs_to_prior,
         )
 
         if not elements:
@@ -637,6 +653,61 @@ def _build_standard_feature_sequence(
     return elements
 
 
+def _feature_sequence_fractal_state(
+    left: _FeatureSequenceElement,
+    middle: _FeatureSequenceElement,
+    right: _FeatureSequenceElement,
+    direction: BiDirection,
+) -> bool:
+    if direction == BiDirection.UP:
+        return (
+            middle.high > left.high
+            and middle.high > right.high
+            and middle.low > left.low
+            and middle.low > right.low
+        )
+    return (
+        middle.high < left.high
+        and middle.high < right.high
+        and middle.low < left.low
+        and middle.low < right.low
+    )
+
+
+def _boundary_feature_sequence_triplet(
+    bis: List[Bi],
+    reverse_indices: List[int],
+    boundary_before: int,
+    direction: BiDirection,
+) -> Optional[tuple[_FeatureSequenceElement, _FeatureSequenceElement, _FeatureSequenceElement]]:
+    """按假设转折点切分前后特征序列：分界点前的最后标准元素 + 分界点后的前两个标准元素。
+
+    分界点前后元素不做包含合并（71 课）；分界点后的同性质元素仍可合并。
+    """
+    prior_indices = reverse_indices[:boundary_before]
+    new_indices = reverse_indices[boundary_before:]
+    if not prior_indices or len(new_indices) < 2:
+        return None
+    merge_trend_up = direction == BiDirection.UP
+    prior_standard = _build_standard_feature_sequence(
+        bis,
+        prior_indices,
+        prior_prefix_count=len(prior_indices),
+        feature_sequence_id=reverse_indices[0],
+        initial_trend_up=merge_trend_up,
+    )
+    new_standard = _build_standard_feature_sequence(
+        bis,
+        new_indices,
+        prior_prefix_count=0,
+        feature_sequence_id=reverse_indices[0],
+        initial_trend_up=merge_trend_up,
+    )
+    if not prior_standard or len(new_standard) < 2:
+        return None
+    return prior_standard[-1], new_standard[0], new_standard[1]
+
+
 def _feature_element_has_gap(
     left: _FeatureSequenceElement,
     right: _FeatureSequenceElement,
@@ -659,40 +730,27 @@ def _feature_sequence_break(
     reverse_indices: List[int],
     direction: BiDirection,
 ) -> Optional[Tuple[int, int, str]]:
-    standard_sequence = _build_standard_feature_sequence(bis, reverse_indices)
-    if len(standard_sequence) < 3:
-        return None
-
-    left_element, middle_element, right_element = standard_sequence[-3:]
-    if not _feature_sequence_triplet_has_consistent_context(
-        left_element,
-        middle_element,
-        right_element,
-    ):
-        return None
-
-    if _feature_element_has_gap(left_element, middle_element):
-        return None
-
-    if direction == BiDirection.UP:
-        is_top_fractal = (
-            middle_element.high > left_element.high
-            and middle_element.high > right_element.high
-            and middle_element.low > left_element.low
-            and middle_element.low > right_element.low
+    for boundary_before in range(1, len(reverse_indices)):
+        triplet = _boundary_feature_sequence_triplet(
+            bis, reverse_indices, boundary_before, direction
         )
-        if is_top_fractal:
-            pivot_idx = _feature_element_pivot_index(bis, middle_element, direction)
-            return pivot_idx - 1, pivot_idx, "feature_sequence_fractal"
-        return None
-
-    is_bottom_fractal = (
-        middle_element.high < left_element.high
-        and middle_element.high < right_element.high
-        and middle_element.low < left_element.low
-        and middle_element.low < right_element.low
-    )
-    if is_bottom_fractal:
+        if triplet is None:
+            continue
+        left_element, middle_element, right_element = triplet
+        if reverse_indices[-1] not in right_element.source_indices:
+            continue
+        if not _feature_sequence_triplet_has_consistent_context(
+            left_element,
+            middle_element,
+            right_element,
+        ):
+            continue
+        if _feature_element_has_gap(left_element, middle_element):
+            continue
+        if not _feature_sequence_fractal_state(
+            left_element, middle_element, right_element, direction
+        ):
+            continue
         pivot_idx = _feature_element_pivot_index(bis, middle_element, direction)
         return pivot_idx - 1, pivot_idx, "feature_sequence_fractal"
     return None
@@ -703,43 +761,33 @@ def _gap_feature_sequence_candidate(
     reverse_indices: List[int],
     direction: BiDirection,
 ) -> Optional[int]:
-    standard_sequence = _build_standard_feature_sequence(bis, reverse_indices)
-    if len(standard_sequence) < 3:
-        if len(reverse_indices) == 2:
-            left_idx, right_idx = reverse_indices[-2], reverse_indices[-1]
-            if _feature_sequence_has_gap(bis[left_idx], bis[right_idx]):
-                return right_idx
+    if len(reverse_indices) == 2:
+        left_idx, right_idx = reverse_indices[-2], reverse_indices[-1]
+        if _feature_sequence_has_gap(bis[left_idx], bis[right_idx]):
+            return right_idx
         return None
 
-    left_element, middle_element, right_element = standard_sequence[-3:]
-    if not _feature_sequence_triplet_has_consistent_context(
-        left_element,
-        middle_element,
-        right_element,
-    ):
-        return None
-
-    if not _feature_element_has_gap(left_element, middle_element):
-        return None
-
-    if direction == BiDirection.UP:
-        is_gap_top_fractal = (
-            middle_element.high > left_element.high
-            and middle_element.high > right_element.high
-            and middle_element.low > left_element.low
-            and middle_element.low > right_element.low
+    for boundary_before in range(1, len(reverse_indices)):
+        triplet = _boundary_feature_sequence_triplet(
+            bis, reverse_indices, boundary_before, direction
         )
-        if is_gap_top_fractal:
-            return _feature_element_pivot_index(bis, middle_element, direction)
-        return None
-
-    is_gap_bottom_fractal = (
-        middle_element.high < left_element.high
-        and middle_element.high < right_element.high
-        and middle_element.low < left_element.low
-        and middle_element.low < right_element.low
-    )
-    if is_gap_bottom_fractal:
+        if triplet is None:
+            continue
+        left_element, middle_element, right_element = triplet
+        if reverse_indices[-1] not in right_element.source_indices:
+            continue
+        if not _feature_sequence_triplet_has_consistent_context(
+            left_element,
+            middle_element,
+            right_element,
+        ):
+            continue
+        if not _feature_element_has_gap(left_element, middle_element):
+            continue
+        if not _feature_sequence_fractal_state(
+            left_element, middle_element, right_element, direction
+        ):
+            continue
         return _feature_element_pivot_index(bis, middle_element, direction)
     return None
 

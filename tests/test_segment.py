@@ -1198,6 +1198,52 @@ class TestIdentifySegments:
 
         assert _contains(left, right) is False
 
+    def test_s04_feature_sequence_boundary_exemption_skips_cross_boundary_merge(self):
+        """第71课：假设转折点前后元素不做普通包含合并；转折点后同性质元素仍按段方向合并。"""
+        bis = [
+            _bi(0, BiDirection.DOWN, 20.0, 15.0),
+            _bi(1, BiDirection.DOWN, 25.0, 10.0),
+            _bi(2, BiDirection.DOWN, 22.0, 12.0),
+        ]
+
+        elements = _build_standard_feature_sequence(bis, [0, 1, 2])
+
+        assert len(elements) == 2
+        assert elements[0].source_indices == [0]
+        assert elements[0].belongs_to_prior_segment is True
+        assert elements[0].belongs_to_new_segment is False
+        assert elements[1].source_indices == [1, 2]
+        assert elements[1].belongs_to_prior_segment is False
+        assert elements[1].belongs_to_new_segment is True
+        assert (elements[1].high, elements[1].low) == (25.0, 12.0)
+
+    def test_s04_only_prior_new_boundary_is_exempt_from_inclusion(self):
+        prior = _FeatureSequenceElement(
+            high=20.0,
+            low=15.0,
+            source_indices=[0],
+            feature_sequence_id=1,
+            belongs_to_prior_segment=True,
+        )
+        new_outer = _FeatureSequenceElement(
+            high=25.0,
+            low=10.0,
+            source_indices=[1],
+            feature_sequence_id=1,
+            belongs_to_new_segment=True,
+        )
+        new_inner = _FeatureSequenceElement(
+            high=22.0,
+            low=12.0,
+            source_indices=[2],
+            feature_sequence_id=1,
+            belongs_to_new_segment=True,
+        )
+
+        assert _contains(prior, new_outer) is False
+        assert _contains(new_outer, prior) is False
+        assert _contains(new_outer, new_inner) is True
+
     def test_feature_sequence_triplet_context_requires_single_sequence_scope(self):
         left = _FeatureSequenceElement(
             high=120,
