@@ -7,6 +7,56 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-30 快照：S01 起段定义统一（文档）
+
+### 结论
+
+`segment-spec.md` §3 仍写「第 3 笔相对第 1 笔必须持续推进」，与 §6 及实现指南的「方向可延迟成立」冲突；美团日线 S07 即反例：`B35 129.2→104.2`、`B36 104.2→122.4`、`B37 122.4→105.1` 第三笔低点 `105.1 > 104.2` 未推进，直到 `B39 111.2→100.1` 才成立向下方向。
+
+### 修订
+
+| 位置 | 变更 |
+| --- | --- |
+| `docs/chanlun/segment-spec.md` | §3 起段定义统一为「前三笔公共重叠，且第 3 笔或后续同向笔先突破第 1 笔结束位置，方向成立；第 3 笔未推进/被包含时在方向成立前保持待定」；§6 forming 成段判定同步为同一口径，并补美团 S07 示例。 |
+| 算法 | 现有 `_initial_direction_established_idx()` / `_extend_segment()` 已符合该行为，无需修改 `segment.py`。 |
+
+## 2026-12-30 快照：S14 S11 合法连续段链集成案例
+
+### 结论
+
+S11 旧数值反例（A DOWN 100→70 实际 `[65,110]`，配 `B=[102,120]`、`C=[95,115]`）只适合作为独立区间计算单测：A 已经确认后，按段链首尾相接必有 `B.start_price=A.end_price=70`，从而 `B.low<=70`，与 `B=[102,120]` 矛盾，不能作为合法连续段链进入中枢的完整理论案例。
+
+### 修订
+
+| 位置 | 变更 |
+| --- | --- |
+| `docs/chanlun/segment-zhongshu-boundary.md` | §3.1 主案例替换为合法连续段链：进入段 UP 60→100、A DOWN 100→70 实际 `[70,110]`（内部高 110）、B UP 70→120、C DOWN 120→95；实际区间得 `[95,110]`，误用 A 端点区间得 `[95,100]`。旧 `[65,110]` 案例降为纯区间算术说明并明确其不满足连续性。 |
+| `tests/test_zhongshu.py` | 保留 `test_segment_level_zone_uses_actual_high_low_not_endpoint_range` 作为纯区间单测并注明非连续段链；新增 `test_segment_level_zone_uses_actual_range_in_continuous_chain` 集成测试：补连续收尾段 D UP 95→108 满足 `identify_zhongshu` 至少 5 单元门槛，断言方向交替、首尾相接、`zs_low=95`、`zs_high=110`、`peak_low=70`、`peak_high=120`，并反证端点区间会得到 `[95,100]`。 |
+| `docs/chanlun/zhongshu-core-spec.md` / `segment-tasks.md` | 明确 `[65,110]` 只是单段区间示意；同步 S14 连续链案例与回归入口。 |
+
+### 验证
+
+- `pytest tests/test_zhongshu.py -q`：33 passed。
+
+## 2026-12-30 快照：S13 严格 feature_sequence_fractal 不可撤销
+
+### 问题与修复
+
+旧 theory 段链同向合流入口 `_is_lesson78_first_type_failed_reversal()` 允许在前段 A 已由严格 `feature_sequence_fractal` 确认后，仅凭「B 为单根反向笔 + C 同向突破 A 极值」吸收 B/C，等于撤销第 67 课已经成立的严格分界，与第 78 课「第一种情况笔破坏未形成反向线段」的前提冲突。
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | 删除 `_is_lesson78_first_type_failed_reversal()`；`identify_segments()` theory 段链同向候选合流只保留 S08 `_is_lesson78_abc_merge_candidate()`，严格 `feature_sequence_fractal` 分界不可因后续同向新高/新低撤销。第一种情况笔破坏失败仍由 `_extend_segment()` 在严格分型成立前直接段内延伸（S02-A）。 |
+| `tests/test_segment_rediscrimination_matrix.py` | 移除旧 `test_s08_first_type_failed_reversal_continues_prior_segment`；新增 `test_s13_first_type_failed_vs_strict_feature_fractal_boundary` 正反对照：案例 A `10→20→15→30→14→26→17→35` → 单段 `10→35`；案例 B `10→20→15→30→18→25→16→35` → 严格顶分型守住 30，theory/practical 均不得合流或 reclaim。 |
+| 文档 | 同步 `segment-spec.md`、`segment-implementation-guide.md`、`segment-original-review-matrix.md`、`segment-tasks.md`、`segment-visual-example-library.md`、本快照。 |
+
+### 真实窗口复核
+
+- 对冻结 fixtures 及本地 `00728 5m` / `03690 5m` 窗口插桩核对：`_is_lesson78_first_type_failed_reversal()` 实际命中数为 0。
+- 当前 `00728 5m` / `03690 5m` 的 `is_reclaimed=True` 段均来自 practical 宽口径同向合流（如 00728 5m `down 36→45 + down 46→62`、03690 5m `down 53→56 + down 57→71`），不满足 S08 前提，也不走已删除的严格分型后合流入口。
+- 美团日线 S07 属于段内直接延伸且 `is_reclaimed=False`，不能作为「严格确认后合流」规则的证明。
+- 回归：线段测试族 `285 passed / 0 failed`。
+
 ## 2026-12-30 快照：14 个线段既有失败用例分类重钉
 
 ### 分类结论

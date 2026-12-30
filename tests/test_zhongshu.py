@@ -320,7 +320,12 @@ class TestIdentifyZhongshu:
         assert result[0].is_terminated is True
 
     def test_segment_level_zone_uses_actual_high_low_not_endpoint_range(self):
-        """S11：古怪线段进入中枢时，必须用整段实际 [low, high]，不能用端点区间。"""
+        """S11 纯区间计算单测：古怪线段使用实际 [low, high] 而非端点区间。
+
+        注意：该构造的 A 端点 100→70 与 B.low=102 不满足段链首尾相接，
+        仅用于验证区间重叠算术；合法连续段链集成测试见
+        `test_segment_level_zone_uses_actual_range_in_continuous_chain`（S14）。
+        """
         segments = [
             _segment(0, BiDirection.UP, 115, 90, start_price=90, end_price=108),
             # core1 DOWN：端点 [70,100]，实际 [65,110]（内部最高/最低均在端点之外）
@@ -341,6 +346,50 @@ class TestIdentifyZhongshu:
         assert zs.peak_high == 120
         # 反证：若 core1 误用端点区间 [70,100]，则 max(70,105,98)=105 >= min(100,115,112)=100
         assert max(70, 105, 98) >= min(100, 115, 112)
+
+    def test_segment_level_zone_uses_actual_range_in_continuous_chain(self):
+        """S14/S11 集成测试：合法连续段链中，中枢区间必须用整段实际区间 [low, high]。
+
+        进入段 UP 60→100；A DOWN 100→70 实际 [70,110]（内部高点 110）；
+        B UP 70→120；C DOWN 120→95；D UP 95→108（仅作为连续收尾段满足公共
+        API 至少 5 个输入单元的门槛）。方向交替、首尾相接，进入段经过中枢区间。
+        实际区间 → ZD=max(70,70,95)=95，ZG=min(110,120,120)=110 → [95,110]；
+        若误用 A 端点区间 [70,100] → ZG=min(100,120,120)=100 → [95,100]。
+        """
+        segments = [
+            _segment(0, BiDirection.UP, 100, 60, start_price=60, end_price=100),
+            _segment(1, BiDirection.DOWN, 110, 70, start_price=100, end_price=70),
+            _segment(2, BiDirection.UP, 120, 70, start_price=70, end_price=120),
+            _segment(3, BiDirection.DOWN, 120, 95, start_price=120, end_price=95),
+            _segment(4, BiDirection.UP, 108, 95, start_price=95, end_price=108),
+        ]
+
+        assert [segment.direction for segment in segments] == [
+            BiDirection.UP,
+            BiDirection.DOWN,
+            BiDirection.UP,
+            BiDirection.DOWN,
+            BiDirection.UP,
+        ]
+        for previous, current in zip(segments, segments[1:]):
+            assert current.start_price == previous.end_price
+            assert current.start_bi_id == previous.end_bi_id + 1
+
+        result = identify_zhongshu(segments, structure_level="segment")
+
+        assert len(result) == 1
+        zs = result[0]
+        assert zs.core_bi_ids == [1, 2, 3]
+        assert zs.entering_bi_id == 0
+        assert zs.zs_low == 95
+        assert zs.zs_high == 110
+        assert zs.peak_low == 70
+        assert zs.peak_high == 120
+        assert zs.structure_level == "segment"
+
+        # 反证：若误用 A 端点区间 [70,100]，会算出 [95,100]，与真实 [95,110] 不同。
+        assert (max(70, 70, 95), min(100, 120, 120)) == (95, 100)
+        assert (zs.zs_low, zs.zs_high) != (95, 100)
 
     def test_entering_bi_must_overlap_body_zone(self):
         bis = [

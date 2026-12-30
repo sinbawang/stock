@@ -1451,39 +1451,6 @@ def _is_lesson78_abc_merge_candidate(
     return second_outcome is False
 
 
-def _is_lesson78_first_type_failed_reversal(
-    bis: List[Bi],
-    previous: Segment,
-    candidate: Segment,
-) -> bool:
-    """78课古怪线段：第一种情况笔破坏后未形成反向线段，旧段延续。
-
-    前提：A 由无缺口直接特征序列分型确认；随后只有一根反向破坏笔 B 未形成
-    反向线段，C 随即同向突破 A 极值 → 旧段吸收 B/C 延续。
-    """
-    if previous.direction != candidate.direction:
-        return False
-    if previous.stop_reason != "feature_sequence_fractal":
-        return False
-    if not _segment_advances_extreme(previous, candidate):
-        return False
-
-    index_by_bi_id = {bi.bi_id: idx for idx, bi in enumerate(bis)}
-    previous_end_idx = index_by_bi_id.get(previous.end_bi_id)
-    candidate_start_idx = index_by_bi_id.get(candidate.start_bi_id)
-    if previous_end_idx is None or candidate_start_idx is None:
-        return False
-
-    b_start_idx = previous_end_idx + 1
-    if (
-        b_start_idx >= len(bis)
-        or bis[b_start_idx].direction == previous.direction
-        or candidate_start_idx != b_start_idx + 1
-    ):
-        return False
-    return True
-
-
 def _merge_segments_same_direction(
     previous: Segment,
     current: Segment,
@@ -2465,13 +2432,11 @@ def identify_segments(
                 # 仅当满足 S08 前提（A 明确方向、B 对 A 为第二情况缺口候选、
                 # B 第二特征序列尚未完整分型、C 突破 A 极值且突破前无严格终结证据）
                 # 时才视作旧段延续并合流；否则候选不是新线段，段链在上一段处终止。
+                # 严格无缺口 feature_sequence_fractal 已经确认的分界不得因后续创新高/新低
+                # 被撤销；第一种情况笔破坏失败只发生在严格分型成立前的段内延伸（S02-A / S13）。
                 # 06088 1m 2026-11-30 13:02~13:34：候选高点 2.43 < 前段高点 2.445
                 # → 不再输出 13:34 起的伪 up 段，避免出现「段-笔-段」空档。
-                if _is_lesson78_abc_merge_candidate(
-                    bis, previous, candidate
-                ) or _is_lesson78_first_type_failed_reversal(
-                    bis, previous, candidate
-                ):
+                if _is_lesson78_abc_merge_candidate(bis, previous, candidate):
                     segments[-1] = _merge_segments_same_direction(previous, candidate, bis)
                 else:
                     break

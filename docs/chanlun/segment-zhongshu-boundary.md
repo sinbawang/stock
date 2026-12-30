@@ -45,16 +45,23 @@
 - 线段作为无内部结构组件进入中枢分析时，重叠、进入段相交、离开判断、`peak_low/peak_high` 一律使用**整段实际区间 `[Segment.low, Segment.high]`**，禁止使用端点价格区间。
 - `src/chanlun/segment.py::_build_segment()` 与 `_merge_segments_same_direction()` 负责输出整段实际 `high/low`；`src/chanlun/zhongshu.py::identify_zhongshu(..., structure_level="segment")` 直接消费 `item.low/item.high`。
 
-S11 反例：
+S11 合法连续段链反例（S14 修订）：
 
-| 线段 | 实际起点 | 实际终点 | 实际最高 | 实际最低 | 实际区间 |
-| --- | --- | --- | --- | --- | --- |
-| A（DOWN） | 100 | 70 | 110 | 65 | `[65,110]` |
+| 线段 | 方向 | 真实起点 | 真实终点 | 实际区间 |
+| --- | --- | --- | --- | --- |
+| 进入段 | UP | 60 | 100 | `[60,100]` |
+| A | DOWN | 100 | 70 | `[70,110]`（内部高点 110） |
+| B | UP | 70 | 120 | `[70,120]` |
+| C | DOWN | 120 | 95 | `[95,120]` |
 
-若另有 `B=[102,120]`、`C=[95,115]`：
+该案例同时满足：方向交替、首尾相接（`进入段.end_price=100=A.start_price`、`A.end_price=70=B.start_price`、`B.end_price=120=C.start_price`）、进入段经过中枢区间、A 存在内部高点 110。
 
-- 使用实际区间：`zs_low=max(65,102,95)=102`，`zs_high=min(110,120,115)=110` → 重叠 `[102,110]`，中枢可成立；
-- 若误用 A 的端点区间 `[70,100]`：`zs_low=max(70,102,95)=102`，`zs_high=min(100,120,115)=100` → `102<100` 不成立，误判无重叠。
+- 使用实际区间：`ZD=max(70,70,95)=95`，`ZG=min(110,120,120)=110` → 中枢 `[95,110]`；
+- 若误用 A 的端点区间 `[70,100]`：`ZD=max(70,70,95)=95`，`ZG=min(100,120,120)=100` → 得到 `[95,100]`，区间被错误压缩。
+
+集成测试需在该链后补一根连续收尾段 `D(UP, 95→108, 实际区间 [95,108])`，以满足 `identify_zhongshu()` 至少消费 5 个单元的接口门槛；回归见 `tests/test_zhongshu.py::test_segment_level_zone_uses_actual_range_in_continuous_chain`。
+
+> 纯区间算术说明：旧案例 A（DOWN 100→70，实际 `[65,110]`）与不连续 `B=[102,120]`、`C=[95,115]` 的区间交集 `[102,110]` 只保留为独立区间计算单测（`test_segment_level_zone_uses_actual_high_low_not_endpoint_range`）；由于 `A.end_price=70` 却要求 `B.start_price=70` 时必然 `B.low<=70`，它不满足合法段链连续性，不能作为完整理论案例。
 
 ### 3.2 区间计算
 

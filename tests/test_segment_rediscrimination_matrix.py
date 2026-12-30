@@ -32,7 +32,6 @@ from chanlun.segment import (
     _extend_segment,
     _gap_feature_sequence_candidate,
     _is_lesson78_abc_merge_candidate,
-    _is_lesson78_first_type_failed_reversal,
     _merge_segments_same_direction,
     _second_feature_sequence_gap_break_detail,
     _rediscriminate_gap_break,
@@ -1246,30 +1245,40 @@ def test_s08_abc_merge_looks_ahead_to_break_for_gap_candidate() -> None:
     assert _is_lesson78_abc_merge_candidate(bis, previous, candidate) is True
 
 
-def test_s08_first_type_failed_reversal_continues_prior_segment() -> None:
-    """00728 5m：第一种情况笔破坏未形成反向线段，后续同向突破 → 旧段延续。"""
-    bis = [
-        _bi(8, BiDirection.DOWN, 20, 10),
-        _bi(9, BiDirection.UP, 12, 10),
-        _bi(10, BiDirection.DOWN, 12, 8),
-    ]
-    previous = SimpleNamespace(
-        direction=BiDirection.DOWN,
-        start_bi_id=8,
-        end_bi_id=8,
-        high=20,
-        low=10,
-        stop_reason="feature_sequence_fractal",
-    )
-    candidate = SimpleNamespace(
-        direction=BiDirection.DOWN,
-        start_bi_id=10,
-        end_bi_id=10,
-        high=12,
-        low=8,
-        stop_reason="exhausted_confirmed_bis",
-    )
+def test_s13_first_type_failed_vs_strict_feature_fractal_boundary() -> None:
+    """S13：第一种情况笔破坏失败可段内延伸；严格无缺口顶分型成立后不得因新高撤销。
 
-    assert _is_lesson78_first_type_failed_reversal(bis, previous, candidate) is True
-    previous.stop_reason = "exhausted_confirmed_bis"
-    assert _is_lesson78_first_type_failed_reversal(bis, previous, candidate) is False
+    A（10→20→15→30→14→26→17→35）：从 30 起的反向笔破坏没有形成严格反向线段，
+    35 先突破 30 → 原向上段延伸至 35。
+
+    B（10→20→15→30→18→25→16→35）：反向特征序列 X1=[15,20]、X2=[18,30]、
+    X3=[16,25] 形成无缺口严格顶分型，且 30→18→25→16 反向三笔成立；后续 35
+    只能形成新段，不能把已经确认的 30 分界撤销或与旧段合流。
+    """
+    case_a = _bis_from_prices([10, 20, 15, 30, 14, 26, 17, 35])
+    theory_a = identify_segments(case_a, termination_mode="theory")
+    assert len(theory_a) == 1
+    assert theory_a[0].direction == BiDirection.UP
+    assert (theory_a[0].start_bi_id, theory_a[0].end_bi_id) == (0, 6)
+    assert theory_a[0].high == 35
+    assert theory_a[0].is_reclaimed is False
+
+    case_b = _bis_from_prices([10, 20, 15, 30, 18, 25, 16, 35])
+    theory_b = identify_segments(case_b, termination_mode="theory")
+    assert [(s.direction.value, s.start_bi_id, s.end_bi_id) for s in theory_b] == [
+        ("up", 0, 2),
+        ("down", 3, 5),
+    ]
+    first = theory_b[0]
+    assert first.stop_reason == "feature_sequence_fractal"
+    assert first.is_confirmed is True
+    assert first.high == 30
+    assert first.end_price == 30
+    assert first.is_reclaimed is False
+    assert all(not segment.is_reclaimed for segment in theory_b)
+
+    practical_b = identify_segments(case_b, termination_mode="practical")
+    assert practical_b[0].stop_reason == "feature_sequence_fractal"
+    assert practical_b[0].end_bi_id == 2
+    assert practical_b[0].high == 30
+    assert all(not segment.is_reclaimed for segment in practical_b)

@@ -42,7 +42,7 @@ tests: tests/test_segment.py, tests/test_segment_regression_suite.py
 
 关于 78 课：第二特征序列必须严格按包含关系处理，不能声称 71 课捷径「蕴含」完整分型——分型左条件与「先破终点」几何接近，但左条件成立不代表第三元素能确认完整分型（见 S06 反例测试 `test_78_second_feature_sequence_requires_complete_fractal_not_left_condition` 与 `test_practical_gap_shortcut_is_separate_from_strict_second_feature_sequence`）。
 
-78 课的「缺口后 C 段未成第二特征序列分型又直接新高/新低 → A+B+C 只算一个线段」规则（S08）已从「仅看同向推进」收紧为显式前提校验：`_is_lesson78_abc_merge_candidate()` 必须同时验证 A 有明确方向、B 对 A 构成第二种情况缺口候选、B 的第二特征序列尚未形成完整分型、C 突破 A 对应极值、突破前 B 未取得严格终结证据（同一笔同时确认分型并创新高时先确认分型）。缺口候选扫描必须覆盖到 C 首次突破 A 极值之前的全部反向元素（03690 5m 曾在 `candidate_start+3` 才出现候选，旧实现只看 `start+1` 导致误截断）。只有全部满足才调用 `_merge_segments_same_direction()`，并以 `is_reclaimed=True` / `absorbed_segment_ids` 记录吸收身份。第二分型已严格确认或缺少第二种情况前提时不得合流。另按第 78 课「第一种情况笔破坏未形成反向线段」规则，`_is_lesson78_first_type_failed_reversal()` 处理 A 由 `feature_sequence_fractal` 确认、B 为单根反向笔、C 同向突破 A 极值的旧段延续（00728 5m 实例）。回归见 `tests/test_segment_rediscrimination_matrix.py` S08 四条对照、03690 回溯用例、`test_s08_first_type_failed_reversal_continues_prior_segment`、`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata` 与 `test_lesson81_original_figure_three_point7_relations`。
+78 课的「缺口后 C 段未成第二特征序列分型又直接新高/新低 → A+B+C 只算一个线段」规则（S08）已从「仅看同向推进」收紧为显式前提校验：`_is_lesson78_abc_merge_candidate()` 必须同时验证 A 有明确方向、B 对 A 构成第二种情况缺口候选、B 的第二特征序列尚未形成完整分型、C 突破 A 对应极值、突破前 B 未取得严格终结证据（同一笔同时确认分型并创新高时先确认分型）。缺口候选扫描必须覆盖到 C 首次突破 A 极值之前的全部反向元素（03690 5m 曾在 `candidate_start+3` 才出现候选，旧实现只看 `start+1` 导致误截断）。只有全部满足才调用 `_merge_segments_same_direction()`，并以 `is_reclaimed=True` / `absorbed_segment_ids` 记录吸收身份。第二分型已严格确认或缺少第二种情况前提时不得合流。S13 进一步明确：无缺口严格 `feature_sequence_fractal` 一旦成立不可因后续新高/新低撤销；第 78 课第一种情况笔破坏失败只存在严格分型成立前的 `_extend_segment` 段内延伸（案例 A `10→35`），不存在「已严格确认后再合流」入口。回归见 `tests/test_segment_rediscrimination_matrix.py` S08 四条对照、03690 回溯用例、`test_78_a_plus_b_plus_c_merge_marks_reclaim_metadata`、`test_s13_first_type_failed_vs_strict_feature_fractal_boundary` 与 `test_lesson81_original_figure_three_point7_relations`。
 
 ## 1. 输入口径
 
@@ -103,11 +103,10 @@ theory 模式提交候选段时，`identify_segments()` 强制两条不变量：
 现在的处理：
 
 - 同向候选：仅当 `_is_lesson78_abc_merge_candidate()` 验证通过（A 明确方向、C 推进/突破 A 极值、
-  B 起点构成 A 的第二种情况缺口候选、B 第二特征序列未完整分型且突破前无严格终结证据），或
-  `_is_lesson78_first_type_failed_reversal()` 验证通过（A 由 `feature_sequence_fractal` 确认、
-  B 为单根反向笔且 C 突破 A 极值）时，按 78 课旧段延续合流进前段
-  （`_merge_segments_same_direction()`，`bi_ids` 覆盖连续窗口、含过渡笔）；
-  仅同向推进但无第二种情况前提、或第二分型已成立时，**终止扫描**，链尾保持待定/保留已成立分界。
+  B 起点构成 A 的第二种情况缺口候选、B 第二特征序列未完整分型且突破前无严格终结证据）时，
+  按 78 课旧段延续合流进前段（`_merge_segments_same_direction()`，`bi_ids` 覆盖连续窗口、含过渡笔）；
+  仅同向推进但无第二种情况前提、第二分型已成立，或前段已由严格 `feature_sequence_fractal` 确认时，
+  **终止扫描**，链尾保持待定/保留已成立分界（S13：严格分型不可因后续新高/新低撤销）。
 - 反向候选：必须紧邻起段，否则终止扫描。
 - practical 分支保留旧的宽口径（允许跳过 pending 中段 / strict 同向合流），不受本不变量约束。
 
@@ -184,7 +183,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 
 - theory 下候选段尾因弱同向笔保留在较早极值时，确认后新段仍从 `effective_end_idx + 1` 起步，保持段链首尾相接
 - **段内延伸（S02-A）**：旧段尚未严格确认终结时的 71/78 第一种情况笔破坏失败由 `_extend_segment` 直接延伸，不要求第二种情况缺口前提、不受 S08 A+B+C 前提约束。例 `10→20→15→30→14→26→17→35`：B4 破坏后 B6 完全位于 B4 内，第一特征序列 `X1=[15,20]`、`X2=[14,30]` 无缺口；B7 先破 30 → 原向上段延伸至 35。回归：`test_s02a_first_type_failed_turn_without_gap_extends_old_segment`。
-- **段链提交层同向候选合流**：只有在满足 S08 A+B+C 全部前提（第二种情况缺口候选 + 第二特征序列未完整分型 + 突破前无严格终结证据），或满足 78 课第一种情况笔破坏失败 `_is_lesson78_first_type_failed_reversal()`（A 为 `feature_sequence_fractal`、B 单根反向笔、C 同向突破）时，才吸收合并（`is_reclaimed=True`）；否则保留已成立分界
+- **段链提交层同向候选合流**：只有在满足 S08 A+B+C 全部前提（第二种情况缺口候选 + 第二特征序列未完整分型 + 突破前无严格终结证据）时，才吸收合并（`is_reclaimed=True`）；否则保留已成立分界。S13 正反对照：严格无缺口顶分型已成立的 `10→20→15→30→18→25→16→35` 不得在后续 35 处撤销 30 分界；回归 `test_s13_first_type_failed_vs_strict_feature_fractal_boundary`。
 - 71 课第一笔破坏分支确认时保留已记录的候选 `end_idx`，不能用 `cursor - 1` 把段尾回退到更晚的弱同向笔
 - **S02-B 审计约束**：弱同向笔保留候选极值后，71 课分支的转折第一笔下标必须等于候选段尾下标 + 1，不能用更晚局部高点后的反向笔判断 71 课却把结果回写给更早候选段尾。`10→20→15→30→22→27→21→26→19→35` 已由 theory 正确输出单段 `up 0→8`（35），回归 `test_s02b_lesson71_first_bi_turn_must_match_candidate_tail`；对既有真实窗口的 71 落点已列为后续审计项（直接收紧为全局硬约束会改变 `300124-1m` / `600900-1m-replay` 的既有链语义）。
 
