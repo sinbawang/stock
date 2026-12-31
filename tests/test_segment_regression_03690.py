@@ -64,7 +64,20 @@ def test_03690_30m_segments_keep_gap_landmarks_and_tail() -> None:
         for segment in theory
         if segment.stop_reason == "feature_sequence_gap_fractal"
     ]
-    assert gap_landmarks == [("down", 57, 71, "feature_sequence_gap_fractal")]
+    # S19-A：B72 up 79.5 恰好触及前段最后反向高点 79.5（>= 相等边界），
+    # 随后 B74 83.85 破 B72 79.5，按统一 71 几何优先确认 down 57-71；
+    # 原缺口分型 landmark 不再是该窗口的确认依据。
+    assert gap_landmarks == []
+    down_57_71 = next(
+        segment
+        for segment in theory
+        if segment.direction.value == "down"
+        and segment.start_bi_id == 57
+        and segment.end_bi_id == 71
+    )
+    assert down_57_71.is_confirmed is True
+    assert down_57_71.stop_reason == "first_bi_break_then_third_extends"
+    assert down_57_71.break_bi_id == 72
 
 
 def test_03690_30m_long_up_segment_keeps_current_restart_anchor() -> None:

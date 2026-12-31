@@ -102,6 +102,12 @@ def build_evidence(csv_path: Path, timeframe: str) -> DownstreamEvidence:
 
     注意：`structure_level="segment"` 时 `Zhongshu.end_bi_id` 承载的是 **segment_id**，
     `structure_level="bi"` 时才是 bi_id——这是上游模型的既有命名，这里沿用其语义。
+
+    `segment_count` 取标准中枢实际可消费的资格链长度：`identify_zhongshu(...,
+    structure_level="segment")` 会裁掉链尾连续未确认段（见
+    `zhongshu-input-qualification.md`），未确认尾段不可能被标准中枢覆盖，
+    不能计入停滞分母；`zhongshu_covered_segment` 同理转成从段 0 起算的**覆盖
+    段数**（`end_bi_id + 1`），避免 0-based segment_id 被当成数量少算一段。
     """
     bis = load_bis_from_csv(csv_path)
     confirmed_bis = [bi for bi in bis if bi.is_confirmed]
@@ -111,12 +117,16 @@ def build_evidence(csv_path: Path, timeframe: str) -> DownstreamEvidence:
         bootstrap_skip_confirmed_bis=0,
         strict_segment_rules=True,
     )
+    eligible_segment_count = 0
+    for idx, segment in enumerate(segments):
+        if segment.is_confirmed:
+            eligible_segment_count = idx + 1
     zhongshus = identify_zhongshu(segments, structure_level="segment")
     lei_zhongshus = identify_zhongshu(confirmed_bis, structure_level="bi")
     return DownstreamEvidence(
-        segment_count=len(segments),
+        segment_count=eligible_segment_count,
         zhongshu_count=len(zhongshus),
-        zhongshu_covered_segment=zhongshus[-1].end_bi_id if zhongshus else 0,
+        zhongshu_covered_segment=zhongshus[-1].end_bi_id + 1 if zhongshus else 0,
         confirmed_bi=len(confirmed_bis),
         lei_zhongshu_count=len(lei_zhongshus),
         lei_covered_bi=lei_zhongshus[-1].end_bi_id if lei_zhongshus else 0,
@@ -238,3 +248,11 @@ def test_downstream_layers_do_not_silently_stall(label: str, csv_path: Path, tim
     issues = evaluate_downstream_integrity(label, evidence)
 
     assert issues == [], issues
+
+
+def test_build_evidence_counts_only_zhongshu_eligible_segments() -> None:
+    """回归：00700-day / 01024-1m 曾因分母含未确认尾段且 segment_id 未转数量误报。"""
+    for label, timeframe in (("00700-day", "day"), ("01024-1m", "1m")):
+        path = next(FIXTURES_ROOT.glob(f"{label.split('-')[0]}_{timeframe}_*.csv"))
+        evidence = build_evidence(path, timeframe)
+        assert evaluate_downstream_integrity(label, evidence) == [], evidence

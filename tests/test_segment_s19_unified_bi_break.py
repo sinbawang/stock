@@ -7,6 +7,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from chanlun.models import Bi, BiDirection
 from chanlun.segment import _feature_sequence_break, identify_segments
 
@@ -181,3 +183,83 @@ def test_s20_03_variant_then_132_144_121_confirms_contained_third() -> None:
     assert s08.is_confirmed is True
     assert s08.stop_reason == "first_bi_break_then_contained_third_breaks_end"
     assert s08.break_bi_id == 51
+
+
+# ---- S19-A：第65课笔破坏等号边界与五组几何参数化验证 ----
+
+def _s19a_bis(x: float) -> list[Bi]:
+    """10→20→15→30→X→26→12（向上原段 10→20→15→30）。"""
+    return [
+        _bi(0, U, 20, 10),
+        _bi(1, D, 20, 15),
+        _bi(2, U, 30, 15),
+        _bi(3, D, 30, x),
+        _bi(4, U, 26, x),
+        _bi(5, D, 26, 12),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("x", "confirmed", "stop_reason"),
+    [
+        (14, True, "first_bi_break_then_third_extends"),
+        (15, True, "first_bi_break_then_third_extends"),
+        (18, True, "feature_sequence_fractal"),
+        (20, True, "feature_sequence_fractal"),
+        (22, False, "exhausted_confirmed_bis"),
+    ],
+    ids=["x14_strict_break", "x15_touch_boundary", "x18_no_gap_fractal", "x20_touch_prev_high", "x22_gap"],
+)
+@pytest.mark.parametrize("mirrored", [False, True], ids=["up", "down_mirror"])
+def test_s19a_lesson65_boundary_matrix(
+    x: float,
+    confirmed: bool,
+    stop_reason: str,
+    mirrored: bool,
+) -> None:
+    bis = _s19a_bis(x)
+    if mirrored:
+        bis = _mirror_bis(bis)
+
+    segments = identify_segments(bis, termination_mode="theory")
+    assert len(segments) == 2
+    prior, following = segments
+
+    assert prior.direction == (D if mirrored else U)
+    assert (prior.start_bi_id, prior.end_bi_id) == (0, 2)
+    if mirrored:
+        assert (prior.start_price, prior.end_price) == (30, 10)
+    else:
+        assert (prior.start_price, prior.end_price) == (10, 30)
+    assert prior.high == 30
+    assert prior.low == 10
+    assert prior.is_confirmed is confirmed
+    assert prior.stop_reason == stop_reason
+    if confirmed:
+        assert prior.break_bi_id == 3
+
+    assert following.direction == (U if mirrored else D)
+    assert (following.start_bi_id, following.end_bi_id) == (3, 5)
+    assert following.is_confirmed is False
+    assert following.stop_reason == "exhausted_confirmed_bis"
+
+
+def test_s19a_x15_boundary_confirms_only_after_b5() -> None:
+    """X=15 触及前低仍算第65课笔破坏；第三笔 B5 破 B3 终点后才确认。"""
+    bis = _s19a_bis(15)
+
+    before_b5 = identify_segments(bis[:5], termination_mode="theory")
+    prior_before = next(s for s in before_b5 if s.direction == U and s.start_bi_id == 0)
+    assert prior_before.is_confirmed is False
+    assert prior_before.end_bi_id == 2
+
+    full = identify_segments(bis, termination_mode="theory")
+    prior = next(s for s in full if s.direction == U and s.start_bi_id == 0)
+    assert prior.is_confirmed is True
+    assert prior.end_bi_id == 2
+    assert prior.end_price == 30
+    assert prior.stop_reason == "first_bi_break_then_third_extends"
+    assert prior.break_bi_id == 3
+
+    # 严格特征序列分型与第三笔推进不因边界放宽而改成非严格：X15 无严格顶分型。
+    assert _feature_sequence_break(bis, [1, 3, 5], U) is None

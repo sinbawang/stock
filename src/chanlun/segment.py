@@ -930,7 +930,12 @@ def _first_bi_breaks_prior_segment(
     历史调用兼容；`segment_first_bi` 仅作兼容保留。
     """
     if last_reverse_extreme is not None:
-        return _reverse_breaks_last_reverse_extreme(direction, first_bi, last_reverse_extreme)
+        # S19-A：第65课笔破坏边界为 d_j <= g_i / g_j >= d_i，第一笔恰好触及
+        # 前段最后反向极值（相等）也算笔破坏；第三笔推进与特征序列分型仍保持
+        # 严格不等式，不能一并放宽。
+        if direction == BiDirection.UP:
+            return first_bi.low <= last_reverse_extreme
+        return first_bi.high >= last_reverse_extreme
     if segment_first_bi is not None:
         return _breaks_first_bi_start(direction, first_bi, segment_first_bi)
     return False
@@ -1000,8 +1005,8 @@ def _first_bi_break_with_contained_third_confirms(
     if third_bi.direction != first_bi.direction:
         return False
 
-    # 第一笔破坏前线段（封住最后一个特征序列缺口）。
-    if not _reverse_breaks_last_reverse_extreme(direction, first_bi, last_reverse_extreme):
+    # 第一笔破坏前线段（封住最后一个特征序列缺口）；S19-A 统一含相等边界。
+    if not _first_bi_breaks_prior_segment(direction, first_bi, last_reverse_extreme):
         return False
 
     # 第三笔必须完全在第一笔范围内（否则走简单情形「第三笔破第一笔结束位置」）。
