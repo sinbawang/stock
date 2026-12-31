@@ -7,6 +7,54 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-31 快照：S18 第77、78课组合线段破坏与第一笔破坏失败再分辨
+
+### 问题
+
+美团 `HK.03690 day` 中 `D=B35-B39 (129.2→100.1)` 之后，`X=B40 (100.1→217.0)` 向上突破后，内部 `A=B41-B47 (217.0→133.5，未跌破 P0=100.1)` 已成立，`R=B48-B50 (133.5→189.6)` 按 67 课第一种情况严格破坏 A；旧实现只比较 X 的两个外部端点（先破 217→反向成立 / 先破 100.1→旧段延续），在 B57 跌破 100.1 时把 D 错误延续到 B59，漏掉第77课 80-83 的组合线段反转。另有相邻因果缺陷：71 课分支可把已构成第一笔破坏的转折点后续同向笔重复当作「新的第一笔破坏」（如 03690 前缀 B45 提前确认 D）；`reclaim` 快进可跳过证据更早的严格缺口分型确认（000651 1m 前缀已确认段被后续 reclaim 吞掉）。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | 新增 `_lesson77_composite_reversal()`（上下对称、纯几何、无阈值）：X 的两个外部端点被突破前，若内部 A 满足起段且方向成立、未突破 P0，并被 R 按严格 theory 规则（`_evaluate_theory_stop`）破坏且 R 自身构成合法起段，则 `X+A+R` 合成反向线段。 |
+| `src/chanlun/segment.py` | `_initial_direction_established_detail()` 返回 `basis`（`first_bi_end_break` / `lesson77_composite`）；`_reverse_direction_state()` 按时间优先识别组合成立（早于 X 起点突破则 established）；新增 stop_reason `lesson77_composite_reversal`（`theory_confirmed`）。 |
+| `src/chanlun/segment.py` | `_extend_segment()` 在 `cursor == end_idx + 1` 且 X 构成第一笔破坏时尝试组合反转；组合段种子写入 `direction_basis=\"lesson77_composite\"` 与 `composite_evidence`；新增可选参数 `enable_lesson77_composite` / `evidence_out`，`identify_segments()` 按 `not practical_mode` 传递（practical 关闭组合路径）。 |
+| `src/chanlun/models.py` | `Segment` 新增可选字段 `direction_basis`、`composite_evidence`；`_build_segment()` / `_merge_segments_same_direction()` 同步传递。 |
+| `src/chanlun/segment.py` | 71 课分支对齐守卫：`allow_lesson71_turn = cursor == end_idx + 1 or not first_turn_already_broke`（保留 `300124-1m` / `600900-1m-replay` 既有宽松链语义，同时阻止 03690 在 A/R 形成前提前确认）。 |
+| `src/chanlun/segment.py` | 新增 `_early_gap_confirmation_before_reclaim()`：reclaim 快进前若存在证据早于 reclaim 笔的严格第二特征序列缺口分型确认，则按最早证据确认（修复 000651 1m cutoff 2348→2634 已确认前缀被未来 reclaim 撤销；theory 段链 7→15）。 |
+| `tests/test_segment_s18_composite_reversal.py` | 新增 S18-01~07、S18-09~11 回归（含美团真实 fixture 前缀回放、`confirmed_ts` 因果、实际极值≠端点）；已加入 `scripts/run_segment_safety_gates.py` 的 `core` 闸门。 |
+| `tests/test_segment_rediscrimination_matrix.py` | stop_reason 契约分桶测试同步加入 `lesson77_composite_reversal`。 |
+| `tests/test_segment_chain_integrity.py` | `MIN_PRACTICAL_THEORY_RATIO` 0.5→0.35：S18 提高 theory 尾段粒度（000651-1m theory 7→15，practical 保留 fallback 6 段，比值 0.40）；阈值仍能拦住历史 2 vs 22 = 0.09 的塌缩。 |
+| 文档 | 同步 `segment-spec.md`（新增 §5.5 独立章节）、`segment-implementation-guide.md`（§8.6）、`segment-feature-sequence-and-fractal-confirmation.md`（§3.6）、`segment-original-review-matrix.md`（第77课行 + 偏差 10）、`segment-visual-example-library.md`（§7.15）、`segment-review-entry.md`、`segment-tasks.md`、`segment-stop-reason-contract.md`、`segment-mode-consumer-examples.md`、`lesson-traceability-matrix.md` 与本快照。 |
+
+### 验证
+
+- `tests/test_segment_s18_composite_reversal.py`：10 passed。
+- 线段测试族（含 rediscrimination、lesson boundary、chain integrity、incremental stability、全部真实窗口回归）：293 passed。
+- 美团 `HK.03690 day` theory 结果：`S07 down B35-B39 (lesson77_composite_reversal)`、`S08 up B40-B50 (start=100.1,end=189.6,high=217.0,direction_basis=lesson77_composite)`、`S09 down B51-B59`、`S10 up B60-B62`，与原文推导目标一致。
+- `tests/test_downstream_chain_integrity.py` 中 `00700-day` / `01024-1m` / `300124-day` 的 3 个失败在 `HEAD=8dfc113` 基线 worktree 复现，为既有失败，非本次引入。
+- `tests/test_example_library_real_cases.py` consumer gate：当前 12 failed / 9 passed / 2 skipped，与 `HEAD=8dfc113` 基线逐项一致（均为既有失败），非本次引入。
+
+#### 全量冻结真实窗口差异分类（35 fixtures；practical 全部不变）
+
+对 `tests/fixtures/real`（含 replay / segment_practical_halt）全部 35 个窗口在基线 `8dfc113` 与当前实现之间对比：practical 0 个窗口变化（模式隔离保持）；theory 11 个窗口有差异，分类如下：
+
+| 窗口 | 差异 | 分类 |
+| --- | --- | --- |
+| `03690-day` | S7 `B35-B39` 以 `lesson77_composite_reversal` 确认；原 `down 39-63` 拆为 `down 39-43` + `up 44-54` + `down 55-63` | 符合第77课组合反转（目标案例） |
+| `000651-1m` | theory 7→15 段；`down 0-118` → `down 0-30` + `up 31-57` ...；`up 143-149` 拆为 `up 143-145 (composite)` + `down 146-152` | 原有错误修正（reclaim 快进吞掉早期严格缺口确认）+ 符合第77课组合反转 |
+| `000651-1m-replay` | `down 66-68` reason 改为 `lesson77_composite_reversal`；`up 69-95` 拆为 `up 69-77 (composite)` + `down 78-84` + `up 85-95` | 原有错误修正 + 符合第77课组合反转 |
+| `300124-1m` | theory 19→23；`down 60-90` 拆为 `down 60-72 (composite)` + `up 73-79` + `down 80-90`；`down 102-124` 拆为 `down 102-110` + `up 111-121 (composite)` + `down 122-124` | 原有错误修正 + 符合第77课组合反转 |
+| `000591-5m` | 段地标/端点不变；`up 0-8` reason 由 contained-third 改为 `lesson77_composite_reversal`；`down 9-31` 增 `direction_basis=lesson77_composite` | 符合第77课组合反转（确认依据重分类） |
+| `00700-1m` | 段地标不变；`up 61-63` reason 改为 `lesson77_composite_reversal`；`down 64-88` 增 `direction_basis=lesson77_composite` | 符合第77课组合反转（确认依据重分类） |
+| `03690-1m` | 段地标不变；`down 0-10` reason 由 `first_bi_break_then_third_extends` 改为 `feature_sequence_fractal` | 原有错误修正（71 课错位转折第一笔收敛） |
+| `000591-day` / `000591-day-replay` | 段地标/stop_reason 不变；`up 52-78` / `up 54-80` 增 `direction_basis=lesson77_composite` | 补充组合成立证据（无地标变化） |
+| `00981-1m-replay` | 段地标/stop_reason 不变；`down 1-33` 增 `direction_basis=lesson77_composite` | 补充组合成立证据（无地标变化） |
+| `600900-1m-replay` | 段地标/stop_reason 不变；`down 26-58` 增 `direction_basis=lesson77_composite` | 补充组合成立证据（无地标变化） |
+
+新引入回归：无（既有下游 3 个 + consumer 12 个失败均在基线复现）。仍存在理论不确定性：组合规则只覆盖 theory 严格路径；practical 仍保留 fallback 粗粒度近似（见上方 chain ratio 校准）。
+
 ## 2026-12-30 快照：S16 practical 直接分型提前确认改用 fallback 专用码
 
 ### 问题

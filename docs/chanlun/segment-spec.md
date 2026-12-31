@@ -16,7 +16,7 @@ tests: tests/test_segment.py, tests/test_segment_rediscrimination_matrix.py, tes
 
 ## 1. 当前定位
 
-- 理论成熟度：中高（67 课第一种情况、第二种情况两特征序列严格口径已明确；71 课第一笔破坏前线段作为独立特殊分支保留；practical 工程近似与 theory 分层记录）。
+- 理论成熟度：中高（67 课第一种情况、第二种情况两特征序列严格口径已明确；71 课第一笔破坏前线段作为独立特殊分支保留；第77、78课组合线段反转与第一笔破坏失败再分辨已按 S18 单列；practical 工程近似与 theory 分层记录）。
 - 实然状态（完成度 / 收敛进度）见 [segment-tasks.md](segment-tasks.md) 与 diff-matrix；本文件只保留理论口径。
 
 ## 2. 输入口径
@@ -179,6 +179,68 @@ practical 模式下发生有效破坏时，前一线段标记 `is_confirmed=True
 - 判定入口：`_first_bi_breaks_prior_segment_and_third_extends()`，theory 模式在**每个转折轮次**检测（不限于 seed 后的首轮）：reclaim 把段尾推进到新极值后，新极值后的第一根反向笔同样是 71 课「转折点第一笔」；2026-12-20 修复了旧实现只检测首轮导致 reclaim 后漏判、段尾被缺口分型错定的缺陷。
 - 若第三笔完全落在第一笔范围内（71课复杂情形），`_first_bi_break_with_contained_third_confirms()` 向后扫描：后续先破第一笔结束位置 → `first_bi_break_then_contained_third_breaks_end`（`theory_confirmed`）确认；先破第一笔开始位置 → 旧线段延续。
 
+### 5.5 第77、78课组合线段破坏与第一笔破坏失败的再分辨（S18）
+
+#### 5.5.1 第77课 80-83 原文解释
+
+第77课《一些概念的再分辨》末尾针对 80-83 的实盘划分给出：
+
+> 对 80-81，出现了第一笔的笔破坏，然后接着是一个符合线段标准的走势 A，但没有创新低，这样当然不能算是原线段的延续，但线段的破坏也不能算，为什么？因为没有符合要求的三笔。接着，一个反弹，也满足线段的要求，然后就转头继续创新低。这里有一个细微的区别，如果这个反弹只是一笔，那么就没有破坏走势 A，后面接着的新底，就意味着走势 A 依然延续，所以走势 A 就是原来 80-81 的延续。但现在的问题是，这个反弹把走势 A 给线段破坏了，因此，说走势 A 依然延续是显然不对的，所以后面的走势和走势 A 无关，因此，唯一合理的划分，就是把第一笔的笔破坏、走势 A、一个反弹合成一个线段，这完全满足线段的定义，所以就有了 81-82。
+
+拆成几何语言（以原向下线段 D 为例，向上镜像同理）：
+
+- `D` 已确认破坏前一条线段，候选终点为 `P0`；
+- `X`：从 `P0` 开始的向上第一笔破坏，终点 `P1`；
+- `A`：从 `P1` 开始的向下走势（满足线段基本几何，未跌破 `P0`），终点 `P2`；
+- `R`：从 `P2` 开始的向上反弹，若 R **按严格线段破坏规则破坏了 A**，则 `X + A + R` 合成一条向上线段。
+
+合成后：
+
+- 原向下段 `D` 在 `P0` 终结；新向上线段从 `P0` 开始，`X/A/R` 全部连续纳入；
+- 合成段 `start_price = P0`、`end_price = R` 的终点 `P3`，而 `high = P1`（当 `P1 > P3`）；这是第78课明确允许的「内部最高点不在真实终点」的古怪线段；
+- `P3` 此后能否成为最终终点，仍需后续严格反向破坏独立确认；后续再创新低不能无条件撤销该组合结构。
+
+#### 5.5.2 前提与判定顺序（原文直接定义 / 推导结论 / 工程约定）
+
+| 层级 | 内容 |
+| --- | --- |
+| 原文直接定义 | 线段必须被反向线段破坏；第一种情况笔破坏后未在该方向发展成线段破坏时，若随后的反向线段破了该向上破坏笔的底则旧段延续，否则该向上笔可延伸出线段（78 课）；A 被 R 真正线段破坏后，`X+A+R` 合成一条线段（77 课 80-83）。 |
+| 原文推导几何结论 | 只有当 `R` 构成合法线段且按 67 课第一种/第二种情况严格破坏 `A` 时才能合成；`R` 仅一笔、无公共重叠或未形成严格破坏证据时不得合成；`A` 已跌破/突破 `P0` 时属于旧段延续，不能组合反转。 |
+| 工程实现为了确定性采取的约定 | (1) 该规则仅在 theory 严格路径启用，不消费 practical fallback 证据；(2) 若「转折点下一笔 `end_idx+1`」已经构成第一笔破坏，后续同向笔不得重复被当作新的「第一笔破坏」进入 71 课分支（避免在 A/R 尚未形成时提前确认旧段）；(3) reclaim 快进前若已存在更早的严格缺口分型确认（证据早于 reclaim 笔），优先按最早证据确认；(4) 组合成立证据以 `direction_basis = "lesson77_composite"`、`composite_evidence` 字段留痕。 |
+
+#### 5.5.3 与 71 课特殊分支、78 课第二种情况 A+B+C 合一的区别
+
+| 机制 | 触发条件 | 结果 |
+| --- | --- | --- |
+| 71 课第一笔破坏特殊分支 | 转折点**第一笔**已破坏前线段，且第三笔破第一笔结束位置（或第三笔被包含后先破第一笔结束位置） | 前段在新段第一笔处结束；不检查内部 A 的独立线段破坏 |
+| 77 课组合线段反转（S18） | 转折点第一笔 X 破坏前段后，内部 A 先成为合法线段且未突破 P0，随后 R 按严格规则破坏 A | 前段仍在 P0 结束，但 `X+A+R` 整体合成新反向线段；不要求突破 X 的终点 P1 |
+| 78 课第二种情况 A+B+C 合一 | 已假定的同向 B 对 A 属于第二种情况，C 未形成第二特征序列分型又直接新高/新低 | 把 A、B、C 合流回**原方向**旧段（吸收已有同向候选段），不是生成新反向段 |
+
+三者是不同机制，不能共用无条件合流逻辑：77 课组合反转生成新反向线段；78 课 A+B+C 是旧段延续吸收同向候选；71 课是独立特殊分支。
+
+#### 5.5.4 数值正反例（上下对称）
+
+标准正例（向下原段 D；向上镜像把价格 P 映到 `100-P` 并翻转方向）：
+
+B0 down 20→10；B1 up 10→15；B2 down 15→8（**P0=8**）；B3 up 8→30（**X, P1=30**）；B4 down 30→22；B5 up 22→26；B6 down 26→18（A 成立且低点 18>P0）；B7 up 18→24；B8 down 24→20；B9 up 20→28（**R, P3=28**，R 破坏 A）。
+
+- 结果：`D = down B0-B2`（stop_reason=`lesson77_composite_reversal`）；`新段 = up B3-B9`（`start_price=8, end_price=28, high=30, direction_basis=lesson77_composite`）。
+- 反例 A（B4-B6 A 跌破 P0）：B6 down 26→6 → 原向下段延续，不产生组合反转。
+- 反例 B（R 仅一笔或未构成线段破坏）：R 只有 B7，或 R 三笔无公共重叠 / 第三笔未推进 → 不确认旧段。
+- 反例 C（X 第三笔直接突破 P1）：走 71 课 `first_bi_break_then_third_extends` 正常路径，不进入组合分支。
+
+#### 5.5.5 美团 HK.03690 日线真实案例
+
+仅读 `tests/03690_day.json` 的已确认 `bis` 重算（不读取其中 `segments/zhongshus`）：
+
+- `D = B35-B39`：129.2 → 100.1（P0=100.1）；`X = B40`：100.1 → 217.0（P1=217.0）；
+- `A = B41-B47`：217.0 → 133.5（A 方向成立：B45 低 158.2 < B41 低 167.1；且 133.5 > P0，未跌破 P0）；
+- `R = B48-B50`：133.5 → 189.6（P3=189.6，未突破 P1）；
+- A 的特征序列 `F1=B46 [158.2,177.0]`、`F2=B48 [133.5,160.4]`、`F3=B50 [140.0,189.6]`：`F2` 高/低均低于两侧且 `F1/F2` 有重叠 `[158.2,160.4]` → 67 课第一种情况完整底分型；`B50.high=189.6 > B48.high=160.4` → R 方向成立；
+- 结果：`S07 down B35-B39`（`lesson77_composite_reversal`）；`S08 up B40-B50`（`start_price=100.1, end_price=189.6, high=217.0, direction_basis=lesson77_composite`）；`S09 down B51-B59`、`S10 up B60-B62`；其中 `B51-B53` 独立确认对 S08 的反向破坏。
+
+时间因果性（S18-09/S18-10）：前端回放 B40/B45/B47/B48/B49 时，D 仍未确认且候选尾停在 B39；B50 时 D 才由组合反转确认，S08 仍是未确认组合段；B53 时 S08 才由 `feature_sequence_fractal` 确认。D 的 `confirmed_ts` 不早于组合证据所在笔（B50）的 `confirmed_ts`；S08 的 `confirmed_ts` 不早于其自身后续严格反向破坏证据（B53）的 `confirmed_ts`。
+
 ## 6. 未确认尾段（forming segment）
 
 线段已满足起段条件并出现若干次正常推进，但尚未被有效反向破坏时，保留一个未确认尾段：
@@ -254,8 +316,9 @@ practical 模式下发生有效破坏时，前一线段标记 `is_confirmed=True
 - **theory**：只认原文可严格确认的终结：
   - `feature_sequence_fractal`（第一种情况直接分型，且反向方向必须 `established`）；
   - `feature_sequence_gap_fractal`（第二种情况：第二特征序列严格包含处理后出现反向分型）；
-  - `first_bi_break_then_third_extends` / `first_bi_break_then_contained_third_breaks_end`（71 课第一笔破坏前线段特殊分支）。
-  不把 `reverse_break` 等 fallback 反向破坏当确认，也不使用 71 课捷径冒充缺口第二种情况。
+  - `first_bi_break_then_third_extends` / `first_bi_break_then_contained_third_breaks_end`（71 课第一笔破坏前线段特殊分支）；
+  - `lesson77_composite_reversal`（第77课组合线段反转，仅 theory 严格路径；方向依据 `direction_basis = lesson77_composite`，并输出可审计 `composite_evidence`）。
+  不把 `reverse_break` 等 fallback 反向破坏当确认，也不使用 71 课捷径冒充缺口第二种情况；组合反转不消费 practical fallback 证据。
 - **practical**：允许消费 fallback 确认（`reverse_break`、`feature_sequence_fractal_shortcut`；`reverse_break_after_gap` 为保留码，当前不产出）。practical 与 theory 共用 `feature_sequence_fractal` 的反向方向 `established` 前提；反向方向未成立时若仍按几何分型提前确认，必须产出 `feature_sequence_fractal_shortcut`（`fallback_confirmed`），不得复用严格 theory 码（S16）。缺口第二种情况保留 71 课「先破终点/先破起点」捷径的工程近似（可产出 `feature_sequence_gap_shortcut` 或 `feature_sequence_gap_fractal_delayed_true`，均属 `fallback_confirmed`）。该近似与 theory 严格流程分离，不能反向覆盖 theory 口径，也不能复用 `feature_sequence_gap_fractal`。
 
 消费语义与状态码分类见 [segment-stop-reason-contract.md](segment-stop-reason-contract.md)。

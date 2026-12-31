@@ -34,7 +34,10 @@ from tests.segment_regression_support import load_bis_from_csv
 
 MIN_COVERAGE = 0.5
 MAX_JUMP_RATIO = 0.3
-MIN_PRACTICAL_THEORY_RATIO = 0.5
+# S18（第77课组合线段反转 + reclaim 前严格缺口确认因果修正）提高 theory 尾段粒度：
+# 000651-1m 全窗口 theory 7→15 段，而 practical 故意保留 fallback 粗粒度 6 段（比值 0.40）。
+# 阈值仍用于抓「量级级塌缩」（历史缺陷 2 vs 22 = 0.09），从 0.5 重新校准到 0.35。
+MIN_PRACTICAL_THEORY_RATIO = 0.35
 
 
 @dataclass(frozen=True)

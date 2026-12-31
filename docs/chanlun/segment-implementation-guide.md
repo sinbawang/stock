@@ -33,6 +33,7 @@ tests: tests/test_segment.py, tests/test_segment_regression_suite.py
 - 段内优先用反向特征序列的直接顶/底分型确认终结
 - **theory 缺口第二种情况（S06）**：`_second_feature_sequence_gap_break_detail()` 严格按 67/78 课构造第二特征序列，整段做包含处理后等待完整反向分型；只满足分型左侧条件或「同向第三笔先破第一笔终点」不再视为确认
 - **71 课第一笔破坏分支（S07）**：仅按「转折点第一笔已破坏前线段」前提单独检测，不扩大为所有缺口第二种情况的通用捷径
+- **S18 第77课组合线段反转**：`_lesson77_composite_reversal()` 在 X 的两个外部端点被突破前，检查内部走势 A 是否已成立且被 R 严格破坏；成立时前段在 P0 以 `lesson77_composite_reversal` 确认，`X+A+R` 合成新反向线段（`direction_basis="lesson77_composite"`、`composite_evidence` 留痕）。同时收口 71 课第一笔对齐与 reclaim 前最早证据优先级（详见 §8.6）。
 - **practical 工程近似**：`_rediscriminate_gap_break_detail_shortcut()`（通过 `use_shortcut=True` 显式选择）保留 71 课「先破终点/先破起点」捷径；产出 `feature_sequence_gap_shortcut`（即时）或 `feature_sequence_gap_fractal_delayed_true`（延迟），二者均为 `fallback_confirmed`，不复用 theory 的 `feature_sequence_gap_fractal`
 
 但仍不是 67、71 课的完整理论实现：
@@ -234,6 +235,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 - `feature_sequence_gap_fractal_delayed_true`：缺口分型进入再分辨后，先经历至少一轮“弱同向未突破”，随后由更晚一轮同向强推进确认旧线段终结（`fallback_confirmed`）
 - `first_bi_break_then_third_extends`：转折点第一笔破坏前线段，且第三笔破第一笔结束位置，前线段确认终结（71 课第一笔破坏特殊分支）
 - `first_bi_break_then_contained_third_breaks_end`：转折点第一笔破坏前线段，第三笔被第一笔包含，后续先破第一笔结束位置，前线段确认终结（71课复杂情形）
+- `lesson77_composite_reversal`：第77课组合线段反转（仅 theory 严格路径）：第一笔破坏 X + 内部走势 A + 严格破坏 A 的反向走势 R 合成反向线段，旧线段在 P0 确认终结（`theory_confirmed`）
 - `reverse_break`：反向笔直接破坏最近关键低点或关键高点，前一线段立即确认终结
 - `reverse_break_after_gap`：保留码（契约声明、当前实现不产出；对应场景当前解析为 `reverse_break`）
 - `same_direction_slot_not_filled`：按“两笔一组”应该出现同向推进笔的位置，没有出现同向笔
@@ -595,6 +597,35 @@ pending / confirmed 共存红线：
   已作废的 pending 候选不得与后续 confirmed 在同一角色并存。
 - 下游中枢层只消费 confirmed 段（未确认尾段被裁，见 [zhongshu-input-qualification.md](zhongshu-input-qualification.md)），
   因此 defer / invalidated 期间的“候选转折”不会漏进中枢输入。
+
+### 8.6 S18 第77课组合线段反转与因果规则
+
+#### 代码入口
+
+- `_lesson77_composite_reversal(bis, first_bi_idx, max_index=None)`：检测 `X + A + R` 组合反转，返回可审计证据 dict（`first_bi_break_bi_id` / `internal_a_start_bi_id` / `internal_a_end_bi_id` / `internal_a_established_idx` / `internal_break_type` / `r_start_bi_id` / `r_end_bi_id` / `r_established_idx` / `evidence_bi_id` / `evidence_idx` / `composite_end_idx` / `composite_end_bi_id` / `direction_basis`）。
+- `_initial_direction_established_detail()`：返回 `(idx, basis, composite_evidence)`；`_initial_direction_established_idx()` 降为薄包装。`basis` 为 `first_bi_end_break` 或 `lesson77_composite`。
+- `_reverse_direction_state()`：`established` 事件按时间优先：X 终点突破 / 第77课组合成立 / X 起点突破（`invalidated`）。
+- `_extend_segment(..., enable_lesson77_composite=True, evidence_out=...)`：
+  - 当 `cursor == end_idx + 1` 且 X 构成第一笔破坏时，先尝试组合反转；成立则旧段在候选终点确认，`stop_reason=lesson77_composite_reversal`，`confirmation_evidence_idx = composite["evidence_idx"]`。
+  - 种子起段受 `lesson77_composite` 驱动时，新段写入 `direction_basis` / `composite_evidence`；`_build_segment()` 与 `Segment` 模型新增对应可选字段。
+- `_early_gap_confirmation_before_reclaim()`：在 `_reclaims_transition_back_to_prior_segment()` 快进前，检查 reclaim 之前是否已有严格第二特征序列确认且证据早于 reclaim 笔；有则按更早证据确认（防止未来 reclaim 吞掉已成立历史）。
+- 71 课分支对齐守卫：`allow_lesson71_turn = cursor == end_idx + 1 or not first_turn_already_broke`。若转折点下一笔 `end_idx+1` 已经构成第一笔破坏，则后续同向笔不得重复被当作新的「第一笔破坏」进入 71 课分支（否则会在 A/R 尚未形成时提前确认旧段）。
+
+#### 模式隔离与字段
+
+- `enable_lesson77_composite` 在 `identify_segments()` 中按 `not practical_mode` 传递：practical 的 bootstrap 评分 / recovery probe / 主循环均关闭组合路径，practical 输出与旧口径保持一致。
+- 组合判定内部只调用 `_evaluate_theory_stop(..., validate_reverse_direction=True)` 与 `_initial_direction_established_idx(..., enable_lesson77_composite=False)`；不使用 practical fallback 证据。
+- `Segment.direction_basis` 与 `Segment.composite_evidence` 仅在做有组合证据时填写；原有 `start_price/end_price`（真实转折端点）与 `high/low`（整段实际极值）分离不变（S11）。
+
+#### 回归锁定
+
+`tests/test_segment_s18_composite_reversal.py`：S18-01~S18-07 合成正反例与完整镜像；S18-09 美团日线 B40/B45/…/B59 前缀回放单调不撤销；S18-10 `confirmed_ts` 因果（D ≥ B50 证据、S08 ≥ B53 证据）；S18-11 组合段 `start_price=100.1, end_price=189.6, high=217.0`。该测试已注册在 `scripts/run_segment_safety_gates.py` 的 `core` 闸门。
+
+#### 真实窗口影响分类
+
+- `HK.03690 day`：S07 `B35-B39` 与 S08 `B40-B50` 按第77课组合反转重切（符合第77课）；后续 S09/S10 不变。
+- `000651 1m`：theory 段链 7→15 段（组合反转 + reclaim 前严格缺口确认因果修正），已确认历史前缀在相邻 cutoff 间不再被未来 reclaim 快进吞掉；`test_segment_incremental_stability.py` 不再骤降。practical 仍为 6 段近似；`tests/test_segment_chain_integrity.py` 的 `MIN_PRACTICAL_THEORY_RATIO` 据此从 0.5 重新校准到 0.35（阈值仍可拦住历史 2 vs 22 = 0.09 的塌缩）。
+- 既有 `300124 1m` S0 与 `600900 1m replay` S5 保留 71 课宽松对齐（转折点下一笔尚未构成第一笔破坏时，后续同向笔仍可作为第一笔破坏），避免既有链语义回退。
 
 ## 9. 线段与中枢的关系
 

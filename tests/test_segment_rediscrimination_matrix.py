@@ -909,6 +909,7 @@ def test_stop_reason_category_buckets_match_expected_semantics() -> None:
         "feature_sequence_gap_fractal",
         "first_bi_break_then_third_extends",
         "first_bi_break_then_contained_third_breaks_end",
+        "lesson77_composite_reversal",
     )
     assert contract[StopOutcomeCategory.FALLBACK_CONFIRMED.value] == (
         "feature_sequence_fractal_shortcut",

@@ -16,6 +16,7 @@ STOP_REASON_LABELS = {
     "feature_sequence_gap_fractal_delayed_true": "practical 71课捷径：缺口分型经历至少一轮弱同向未突破后，由更晚一轮同向强推进确认终结",
     "first_bi_break_then_third_extends": "转折点第一笔破坏前线段，且第三笔破第一笔结束位置，前线段确认终结",
     "first_bi_break_then_contained_third_breaks_end": "转折点第一笔破坏前线段，第三笔被第一笔包含，后续先破第一笔结束位置，前线段确认终结",
+    "lesson77_composite_reversal": "第77课组合线段反转：第一笔破坏 X + 内部走势 A + 破坏 A 的反向走势 R 合成反向线段，旧线段在候选转折点确认终结",
     "reverse_break": "反向笔直接突破最近关键低/高点，旧线段立即确认终结",
     # 保留码：契约声明但当前实现不产出（对应场景当前解析为 reverse_break），
     # 见 docs/chanlun/segment-stop-reason-contract.md 与
@@ -44,6 +45,7 @@ STOP_REASON_CATEGORIES = {
     "feature_sequence_gap_fractal_delayed_true": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "first_bi_break_then_third_extends": StopOutcomeCategory.THEORY_CONFIRMED,
     "first_bi_break_then_contained_third_breaks_end": StopOutcomeCategory.THEORY_CONFIRMED,
+    "lesson77_composite_reversal": StopOutcomeCategory.THEORY_CONFIRMED,
     "reverse_break": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "reverse_break_after_gap": StopOutcomeCategory.FALLBACK_CONFIRMED,
     "unexpected_same_direction": StopOutcomeCategory.PENDING,
@@ -284,7 +286,8 @@ def _resolve_scored_bootstrap_start_index(
     candidate_results: List[Tuple[int, Tuple[int, bool, Optional[int], str, Optional[int]]]] = []
 
     for candidate_idx in range(max_start + 1):
-        candidate_result = _extend_segment(bis, candidate_idx)
+        # S18 组合反转属严格 theory 口径；practical 的起点评分保持既有行为，避免用组合证据改锚点。
+        candidate_result = _extend_segment(bis, candidate_idx, enable_lesson77_composite=False)
         candidate_score = _score_bootstrap_candidate(bis, candidate_idx, candidate_result)
         if candidate_score is None:
             continue
@@ -468,17 +471,26 @@ def _forms_initial_segment(window: List[Bi], *, strict_segment_rules: bool = Fal
     return True
 
 
-def _initial_direction_established_idx(bis: List[Bi], start_idx: int) -> Optional[int]:
-    """71 课：返回「起段方向成立」的同向笔下标；方向不成立/数据不足返回 None。
+def _initial_direction_established_detail(
+    bis: List[Bi],
+    start_idx: int,
+    *,
+    enable_lesson77_composite: bool = True,
+    max_index: Optional[int] = None,
+) -> Optional[Tuple[int, str, Optional[dict]]]:
+    """71/77 课：返回「起段方向成立」的细节 `(下标, 依据, 组合证据)`。
 
-    若第三笔完全落在第一笔范围内，三笔尚无方向，必须继续向后看：
-    - 任一后续同向笔突破 first 结束位置 → 从该笔起新线段方向成立（返回其下标）；
-    - 反向笔先突破 first 开始位置 → 旧线段延续，候选不成立（返回 None）。
+    标准路径（71 课）：
+    - 任一后续同向笔突破 first 结束位置 → 方向成立，返回该笔下标；
+    - 反向笔先突破 first 开始位置 → 旧线段延续，候选不成立。
 
-    该下标必须被 `_extend_segment` 纳入种子区间；否则会在方向尚未成立时提前
-    进入终结判定，产出靠未来笔「倒推」出来的伪段或过早 pending 段。
+    第77课补充（S18）：在 first 的两个外部端点被突破之前，若 first 之后的
+    内部走势 A 已构成线段且被后续反向走势 R 严格破坏（A 未突破 first 起点），
+    则 `X + A + R` 合成反向线段，方向在 R 成立处即已成立（`direction_basis =
+    "lesson77_composite"`），不能无限等待外部端点。
     """
-    if start_idx + 2 >= len(bis):
+    limit = len(bis) - 1 if max_index is None else min(max_index, len(bis) - 1)
+    if start_idx + 2 > limit:
         return None
     first = bis[start_idx]
     direction = first.direction
@@ -489,30 +501,89 @@ def _initial_direction_established_idx(bis: List[Bi], start_idx: int) -> Optiona
         first_end = first.low
         first_start = first.high
 
-    for idx in range(start_idx + 1, len(bis)):
+    for idx in range(start_idx + 1, limit + 1):
         bi = bis[idx]
         if bi.direction == direction:
             if direction == BiDirection.UP:
-                if bi.high > first_end:
-                    return idx
-            elif bi.low < first_end:
-                return idx
+                breaks_end = bi.high > first_end
+            else:
+                breaks_end = bi.low < first_end
+            if breaks_end:
+                if enable_lesson77_composite and idx > start_idx + 1:
+                    composite = _lesson77_composite_reversal(
+                        bis, start_idx, max_index=min(idx - 1, limit)
+                    )
+                    if composite is not None:
+                        return composite["composite_end_idx"], "lesson77_composite", composite
+                return idx, "first_bi_end_break", None
         else:
             # 起段前三笔里的第二笔是自然回抽，不参与「先破 first 起点」的回收判定；
             # 71 课的分叉从第三笔之后才开始。
             if idx <= start_idx + 1:
                 continue
             if direction == BiDirection.UP:
-                if bi.low < first_start:
-                    return None
-            elif bi.high > first_start:
+                breaks_start = bi.low < first_start
+            else:
+                breaks_start = bi.high > first_start
+            if breaks_start:
+                if enable_lesson77_composite:
+                    composite = _lesson77_composite_reversal(
+                        bis, start_idx, max_index=min(idx - 1, limit)
+                    )
+                    if composite is not None:
+                        return composite["composite_end_idx"], "lesson77_composite", composite
                 return None
+
+    if enable_lesson77_composite:
+        composite = _lesson77_composite_reversal(bis, start_idx, max_index=limit)
+        if composite is not None:
+            return composite["composite_end_idx"], "lesson77_composite", composite
     return None
 
 
-def _initial_direction_established(bis: List[Bi], start_idx: int) -> bool:
+def _initial_direction_established_idx(
+    bis: List[Bi],
+    start_idx: int,
+    *,
+    enable_lesson77_composite: bool = True,
+    max_index: Optional[int] = None,
+) -> Optional[int]:
+    """71 课：返回「起段方向成立」的同向笔下标；方向不成立/数据不足返回 None。
+
+    若第三笔完全落在第一笔范围内，三笔尚无方向，必须继续向后看：
+    - 任一后续同向笔突破 first 结束位置 → 从该笔起新线段方向成立（返回其下标）；
+    - 反向笔先突破 first 开始位置 → 旧线段延续，候选不成立（返回 None）；
+    - 第77课组合线段成立（S18）→ 返回组合线段候选终点下标。
+
+    该下标必须被 `_extend_segment` 纳入种子区间；否则会在方向尚未成立时提前
+    进入终结判定，产出靠未来笔「倒推」出来的伪段或过早 pending 段。
+    """
+    detail = _initial_direction_established_detail(
+        bis,
+        start_idx,
+        enable_lesson77_composite=enable_lesson77_composite,
+        max_index=max_index,
+    )
+    if detail is None:
+        return None
+    return detail[0]
+
+
+def _initial_direction_established(
+    bis: List[Bi],
+    start_idx: int,
+    *,
+    enable_lesson77_composite: bool = True,
+) -> bool:
     """兼容旧调用：只回答方向是否成立；需要知道成立位置时用 `_initial_direction_established_idx`。"""
-    return _initial_direction_established_idx(bis, start_idx) is not None
+    return (
+        _initial_direction_established_idx(
+            bis,
+            start_idx,
+            enable_lesson77_composite=enable_lesson77_composite,
+        )
+        is not None
+    )
 
 
 def _feature_sequence_has_gap(left_bi: Bi, right_bi: Bi) -> bool:
@@ -960,6 +1031,51 @@ def _reclaims_transition_back_to_prior_segment(
     return None
 
 
+def _early_gap_confirmation_before_reclaim(
+    bis: List[Bi],
+    reverse_indices: List[int],
+    direction: BiDirection,
+    reclaim_idx: int,
+) -> Optional[Tuple[int, int, str, int]]:
+    """S18 因果一致性：reclaim 快进前检查是否已有更早的严格缺口分型确认。
+
+    `_reclaims_transition_back_to_prior_segment` 会一次跳到未来的 reclaim 笔。
+    若在 reclaim 之前缺口分型候选已出现、且严格第二特征序列确认证据早于
+    reclaim 笔，则该确认是更早的有效证据，不能被未来的 reclaim 快进吞掉。
+    只在严格 theory 模式调用；未找到更早证据时返回 None，原 reclaim 行为不变。
+    """
+    if not reverse_indices or reclaim_idx <= reverse_indices[-1] + 1:
+        return None
+
+    scan_reverse = list(reverse_indices)
+    for idx in range(reverse_indices[-1] + 1, reclaim_idx):
+        if bis[idx].direction == direction:
+            continue
+        scan_reverse.append(idx)
+        candidate_idx = _gap_feature_sequence_candidate(bis, scan_reverse, direction)
+        if candidate_idx is None:
+            continue
+        evidence: List[int] = []
+        state, _is_delayed, end_idx, break_idx, reason = _evaluate_gap_candidate_state(
+            bis,
+            candidate_idx,
+            should_defer_after_local_gap_false=False,
+            use_shortcut=False,
+            evidence_indices=evidence,
+        )
+        if (
+            state == GapCandidateState.CONFIRMED
+            and end_idx is not None
+            and break_idx is not None
+            and reason is not None
+        ):
+            evidence_idx = max([candidate_idx, *evidence]) if evidence else candidate_idx
+            if evidence_idx < reclaim_idx:
+                return end_idx, break_idx, reason, evidence_idx
+            return None
+    return None
+
+
 def _rediscriminate_gap_break(
     bis: List[Bi],
     start_idx: int,
@@ -1318,6 +1434,8 @@ def _build_segment(
     stop_reason: str,
     confirmed_evidence_idx: Optional[int] = None,
     confirmation_floor_ts: Optional[datetime] = None,
+    direction_basis: Optional[str] = None,
+    composite_evidence: Optional[dict] = None,
 ) -> Segment:
     window = bis[start_idx:end_idx + 1]
     start_bi = window[0]
@@ -1361,6 +1479,8 @@ def _build_segment(
         last_reverse_extreme=last_reverse_extreme,
         break_bi_id=break_bi_id,
         stop_reason=stop_reason,
+        direction_basis=direction_basis,
+        composite_evidence=composite_evidence,
     )
 
 
@@ -1522,6 +1642,8 @@ def _merge_segments_same_direction(
         theory_candidate_end_price=theory_candidate_end_price,
         last_same_extreme=current.last_same_extreme,
         last_reverse_extreme=current.last_reverse_extreme,
+        direction_basis=getattr(current, "direction_basis", None) or getattr(previous, "direction_basis", None),
+        composite_evidence=getattr(current, "composite_evidence", None) or getattr(previous, "composite_evidence", None),
         break_bi_id=current.break_bi_id,
         stop_reason=current.stop_reason,
         is_reclaimed=True,
@@ -1583,6 +1705,7 @@ def _resolve_later_confirmed_seed(
             enable_fallback_reverse_break=enable_fallback_reverse_break,
             enable_same_direction_fallback=enable_same_direction_fallback,
             strict_second_feature_sequence=strict_second_feature_sequence,
+            enable_lesson77_composite=False,
         )
         if probe is not None and probe[1]:
             return seed_start_idx
@@ -1590,11 +1713,160 @@ def _resolve_later_confirmed_seed(
         cursor = seed_start_idx
 
 
-def _reverse_direction_state(bis: List[Bi], start_idx: int) -> tuple[str, Optional[int]]:
+def _lesson77_composite_reversal(
+    bis: List[Bi],
+    first_bi_idx: int,
+    *,
+    max_index: Optional[int] = None,
+) -> Optional[dict]:
+    """第77课组合线段反转（S18，上下对称，纯几何、无启发式阈值）。
+
+    以 `first_bi_idx` 处的第一笔破坏笔 X 为起点，检查：
+    1. X 之后的内部走势 A（方向与 X 相反）满足线段基本几何并方向成立；
+    2. A 尚未突破 X 的起点 P0（跌破/突破 P0 属于旧线段延续，不是组合反转）；
+    3. A 的反向特征序列被随后的反向走势 R 严格破坏（`_evaluate_theory_stop`
+       的第一种/第二种情况，且反向方向成立），R 自身也构成合法起段；
+    4. 在组合成立证据之前，X 的首笔终点 P1 / 起点 P0 均未被突破（端点先被
+       突破应优先走第71课原路径）。
+
+    成立时返回第77课组合证据（X、A、R 的笔下标/id、A 的破坏类型、证据下标、
+    组合候选终点下标）；不成立返回 None。该函数只使用严格理论判定，不消费
+    practical fallback 证据。
+    """
+    limit = len(bis) - 1 if max_index is None else min(max_index, len(bis) - 1)
+    if first_bi_idx + 6 > limit:
+        return None
+
+    x_bi = bis[first_bi_idx]
+    direction = x_bi.direction
+    prior_direction = BiDirection.DOWN if direction == BiDirection.UP else BiDirection.UP
+    p0 = x_bi.low if direction == BiDirection.UP else x_bi.high
+    p1 = x_bi.high if direction == BiDirection.UP else x_bi.low
+
+    a_start_idx = first_bi_idx + 1
+    if a_start_idx + 2 > limit or bis[a_start_idx].direction != prior_direction:
+        return None
+    a_seed = bis[a_start_idx:a_start_idx + 3]
+    if not _forms_initial_segment(a_seed, strict_segment_rules=False):
+        return None
+    a_established_idx = _initial_direction_established_idx(
+        bis,
+        a_start_idx,
+        enable_lesson77_composite=False,
+        max_index=limit,
+    )
+    if a_established_idx is None:
+        return None
+
+    reverse_indices: List[int] = []
+    for t in range(a_start_idx + 1, limit + 1):
+        bi_t = bis[t]
+        # A 必须先于组合成立保持未突破 X 起点 P0；一旦突破即属旧线段延续。
+        if direction == BiDirection.UP:
+            if bi_t.low < p0:
+                return None
+        else:
+            if bi_t.high > p0:
+                return None
+
+        if bi_t.direction == direction:
+            # X 的首笔终点 P1 在组合证据前被突破，应走第71课正常路径。
+            if direction == BiDirection.UP and bi_t.high > p1:
+                return None
+            if direction == BiDirection.DOWN and bi_t.low < p1:
+                return None
+            reverse_indices.append(t)
+
+        if t < a_established_idx or len(reverse_indices) < 3:
+            continue
+
+        # 因果边界：只在当前前缀 bis[:t+1] 内验证 A 的破坏与反向方向成立，
+        # 不使用 t 之后才出现的证据。
+        prefix_bis = bis[: t + 1]
+        stop_result = _evaluate_theory_stop(
+            prefix_bis,
+            reverse_indices,
+            prior_direction,
+            validate_reverse_direction=True,
+            enable_lesson77_composite=False,
+        )
+        if stop_result is None:
+            continue
+
+        a_end_idx, a_break_idx, a_stop_reason = stop_result
+        if a_end_idx < a_established_idx or a_break_idx != a_end_idx + 1:
+            continue
+
+        a_window = bis[a_start_idx:a_end_idx + 1]
+        if prior_direction == BiDirection.DOWN:
+            if bis[a_end_idx].low != min(bi.low for bi in a_window):
+                continue
+        else:
+            if bis[a_end_idx].high != max(bi.high for bi in a_window):
+                continue
+
+        r_start_idx = a_break_idx
+        if r_start_idx + 2 > limit:
+            continue
+        r_seed = bis[r_start_idx:r_start_idx + 3]
+        if r_seed[0].direction != direction or not _forms_initial_segment(
+            r_seed, strict_segment_rules=False
+        ):
+            continue
+        r_established_idx = _initial_direction_established_idx(
+            bis,
+            r_start_idx,
+            enable_lesson77_composite=False,
+            max_index=limit,
+        )
+        if r_established_idx is None or r_established_idx > t:
+            continue
+
+        candidate_end_idx = _resolve_theory_candidate_end_idx(bis, r_start_idx, t)
+        if candidate_end_idx is None:
+            candidate_end_idx = t
+        evidence_idx = max(t, r_established_idx)
+        return {
+            "first_bi_break_bi_id": x_bi.bi_id,
+            "first_bi_break_idx": first_bi_idx,
+            "candidate_turning_bi_id": bis[first_bi_idx - 1].bi_id if first_bi_idx > 0 else None,
+            "candidate_turning_price": p0,
+            "p0_price": p0,
+            "p1_price": p1,
+            "internal_a_start_bi_id": bis[a_start_idx].bi_id,
+            "internal_a_end_bi_id": bis[a_end_idx].bi_id,
+            "internal_a_start_idx": a_start_idx,
+            "internal_a_end_idx": a_end_idx,
+            "internal_a_established_idx": a_established_idx,
+            "internal_break_type": a_stop_reason,
+            "r_start_bi_id": bis[r_start_idx].bi_id,
+            "r_end_bi_id": bis[t].bi_id,
+            "r_start_idx": r_start_idx,
+            "r_established_idx": r_established_idx,
+            "r_established_bi_id": bis[r_established_idx].bi_id,
+            "reverse_direction_basis": "r_segment_established",
+            "evidence_bi_id": bis[evidence_idx].bi_id,
+            "evidence_idx": evidence_idx,
+            "composite_end_idx": candidate_end_idx,
+            "composite_end_bi_id": bis[candidate_end_idx].bi_id,
+            "direction_basis": "lesson77_composite",
+        }
+    return None
+
+
+def _reverse_direction_state(
+    bis: List[Bi],
+    start_idx: int,
+    *,
+    enable_lesson77_composite: bool = True,
+) -> tuple[str, Optional[int]]:
     """反向新段方向状态：established / invalidated / pending。
 
     用于校验特征序列分型确认后，从 `break_idx` 开始的反向走势是否已经/仍可能成立；
     若反向笔先跌破起点，则该分型并非可持续的线段破坏（78 课笔破坏失败），旧段应继续。
+
+    S18：按时间顺序同时检查第77课组合线段成立事件；若组合成立早于两个外部
+    端点被突破，则反向方向按组合证据判定为 established。
     """
     if start_idx + 2 >= len(bis):
         return "pending", None
@@ -1606,17 +1878,38 @@ def _reverse_direction_state(bis: List[Bi], start_idx: int) -> tuple[str, Option
     for idx in range(start_idx + 1, len(bis)):
         bi = bis[idx]
         if bi.direction == direction:
-            if direction == BiDirection.UP and bi.high > first_end:
-                return "established", idx
-            if direction == BiDirection.DOWN and bi.low < first_end:
+            breaks_end = (
+                (direction == BiDirection.UP and bi.high > first_end)
+                or (direction == BiDirection.DOWN and bi.low < first_end)
+            )
+            if breaks_end:
+                if enable_lesson77_composite and idx > start_idx + 1:
+                    composite = _lesson77_composite_reversal(
+                        bis, start_idx, max_index=idx - 1
+                    )
+                    if composite is not None:
+                        return "established", composite["composite_end_idx"]
                 return "established", idx
         else:
             if idx <= start_idx + 1:
                 continue
-            if direction == BiDirection.UP and bi.low < first_start:
+            breaks_start = (
+                (direction == BiDirection.UP and bi.low < first_start)
+                or (direction == BiDirection.DOWN and bi.high > first_start)
+            )
+            if breaks_start:
+                if enable_lesson77_composite:
+                    composite = _lesson77_composite_reversal(
+                        bis, start_idx, max_index=idx - 1
+                    )
+                    if composite is not None:
+                        return "established", composite["composite_end_idx"]
                 return "invalidated", None
-            if direction == BiDirection.DOWN and bi.high > first_start:
-                return "invalidated", None
+
+    if enable_lesson77_composite:
+        composite = _lesson77_composite_reversal(bis, start_idx)
+        if composite is not None:
+            return "established", composite["composite_end_idx"]
     return "pending", None
 
 
@@ -1626,6 +1919,7 @@ def _evaluate_theory_stop(
     direction: BiDirection,
     *,
     validate_reverse_direction: bool = True,
+    enable_lesson77_composite: bool = True,
 ) -> Optional[Tuple[int, int, str]]:
     """理论主路径：先只看特征序列分型，避免早于理论判定就进入兜底分支。"""
     result = _feature_sequence_break(bis, reverse_indices, direction)
@@ -1633,7 +1927,11 @@ def _evaluate_theory_stop(
         return result
     break_idx = result[1]
     if 0 <= break_idx < len(bis):
-        reverse_state, _reverse_idx = _reverse_direction_state(bis, break_idx)
+        reverse_state, _reverse_idx = _reverse_direction_state(
+            bis,
+            break_idx,
+            enable_lesson77_composite=enable_lesson77_composite,
+        )
         if reverse_state != "established":
             if validate_reverse_direction:
                 return None
@@ -1654,6 +1952,8 @@ def _extend_segment(
     strict_second_feature_sequence: Optional[bool] = None,
     allow_weak_reextension: bool = True,
     evidence_indices: Optional[List[int]] = None,
+    enable_lesson77_composite: bool = True,
+    evidence_out: Optional[dict] = None,
 ) -> Optional[Tuple[int, bool, Optional[int], str, Optional[int]]]:
     if start_idx + 2 >= len(bis):
         return None
@@ -1668,11 +1968,20 @@ def _extend_segment(
     break_idx: Optional[int] = None
     is_confirmed = False
     confirmation_evidence_idx: Optional[int] = None
+    composite_seed_evidence: Optional[dict] = None
+    composite_reversal_evidence: Optional[dict] = None
 
     initial_forms = _forms_initial_segment(initial, strict_segment_rules=strict_segment_rules)
     established_idx: Optional[int] = None
     if require_initial_progression:
-        established_idx = _initial_direction_established_idx(bis, start_idx)
+        established_detail = _initial_direction_established_detail(
+            bis,
+            start_idx,
+            enable_lesson77_composite=enable_lesson77_composite,
+        )
+        established_idx = established_detail[0] if established_detail is not None else None
+        if established_detail is not None and established_detail[1] == "lesson77_composite":
+            composite_seed_evidence = established_detail[2]
         initial_direction_ok = established_idx is not None
     else:
         initial_direction_ok = True
@@ -1705,9 +2014,15 @@ def _extend_segment(
 
         seed_start_idx, seed_end_idx = fallback_seed
         if require_initial_progression:
-            fallback_established_idx = _initial_direction_established_idx(bis, seed_start_idx)
-            if fallback_established_idx is not None:
-                seed_end_idx = max(seed_end_idx, fallback_established_idx)
+            fallback_detail = _initial_direction_established_detail(
+                bis,
+                seed_start_idx,
+                enable_lesson77_composite=enable_lesson77_composite,
+            )
+            if fallback_detail is not None:
+                seed_end_idx = max(seed_end_idx, fallback_detail[0])
+                if fallback_detail[1] == "lesson77_composite":
+                    composite_seed_evidence = fallback_detail[2]
         direction = bis[seed_start_idx].direction
         cursor = seed_end_idx + 1
 
@@ -1740,12 +2055,47 @@ def _extend_segment(
         is_first_transition_round = cursor == seed_end_idx + 1
         segment_first_bi = bis[seed_start_idx]
 
+        # S18 / 第77课组合线段反转：在 X 的两个外部端点被突破前，若内部 A 已
+        # 被 R 严格破坏，则旧线段在候选转折点 P0 终结，X+A+R 合成新的反向线段。
+        # 必须早于 reclaim / 71 后续路径检查，避免被「先破 X 起点」误判为旧段延续。
+        if (
+            enable_lesson77_composite
+            and cursor == end_idx + 1
+            and _breaks_first_bi_start(direction, reverse_bi, segment_first_bi)
+        ):
+            composite_reversal = _lesson77_composite_reversal(
+                bis, cursor, max_index=len(bis) - 1
+            )
+            if composite_reversal is not None:
+                break_idx = cursor
+                is_confirmed = True
+                confirmation_evidence_idx = composite_reversal["evidence_idx"]
+                break_bi_id = reverse_bi.bi_id
+                stop_reason = "lesson77_composite_reversal"
+                composite_reversal_evidence = composite_reversal
+                break
+
         transition_state = _evaluate_transition_state(bis, cursor, direction)
         allow_fallback_reverse_break = not (
             is_first_transition_round and transition_state == TransitionState.PENDING
         )
+        # S18：71 课分支的“第一笔破坏”必须对应真实转折点。
+        # - 若 cursor 正是候选段尾的下一笔（同一转折点）：正常检测；
+        # - 若 71 课此前尚未被触发（如第一笔尚未突破前段起点，仅后续同向笔
+        #   才突破），保留既有宽松口径；
+        # - 但若转折点下一笔（end_idx+1）已经构成“第一笔破坏”，后续同向笔
+        #   不能再被当作新的“第一笔破坏”重复进入 71 课分支（否则会在
+        #   A/R 尚未形成时提前确认旧段，违背第71/77课适用边界）。
+        first_turn_bi = bis[end_idx + 1] if end_idx + 1 < len(bis) else None
+        first_turn_already_broke = (
+            first_turn_bi is not None
+            and first_turn_bi.direction != direction
+            and _breaks_first_bi_start(direction, first_turn_bi, segment_first_bi)
+        )
+        allow_lesson71_turn = cursor == end_idx + 1 or not first_turn_already_broke
         if (
             not enable_fallback_reverse_break
+            and allow_lesson71_turn
             and _first_bi_breaks_prior_segment_and_third_extends(bis, cursor, direction, segment_first_bi)
         ):
             # 71课：第一笔破坏前线段，且第三笔破第一笔结束位置 → 前线段一定结束。
@@ -1762,6 +2112,7 @@ def _extend_segment(
         contained_third_evidence: List[int] = []
         if (
             not enable_fallback_reverse_break
+            and allow_lesson71_turn
             and _first_bi_break_with_contained_third_confirms(
                 bis,
                 cursor,
@@ -1813,6 +2164,7 @@ def _extend_segment(
                     reverse_indices,
                     direction,
                     validate_reverse_direction=bool(strict_second_feature_sequence),
+                    enable_lesson77_composite=enable_lesson77_composite,
                 )
                 if feature_break is not None:
                     end_idx, break_idx, stop_reason = feature_break
@@ -1959,6 +2311,20 @@ def _extend_segment(
         reclaimed_idx = None
         if not gap_false_locked:
             reclaimed_idx = _reclaims_transition_back_to_prior_segment(bis, cursor, direction)
+        if reclaimed_idx is not None and strict_second_feature_sequence:
+            early_gap = _early_gap_confirmation_before_reclaim(
+                bis,
+                reverse_indices,
+                direction,
+                reclaimed_idx,
+            )
+            if early_gap is not None:
+                end_idx, break_idx, early_stop_reason, early_evidence_idx = early_gap
+                is_confirmed = True
+                confirmation_evidence_idx = early_evidence_idx
+                break_bi_id = bis[break_idx].bi_id
+                stop_reason = early_stop_reason
+                break
         if reclaimed_idx is not None:
             end_idx = reclaimed_idx
             last_same_extreme, last_reverse_extreme = _segment_extremes(bis, start_idx, end_idx)
@@ -1992,6 +2358,7 @@ def _extend_segment(
                 reverse_indices,
                 direction,
                 validate_reverse_direction=bool(strict_second_feature_sequence),
+                enable_lesson77_composite=enable_lesson77_composite,
             )
             if feature_break is not None:
                 end_idx, break_idx, stop_reason = feature_break
@@ -2022,6 +2389,7 @@ def _extend_segment(
                         bis,
                         reverse_indices + [cursor + 2],
                         direction,
+                        enable_lesson77_composite=enable_lesson77_composite,
                         validate_reverse_direction=bool(strict_second_feature_sequence),
                     )
                     if candidate_feature_break is not None:
@@ -2165,6 +2533,7 @@ def _extend_segment(
                             reverse_indices + [cursor + 2],
                             direction,
                             validate_reverse_direction=bool(strict_second_feature_sequence),
+                            enable_lesson77_composite=enable_lesson77_composite,
                         )
                         if candidate_feature_break is not None:
                             end_idx, break_idx, stop_reason = candidate_feature_break
@@ -2332,7 +2701,11 @@ def _extend_segment(
         if is_confirmed:
             reverse_evidence_idx: Optional[int] = None
             if stop_reason == "feature_sequence_fractal" and break_idx is not None:
-                reverse_state, reverse_idx = _reverse_direction_state(bis, break_idx)
+                reverse_state, reverse_idx = _reverse_direction_state(
+                    bis,
+                    break_idx,
+                    enable_lesson77_composite=enable_lesson77_composite,
+                )
                 if reverse_state == "established":
                     reverse_evidence_idx = reverse_idx
             evidence_indices.append(
@@ -2345,6 +2718,18 @@ def _extend_segment(
             )
         else:
             evidence_indices.append(end_idx)
+    if evidence_out is not None:
+        if composite_seed_evidence is not None:
+            evidence_out["direction_basis"] = "lesson77_composite"
+            evidence_out["composite_evidence"] = {
+                **composite_seed_evidence,
+                "role": "composite_segment",
+            }
+        elif composite_reversal_evidence is not None:
+            evidence_out["composite_evidence"] = {
+                **composite_reversal_evidence,
+                "role": "prior_segment_terminated_by_composite",
+            }
     return end_idx, is_confirmed, break_idx, stop_reason, break_bi_id
 
 
@@ -2422,6 +2807,7 @@ def identify_segments(
             enable_fallback_reverse_break=enable_fallback_reverse_break,
             enable_same_direction_fallback=enable_same_direction_fallback,
             strict_second_feature_sequence=not practical_mode,
+            enable_lesson77_composite=False,
             allow_weak_reextension=False,
         )
         if probe is None:
@@ -2432,6 +2818,7 @@ def identify_segments(
     while index <= len(bis) - 3:
         current_enable_gap_false_defer = enable_gap_false_defer and not segments
         evidence_indices: List[int] = []
+        segment_meta: Dict[str, Any] = {}
         result = _extend_segment(
             bis,
             index,
@@ -2444,6 +2831,8 @@ def identify_segments(
             strict_second_feature_sequence=not practical_mode,
             allow_weak_reextension=True,
             evidence_indices=evidence_indices,
+            enable_lesson77_composite=not practical_mode,
+            evidence_out=segment_meta,
         )
         if result is None:
             index += 1
@@ -2470,6 +2859,8 @@ def identify_segments(
                 [effective_end_idx, *evidence_indices]
             ) if evidence_indices else effective_end_idx,
             confirmation_floor_ts=confirmation_floor_ts,
+            direction_basis=segment_meta.get("direction_basis"),
+            composite_evidence=segment_meta.get("composite_evidence"),
         )
 
         if not segments:

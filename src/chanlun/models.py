@@ -220,6 +220,9 @@ class Segment:
     last_reverse_extreme: Optional[float] = None
     break_bi_id: Optional[int] = None
     stop_reason: Optional[str] = None
+    # S18：方向成立依据（如 "lesson77_composite"）与可审计的组合反转证据。
+    direction_basis: Optional[str] = None
+    composite_evidence: Optional[dict] = None
     is_reclaimed: bool = False
     absorbed_segment_ids: List[int] = field(default_factory=list)
 

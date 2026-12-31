@@ -96,6 +96,7 @@ python -m pytest -q tests/test_segment_lesson_boundary_fixtures.py
 | `feature_sequence_gap_shortcut` | 不出现（仅 practical 捷径） | terminal（fallback_confirmed） | 71 课捷径即时确认，不得当作理论确认 |
 | `feature_sequence_gap_fractal_delayed_true` | 不出现（仅 practical 捷径） | terminal（fallback_confirmed） | 缺口分型延迟确认，属工程近似 |
 | `first_bi_break_then_third_extends` | terminal（theory_confirmed） | 不出现（practical 走 `reverse_break` 兜底） | 71课第一笔破坏前线段，theory 确认 |
+| `lesson77_composite_reversal` | terminal（theory_confirmed） | 不出现（practical 关闭组合路径） | 第77课组合线段反转（X+A+R 合成反向线段）；新组合段带 `direction_basis=lesson77_composite` 与 `composite_evidence` 审计字段 |
 | `reverse_break` | pending（theory-mode-pending） | terminal（fallback_confirmed） | 实盘兜底确认，theory 不直接终结 |
 | `same_direction_not_extending` | pending | pending | 同向推进不足，保持待确认 |
 | `transition_pending` | pending | pending | 过渡态待定，不应当作终结 |

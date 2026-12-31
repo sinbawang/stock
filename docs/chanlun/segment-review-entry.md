@@ -52,6 +52,7 @@
 | 确认时间是否满足因果性（S06-C） | 已确认段 `confirmed_ts >= max(必要证据笔.confirmed_ts)`（含第二特征序列右元素等）；未确认段 `None` | 把 `end_ts` 当确认时间，或只取破坏笔确认时间导致回测提前 |
 | 严格分型是否被后续新高撤销（S13） | 无缺口严格 `feature_sequence_fractal` 不可撤销；第一种情况笔破坏失败仅限严格分型前的段内延伸 | 把 78 课笔破坏失败误套到已确认段上导致合流/reclaim |
 | 特征序列分型是否过早确认 | 反向方向三态：`pending` 保留候选未确认、`invalidated` 撤销候选并继续延伸、仅 `established` 才确认（`_reverse_direction_state`）；practical 未成立时提前确认只能产出 `feature_sequence_fractal_shortcut`（fallback_confirmed） | 把 pending 当 established 提前确认后，后续反向失效需撤销历史，或段链在下一同向候选处终止出现只有 1~3 段的塌缩；practical 复用 theory 严格码会让工程近似进入严格消费路径（S16） |
+| 第77课组合线段反转是否适用（S18） | 只有 X 外部端点未被突破前，内部 A 已成立且未破 P0、且 R 按严格线段破坏规则破坏 A，才将 `X+A+R` 合成反向段（`lesson77_composite_reversal`；新段带 `direction_basis=lesson77_composite` / `composite_evidence`） | 把 R 仅一笔 / 无公共重叠 / 无严格破坏证据当组合确认；或 71 课分支用已构成第一笔破坏的转折点后续同向笔重复确认；或 reclaim 快进吞掉更早严格缺口确认 |
 | 再分辨是否只是最小闭环 | 71 课当前仍有工程近似边界 | 把“已实现主路径”误读成“完整严格实现” |
 | `stop_reason` 是什么层级 | 它是消费契约，不是原文定义本身 | 下游反向把契约字段当理论结论 |
 
@@ -103,6 +104,7 @@
 4. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.9 节 `HK.00700 15m` 真实回归窗口。
 5. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.11 节 S02 多轮弱同向笔后再创新高的数值对照。
 6. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.12 节 S08 78课 A+B+C 合一四条前提对照。
+7. [segment-visual-example-library.md](segment-visual-example-library.md) 第 7.15 节 S18 第77课组合线段反转（HK.03690 日线真实案例 + 上下镜像 + 正反数值形态）。
 
 ### 3.3 重写、吸收、复用
 

@@ -29,6 +29,7 @@ tests: tests/test_segment_rediscrimination_matrix.py, tests/test_segment.py
 - `feature_sequence_gap_fractal`
 - `first_bi_break_then_third_extends`
 - `first_bi_break_then_contained_third_breaks_end`
+- `lesson77_composite_reversal`（S18：第77课组合线段反转；X+A+R 合成反向线段，仅 theory 严格路径产出，不消费 practical fallback 证据）
 
 2. `fallback_confirmed`
 - `feature_sequence_fractal_shortcut`（仅 practical 几何分型捷径产出：反向方向尚未成立时按宽口径提前确认旧线段终结，不得当作严格理论确认消费）
@@ -52,6 +53,8 @@ tests: tests/test_segment_rediscrimination_matrix.py, tests/test_segment.py
 > 分类边界（S06/S07/S12）：`feature_sequence_gap_fractal` **只用于 theory 严格第二特征序列完整分型确认**；practical 的 71 课捷径即使按「先破终点/先破起点」确认，也不得复用该 theory 状态码，而是产出 `feature_sequence_gap_shortcut`（即时捷径）或 `feature_sequence_gap_fractal_delayed_true`（弱同向轮次后的延迟捷径），二者均归入 `fallback_confirmed`，不得当作严格理论确认消费。
 >
 > 分类边界（S02）：`same_direction_not_extending` 属于 practical 弱同向停扫近似；theory 遇到同向笔未创新高/新低只保持候选极值并继续扫描，不把弱同向笔作为独立停扫条件。
+>
+> 分类边界（S18）：`lesson77_composite_reversal` 仅 theory 输出（practical 关闭 `enable_lesson77_composite`），确认证据必覆盖内部 A 被 R 严格破坏的全部证据笔；对应新组合段额外写 `direction_basis="lesson77_composite"` 与 `composite_evidence`（X/A/R 笔 id 与下标、A 破坏类型、证据下标、组合候选终点）。
 
 ## 字段时间契约（S06-C）
 

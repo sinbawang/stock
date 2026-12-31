@@ -443,6 +443,37 @@ B5 22→27(up，未创新高)  B6 27→23(down)  B7 23→35(up，重新创新高
 - 不能提前确认 30 为旧段终点；theory 正确结果是一段延伸至 35。
 - 约束：71 课特殊分支第一笔下标 = 候选转折点对应段尾下标 + 1；不得把更晚局部高点后的反向笔与更早候选段尾拼接。回归：`tests/test_segment_rediscrimination_matrix.py::test_s02b_lesson71_first_bi_turn_must_match_candidate_tail`。
 
+### 7.15 规范回归案例 M: S18 第77课组合线段反转（HK.03690 日线 + 上下镜像）
+
+原文锚点：第77课 80-83 组合线段解释（详见 [segment-spec.md §5.5](segment-spec.md) 与 [segment-feature-sequence-and-fractal-confirmation.md §3.6](segment-feature-sequence-and-fractal-confirmation.md)）。
+
+美团 HK.03690 日线（只读取 `tests/03690_day.json` 的已确认 `bis` 重算）：
+
+| 角色 | 笔序列 | 价格 | 说明 |
+| --- | --- | --- | --- |
+| D（原向下段） | B35-B39 | 129.2 → 100.1 | P0=100.1；B39.low < B35.low，D 方向成立 |
+| X（第一笔破坏） | B40 | 100.1 → 217.0 | P1=217.0，破坏 D |
+| A（内部向下走势） | B41-B47 | 217.0 → 133.5 | 方向成立（B45.low < B41.low）；未跌破 P0（133.5 > 100.1） |
+| R（向上反弹） | B48-B50 | 133.5 → 189.6 | P3=189.6；特征序列 B46/B48/B50 形成无缺口底分型，按 67 课严格破坏 A |
+
+输出（theory）：
+
+- `S07 down B35-B39` 129.2 → 100.1，`stop_reason=lesson77_composite_reversal`，`confirmed_ts` 不早于 B50 证据笔；
+- `S08 up B40-B50` `start_price=100.1, end_price=189.6, high=217.0, low=100.1`，`direction_basis=lesson77_composite`；`end_price` 不是 217（古怪线段：内部高点不在终点）；
+- `S09 down B51-B59` 189.6 → 94.05；`B51-B53` 独立确认对 S08 的反向破坏；
+- `S10 up B60-B62` 94.05 → 108.0。
+
+| 正反数值形态 | 预期 |
+| --- | --- |
+| 标准组合（D=20→8，X=8→30，A=30→18，R=18→28） | D 在 P0=8 以 `lesson77_composite_reversal` 终结；新 up 段 start=8/end=28/high=30 |
+| 镜像（100-P 且方向翻转） | 产物完全对称：新 down 段 start=92/end=72/low=70 |
+| A 未成立 / R 仅一笔 | 旧段保持未确认，不得组合 |
+| A 先跌破 P0 | 旧段继续延伸，不组合 |
+| R 三笔无公共重叠或未形成严格破坏证据 | 不得误触发组合 |
+| X 第三笔直接突破 P1 | 走 71 课 `first_bi_break_then_third_extends` 正常路径 |
+
+因果回放锚点（T18/S18-09）：截至 B40/B45/B47/B48/B49，D 仍未确认且候选尾停在 B39；B50 时 D 才确认，S08 仍未确认；B53 时 S08 才确认；B57/B59 时 S09 未确认尾随推进。
+
 ## 8. 重写 / 吸收 / 复用对照示例
 
 场景目标：解释为什么同一段历史图会在后续右侧结构出现后改口，以及这种改口应如何稳定映射到字段、文案和图例，而不是让旧结论和新结论并存冲突。
