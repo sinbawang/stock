@@ -8,10 +8,36 @@
 
 本模块的 filter_consecutive_fractals 负责窗口冲突处理与 §5.6.1 第一阶段回退比较；
 第二阶段端点选取由 bi.py 结合异类分型与成笔条件完成，并在成笔层复验窗口独立与最小间隔。
+R38 起 filter_consecutive_fractals 额外返回携带原始候选与淘汰依赖链的
+FilteredFractals（list 子类），过滤结果本身不变；笔层仅在未冻结区域按触发条件
+做局部候选重评。
 """
 
 from typing import List, Optional
 from .models import NormalizedBar, Fractal, FractalType
+
+
+class FilteredFractals(list):
+    """R38：保留原始候选分型与淘汰依赖的过滤结果。
+
+    `filter_consecutive_fractals` 仍返回可像普通 list 一样使用的分型序列；
+    额外携带：
+    - `raw_fractals`: 进入过滤前的原始三K候选序列（保持时间顺序）；
+    - `blockers`: 被淘汰候选 fx_id -> 直接淘汰它的候选 fx_id 依赖链。
+    笔层只在未冻结区域内、且依赖链指向被 R37 拒绝的反向候选时，才按需
+    局部重评这些候选，不做无条件恢复。
+    """
+
+    def __init__(
+        self,
+        items,
+        *,
+        raw_fractals: Optional[List[Fractal]] = None,
+        blockers: Optional[dict[int, int]] = None,
+    ):
+        super().__init__(items)
+        self.raw_fractals = list(raw_fractals) if raw_fractals is not None else list(items)
+        self.blockers = dict(blockers or {})
 
 
 def _dominates_for_top(curr: NormalizedBar, side: NormalizedBar) -> bool:
@@ -125,6 +151,9 @@ def filter_consecutive_fractals(fractals: List[Fractal]) -> List[Fractal]:
     R15 终止保证：单次调用内候选只会被保留或淘汰/替换（pop），被淘汰候选不会
     重新加入；两处 while 回退均单调缩短列表，输出即稳定态（重复调用结果不变）。
 
+    R38：返回 `FilteredFractals`（list 子类），额外保留原始候选与淘汰依赖链，
+    供笔层在未冻结区域按触发条件做最小局部候选重评；过滤结果本身不变。
+
     Args:
         fractals: 原始候选分型列表
 
@@ -133,6 +162,11 @@ def filter_consecutive_fractals(fractals: List[Fractal]) -> List[Fractal]:
     """
     if len(fractals) < 2:
         return fractals
+
+    source_raw = getattr(fractals, "raw_fractals", None)
+    if source_raw is None:
+        source_raw = list(fractals)
+    blockers: dict[int, int] = dict(getattr(fractals, "blockers", {}) or {})
 
     conflict_free: List[Fractal] = []
     for fx in fractals:
@@ -145,17 +179,20 @@ def filter_consecutive_fractals(fractals: List[Fractal]) -> List[Fractal]:
             prev = conflict_free[-1]
             if candidate.fx_type == prev.fx_type:
                 if _is_stronger_same_type(candidate, prev):
+                    blockers[prev.fx_id] = candidate.fx_id
                     conflict_free.pop()
                     continue
+                blockers[candidate.fx_id] = prev.fx_id
                 candidate = None
             else:
                 # 异类型窗口重叠：保留较早候选，排除较晚候选
+                blockers[candidate.fx_id] = prev.fx_id
                 candidate = None
         if candidate is not None:
             conflict_free.append(candidate)
 
     if not conflict_free:
-        return []
+        return FilteredFractals([], raw_fractals=source_raw, blockers=blockers)
 
     # 第一阶段同类比较：栈式回退，删除前一个同类分型后继续与新的左邻居比较。
     filtered: List[Fractal] = []
@@ -165,8 +202,9 @@ def filter_consecutive_fractals(fractals: List[Fractal]) -> List[Fractal]:
             prev = filtered[-2]
             tail = filtered[-1]
             if _is_stronger_same_type(tail, prev):
+                blockers[prev.fx_id] = tail.fx_id
                 filtered.pop(-2)
                 continue
             break
 
-    return filtered
+    return FilteredFractals(filtered, raw_fractals=source_raw, blockers=blockers)

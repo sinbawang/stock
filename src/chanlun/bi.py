@@ -8,6 +8,7 @@
 
 from datetime import datetime
 from typing import List, Literal, Optional
+from .fractal import filter_consecutive_fractals
 from .models import Fractal, Bi, BiStructure, FractalType, BiDirection, NormalizedBar
 
 
@@ -345,6 +346,93 @@ def _bars_break_start_extreme(
     return False
 
 
+def _reverse_candidate_start_broken(
+    best_fx: Fractal,
+    fractals: List[Fractal],
+    best_idx: int,
+    reverse_idx: int,
+    normalized_bars: Optional[List[NormalizedBar]],
+) -> bool:
+    """R37：候选反向笔 best_fx → reverse_fx 自身起点在成立前是否已失效。
+
+    优先使用全部标准 K 线检查区间内部极值；缺少可复核标准 K 线时退化为
+    检查候选起点与反向端点之间的分型极值，保持合成测试兼容。
+    """
+    reverse_fx = fractals[reverse_idx]
+    if _bars_break_start_extreme(best_fx, reverse_fx.center_bar_idx, normalized_bars):
+        return True
+    if normalized_bars and _fractal_matches_normalized_bars(best_fx, normalized_bars):
+        return False
+    for idx in range(best_idx + 1, reverse_idx + 1):
+        candidate = fractals[idx]
+        if best_fx.fx_type == FractalType.BOTTOM:
+            if candidate.low < best_fx.low:
+                return True
+        else:
+            if candidate.high > best_fx.high:
+                return True
+    return False
+
+
+class _RestorableCandidates(list):
+    """R38-A：携带触发本次局部重评的结构上下文，用于计算候选首次合格时间。"""
+
+    def __init__(
+        self,
+        items,
+        *,
+        start_fx: Fractal,
+        best_fx: Fractal,
+        rejected_fx: Fractal,
+    ):
+        super().__init__(items)
+        self.start_fx = start_fx
+        self.best_fx = best_fx
+        self.rejected_fx = rejected_fx
+
+
+def _collect_restorable_candidates(
+    rejected_reverse_fx: Fractal,
+    current_start_fx: Fractal,
+    current_fractals: List[Fractal],
+    raw_fractals: Optional[List[Fractal]],
+    candidate_blockers: Optional[dict[int, int]],
+) -> List[Fractal]:
+    """R38：收集因窗口冲突/同类比较被淘汰、但淘汰依赖链最终指向
+    当前被 R37 拒绝反向候选的原始候选，供未冻结区域局部重评。
+
+    仅当：
+    1. 被淘汰候选位于当前未冻结区间 `(current_start_fx, rejected_reverse_fx)`；
+    2. 其直接/间接 blocker 链最终到达 `rejected_reverse_fx`；
+    3. 尚未存在于当前候选序列；
+    才返回。不是无条件恢复全部 479 原始候选，也不改写冻结前缀。
+    """
+    if not raw_fractals or not candidate_blockers:
+        return []
+
+    raw_order = {fx.fx_id: idx for idx, fx in enumerate(raw_fractals)}
+    start_pos = raw_order.get(current_start_fx.fx_id)
+    rejected_pos = raw_order.get(rejected_reverse_fx.fx_id)
+    if start_pos is None or rejected_pos is None or rejected_pos <= start_pos:
+        return []
+
+    occupied_ids = {fx.fx_id for fx in current_fractals}
+    restorable: List[Fractal] = []
+    for pos in range(start_pos + 1, rejected_pos):
+        candidate = raw_fractals[pos]
+        if candidate.fx_id in occupied_ids:
+            continue
+        cursor = candidate.fx_id
+        seen: set[int] = set()
+        while cursor in candidate_blockers and cursor not in seen:
+            seen.add(cursor)
+            cursor = candidate_blockers[cursor]
+            if cursor == rejected_reverse_fx.fx_id:
+                restorable.append(candidate)
+                break
+    return restorable
+
+
 def _fractal_confirmed_ts(
     fx: Fractal, normalized_bars: Optional[List[NormalizedBar]]
 ) -> datetime:
@@ -374,6 +462,156 @@ def _fractal_confirmed_ts(
     return fx.detected_ts or fx.ts
 
 
+def _natural_candidate_eligible_ts(
+    candidate: Fractal,
+    candidate_blockers: dict[int, int],
+    raw_by_id: dict[int, Fractal],
+    raw_order: dict[int, int],
+    normalized_bars: Optional[List[NormalizedBar]],
+) -> Optional[datetime]:
+    """候选在无 R38 恢复时首次进入过滤结果的观测时间。
+
+    直接 blocker 晚于候选出现时，候选在历史前缀中曾合法处于过滤结果内；
+    直接 blocker 已先出现则候选从检测起即被淘汰，只能依赖 R38 恢复。
+    """
+    candidate_ts = _fractal_confirmed_ts(candidate, normalized_bars)
+    blocker_id = candidate_blockers.get(candidate.fx_id)
+    if blocker_id is None:
+        return candidate_ts
+    blocker = raw_by_id.get(blocker_id)
+    if blocker is None:
+        return candidate_ts
+    candidate_pos = raw_order.get(candidate.fx_id)
+    blocker_pos = raw_order.get(blocker_id)
+    if (
+        candidate_pos is not None
+        and blocker_pos is not None
+        and blocker_pos > candidate_pos
+        and _fractal_confirmed_ts(blocker, normalized_bars) > candidate_ts
+    ):
+        return candidate_ts
+    return None
+
+
+def _historical_filtered_at(
+    raw_fractals: List[Fractal],
+    position: int,
+    cache: dict[int, List[Fractal]],
+) -> List[Fractal]:
+    cached = cache.get(position)
+    if cached is not None:
+        return cached
+    prefix = list(filter_consecutive_fractals(raw_fractals[: position + 1]))
+    cache[position] = prefix
+    return prefix
+
+
+def _restored_candidate_eligibility_ts(
+    candidate: Fractal,
+    context: _RestorableCandidates,
+    raw_fractals: List[Fractal],
+    candidate_blockers: dict[int, int],
+    raw_by_id: dict[int, Fractal],
+    raw_order: dict[int, int],
+    normalized_bars: Optional[List[NormalizedBar]],
+    active_cache: dict[int, List[Fractal]],
+) -> Optional[datetime]:
+    """计算恢复候选最早可获得端点资格的时间。
+
+    沿 blocker 链向前寻找：若某个后继 blocker 在历史过滤前缀中已经进入
+    有效候选、且届时会被 R37 拒绝，则候选在该事件发生时即可恢复。
+    """
+    candidate_pos = raw_order.get(candidate.fx_id)
+    best_fx = context.best_fx
+    latest_bound = _fractal_confirmed_ts(context.rejected_fx, normalized_bars)
+    if candidate_pos is None or best_fx is None:
+        return latest_bound
+
+    earliest: Optional[datetime] = None
+    cursor = candidate.fx_id
+    seen: set[int] = set()
+    while cursor in candidate_blockers and cursor not in seen:
+        seen.add(cursor)
+        cursor = candidate_blockers[cursor]
+        node = raw_by_id.get(cursor)
+        if node is None:
+            continue
+        node_pos = raw_order.get(node.fx_id)
+        if node_pos is None or node_pos <= candidate_pos:
+            continue
+        node_ts = _fractal_confirmed_ts(node, normalized_bars)
+        if earliest is not None and node_ts >= earliest:
+            continue
+
+        active = _historical_filtered_at(raw_fractals, node_pos, active_cache)
+        active_ids = [fx.fx_id for fx in active]
+        if node.fx_id not in active_ids or best_fx.fx_id not in active_ids:
+            continue
+        best_index = active_ids.index(best_fx.fx_id)
+        node_index = active_ids.index(node.fx_id)
+        if node_index <= best_index:
+            continue
+
+        middle = active[best_index + 1 : node_index]
+        if any(
+            fx.fx_type == best_fx.fx_type and _is_more_extreme(best_fx, fx)
+            for fx in middle
+        ):
+            continue
+        if any(
+            fx.fx_type != best_fx.fx_type
+            and _is_structurally_valid_pen_pair(best_fx, fx, normalized_bars)
+            for fx in middle
+        ):
+            continue
+        if not _has_enough_pen_gap(best_fx, node, normalized_bars):
+            continue
+        if _reverse_candidate_start_broken(
+            best_fx, active, best_index, node_index, normalized_bars
+        ):
+            earliest = node_ts
+
+    if earliest is None:
+        return latest_bound
+    if latest_bound is not None and latest_bound < earliest:
+        return latest_bound
+    return earliest
+
+
+def _collect_restored_candidate_eligibility(
+    restorable: _RestorableCandidates,
+    raw_fractals: List[Fractal],
+    candidate_blockers: dict[int, int],
+    raw_by_id: dict[int, Fractal],
+    raw_order: dict[int, int],
+    normalized_bars: Optional[List[NormalizedBar]],
+    active_cache: dict[int, List[Fractal]],
+) -> dict[int, datetime]:
+    eligibility: dict[int, datetime] = {}
+    for candidate in restorable:
+        natural_ts = _natural_candidate_eligible_ts(
+            candidate,
+            candidate_blockers,
+            raw_by_id,
+            raw_order,
+            normalized_bars,
+        )
+        restored_ts = _restored_candidate_eligibility_ts(
+            candidate,
+            restorable,
+            raw_fractals,
+            candidate_blockers,
+            raw_by_id,
+            raw_order,
+            normalized_bars,
+            active_cache,
+        )
+        values = [ts for ts in (natural_ts, restored_ts) if ts is not None]
+        if values:
+            eligibility[candidate.fx_id] = min(values)
+    return eligibility
+
+
 def _extend_until_reversal(
     fractals: List[Fractal],
     end_idx: int,
@@ -381,7 +619,9 @@ def _extend_until_reversal(
     normalized_bars: Optional[List[NormalizedBar]],
     pending_reverse_mode: PendingReverseMode,
     check_start_break: bool = True,
-) -> tuple[int, bool, int | None, bool]:
+    raw_fractals: Optional[List[Fractal]] = None,
+    candidate_blockers: Optional[dict[int, int]] = None,
+) -> tuple[int, bool, int | None, bool, List[Fractal]]:
     """
     从候选终点 end_idx 开始，向后寻找：
     - 同类更极值分型则替换终点（笔延伸）
@@ -408,7 +648,7 @@ def _extend_until_reversal(
     # §6.10 / R13：候选笔起点到候选终点之间任意标准 K 线突破起点极值，
     # 即撤销该候选起点；即使突破 K 线所属分型已被窗口冲突排除成笔端点资格。
     if check_start_break and _bars_break_start_extreme(start_fx, best_fx.center_bar_idx, normalized_bars):
-        return best_idx, False, None, True
+        return best_idx, False, None, True, []
 
     k = end_idx + 1
     while k < len(fractals):
@@ -416,7 +656,7 @@ def _extend_until_reversal(
 
         if fx.fx_type == best_fx.fx_type:
             if check_start_break and _bars_break_start_extreme(start_fx, fx.center_bar_idx, normalized_bars):
-                return best_idx, False, None, True
+                return best_idx, False, None, True, []
             # §5.5：仅在后同类严格更极端时替换；相等时保留较早者（等价取舍取最早）。
             if _is_more_extreme(best_fx, fx):
                 best_idx = k
@@ -447,7 +687,7 @@ def _extend_until_reversal(
             and not reverse_has_gap
         ):
             if _breaks_start_extreme(fx):
-                return best_idx, False, None, True
+                return best_idx, False, None, True, []
             k += 1
             continue
 
@@ -455,16 +695,53 @@ def _extend_until_reversal(
             pending_reverse = fx
             pending_reverse_idx = k
 
+        # R37：确认前必须验证候选反向笔 best_fx → pending_reverse 自身起点
+        # 在成立前未失效；检查对象是 best_fx，而不是当前笔起点 start_fx。
+        # 无效候选不得继续占据 pending_reverse，需清空后继续正常扫描。
+        if pending_reverse_idx is not None and _reverse_candidate_start_broken(
+            best_fx,
+            fractals,
+            best_idx,
+            pending_reverse_idx,
+            normalized_bars,
+        ):
+            # R38：R37 正确拒绝无效反向候选后，不能只在固定过滤序列中继续
+            # 等待更极端端点；若该候选的淘汰依赖链包含此前被窗口冲突/同类
+            # 比较淘汰的未冻结候选，则先回退重评这些候选。
+            restorable = _collect_restorable_candidates(
+                pending_reverse,
+                start_fx,
+                fractals,
+                raw_fractals,
+                candidate_blockers,
+            )
+            if restorable:
+                return (
+                    best_idx,
+                    False,
+                    None,
+                    False,
+                    _RestorableCandidates(
+                        restorable,
+                        start_fx=start_fx,
+                        best_fx=best_fx,
+                        rejected_fx=pending_reverse,
+                    ),
+                )
+            pending_reverse = None
+            pending_reverse_idx = None
         # R30：完整反向新笔成立时优先确认；不得先按“突破起点”撤销当前候选。
-        if _is_structurally_valid_pen_pair(best_fx, pending_reverse, normalized_bars):
-            return best_idx, True, pending_reverse_idx, False
+        elif pending_reverse is not None and _is_structurally_valid_pen_pair(
+            best_fx, pending_reverse, normalized_bars
+        ):
+            return best_idx, True, pending_reverse_idx, False, []
 
         if _breaks_start_extreme(fx):
-            return best_idx, False, None, True
+            return best_idx, False, None, True, []
 
         k += 1
 
-    return best_idx, False, None, False
+    return best_idx, False, None, False, []
 
 
 def _score_bi_sequence(bis: List[Bi]) -> tuple[int, int]:
@@ -513,24 +790,99 @@ def _identify_bis_from_start(
     if start_idx >= len(fractals) - 1:
         return []
 
+    # R38：仅当输入来自 filter_consecutive_fractals 时携带原始候选/淘汰依赖；
+    # 手工/合成分型列表没有 provenance，继续走既有行为。
+    raw_fractals = getattr(fractals, "raw_fractals", None)
+    candidate_blockers = getattr(fractals, "blockers", None)
+    candidate_fractals = list(fractals)
+    raw_order = (
+        {fx.fx_id: pos for pos, fx in enumerate(raw_fractals)}
+        if raw_fractals
+        else None
+    )
+    raw_by_id = (
+        {fx.fx_id: fx for fx in raw_fractals}
+        if raw_fractals
+        else None
+    )
+    eligibility_ts_by_id: dict[int, datetime] = {}
+    active_prefix_cache: dict[int, List[Fractal]] = {}
+
     bis: List[Bi] = []
     bi_id = 0
     i = start_idx
 
-    while i < len(fractals) - 1:
-        start_fx = fractals[i]
+    while i < len(candidate_fractals) - 1:
+        start_fx = candidate_fractals[i]
 
         if bi_id == 0 and i > 0 and _is_leading_boundary_start(start_fx, normalized_bars):
             i += 1
             continue
 
-        end_idx, start_superseded = _find_first_opposite(
-            fractals,
-            i,
-            start_fx,
-            normalized_bars,
-            bootstrap_first_pen=(bi_id == 0),
-        )
+        while True:
+            end_idx, start_superseded = _find_first_opposite(
+                candidate_fractals,
+                i,
+                start_fx,
+                normalized_bars,
+                bootstrap_first_pen=(bi_id == 0),
+            )
+            if end_idx < 0:
+                break
+
+            end_idx, is_confirmed, confirm_idx, invalid_start, restorable = (
+                _extend_until_reversal(
+                    candidate_fractals,
+                    end_idx,
+                    start_fx,
+                    normalized_bars,
+                    pending_reverse_mode,
+                    check_start_break=(bi_id == 0 or strict_frozen_anchor),
+                    raw_fractals=raw_fractals,
+                    candidate_blockers=candidate_blockers,
+                )
+            )
+            if restorable:
+                existing_ids = {fx.fx_id for fx in candidate_fractals}
+                additions = [fx for fx in restorable if fx.fx_id not in existing_ids]
+                if additions:
+                    # R38 局部候选重评：仅在当前未冻结笔的范围内补回依赖链
+                    # 指向被拒反向候选的原始候选，保持时间顺序后重算当前笔。
+                    if (
+                        raw_fractals is not None
+                        and raw_order is not None
+                        and raw_by_id is not None
+                        and candidate_blockers is not None
+                        and isinstance(restorable, _RestorableCandidates)
+                    ):
+                        eligibility_ts_by_id.update(
+                            _collect_restored_candidate_eligibility(
+                                restorable,
+                                raw_fractals,
+                                candidate_blockers,
+                                raw_by_id,
+                                raw_order,
+                                normalized_bars,
+                                active_prefix_cache,
+                            )
+                        )
+                    candidate_fractals.extend(additions)
+                    if raw_order is not None:
+                        candidate_fractals.sort(
+                            key=lambda fx: raw_order.get(
+                                fx.fx_id, len(raw_order) + fx.fx_id
+                            )
+                        )
+                    else:
+                        candidate_fractals.sort(key=lambda fx: fx.fx_id)
+                    i = next(
+                        idx
+                        for idx, fx in enumerate(candidate_fractals)
+                        if fx.fx_id == start_fx.fx_id
+                    )
+                    continue
+            break
+
         if end_idx < 0:
             if start_superseded and bi_id > 0:
                 # R12 / R14：已有冻结前缀时，冻结终点不得被更强同类型起点替换；
@@ -539,14 +891,6 @@ def _identify_bis_from_start(
             i += 1
             continue
 
-        end_idx, is_confirmed, confirm_idx, invalid_start = _extend_until_reversal(
-            fractals,
-            end_idx,
-            start_fx,
-            normalized_bars,
-            pending_reverse_mode,
-            check_start_break=(bi_id == 0 or strict_frozen_anchor),
-        )
         if invalid_start:
             # §6.10 / §6.11 / R14：当前候选起点被反向极值突破。
             # 尚未形成首笔时立即重置起点，继续向后重评候选；
@@ -556,17 +900,30 @@ def _identify_bis_from_start(
                 i += 1
                 continue
             break
-        end_fx = fractals[end_idx]
+        end_fx = candidate_fractals[end_idx]
         detected_ts = _fractal_confirmed_ts(end_fx, normalized_bars)
         # R28：确认时间统一使用完整因果时间，不早于本笔可识别时间与确认依据
         # （反向分型）的可观测时间。
         confirmed_ts = None
         if is_confirmed and confirm_idx is not None:
-            confirmed_ts = _fractal_confirmed_ts(fractals[confirm_idx], normalized_bars)
+            confirm_fx = candidate_fractals[confirm_idx]
+            confirmed_ts = _fractal_confirmed_ts(
+                confirm_fx, normalized_bars
+            )
             if detected_ts is not None and detected_ts > confirmed_ts:
                 confirmed_ts = detected_ts
+            # R38-A：若起终点或确认依据依赖 R38 恢复候选，确认时间不得早于
+            # 该候选首次获得端点资格的时间。
+            for fx in (start_fx, end_fx, confirm_fx):
+                eligible_ts = eligibility_ts_by_id.get(fx.fx_id)
+                if eligible_ts is not None and eligible_ts > confirmed_ts:
+                    confirmed_ts = eligible_ts
 
-        if bi_id == 0 and not is_confirmed and end_idx < len(fractals) - 1:
+        if (
+            bi_id == 0
+            and not is_confirmed
+            and end_idx < len(candidate_fractals) - 1
+        ):
             i += 1
             continue
 

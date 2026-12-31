@@ -772,3 +772,176 @@ class TestIdentifyBis:
         assert result[0].confirmed_ts == base + timedelta(minutes=15)
         assert result[0].confirmed_ts >= reverse_fractal.detected_ts
 
+
+class TestR37ReverseCandidateOwnStartValidity:
+    """R37：候选反向笔自身起点提前失效时不得确认前一笔。"""
+
+    PRICE_MIRROR = 40.0
+
+    @staticmethod
+    def _build_case(ranges, descriptors, *, mirror=False):
+        from datetime import timedelta
+
+        if mirror:
+            ranges = [
+                (TestR37ReverseCandidateOwnStartValidity.PRICE_MIRROR - high, TestR37ReverseCandidateOwnStartValidity.PRICE_MIRROR - low)
+                for low, high in ranges
+            ]
+            swapped = []
+            for fx_type, center in descriptors:
+                if fx_type == FractalType.TOP:
+                    swapped.append((FractalType.BOTTOM, center))
+                else:
+                    swapped.append((FractalType.TOP, center))
+            descriptors = swapped
+
+        base = datetime(2024, 1, 1, 10, 0)
+        normalized = [
+            NormalizedBar(
+                idx=i,
+                high=float(high),
+                low=float(low),
+                ts_start=base + timedelta(minutes=i),
+                ts_end=base + timedelta(minutes=i),
+                src_indices=[i],
+            )
+            for i, (low, high) in enumerate(ranges)
+        ]
+        fractals = []
+        for fx_id, (fx_type, center) in enumerate(descriptors):
+            bar = normalized[center]
+            price = bar.high if fx_type == FractalType.TOP else bar.low
+            fractals.append(
+                Fractal(
+                    fx_id=fx_id,
+                    fx_type=fx_type,
+                    ts=bar.ts_start,
+                    price=price,
+                    center_bar_idx=center,
+                    high=bar.high,
+                    low=bar.low,
+                )
+            )
+        return fractals, normalized
+
+    @classmethod
+    def _invalid_reverse_ranges(cls):
+        return [
+            (12, 13), (11, 12), (10, 11), (12, 13),
+            (15, 17), (17, 19), (18, 20), (16, 18),
+            (14, 16), (13, 16), (12, 15), (13, 16),
+            (11, 13), (14, 16), (16, 18), (15, 17), (14, 15),
+        ]
+
+    @pytest.mark.parametrize("mirror", [False, True], ids=["down", "up_mirror"])
+    def test_r37_invalid_reverse_own_start_break_cannot_confirm_previous(self, mirror: bool):
+        """候选反向笔 B→C 形成前标准 K 已跌破/升破 B，不得确认 A→B。"""
+        descriptors = [
+            (FractalType.BOTTOM, 2),
+            (FractalType.TOP, 6),
+            (FractalType.BOTTOM, 10),
+            (FractalType.TOP, 14),
+        ]
+        fractals, normalized = self._build_case(
+            self._invalid_reverse_ranges(), descriptors, mirror=mirror
+        )
+
+        from chanlun.bi import _bars_break_start_extreme
+
+        assert _bars_break_start_extreme(fractals[2], fractals[3].center_bar_idx, normalized)
+        # 候选反向笔自身起点 B 未突破当前笔起点 A：不涉及 R30 的合法反向突破。
+        assert not _bars_break_start_extreme(fractals[0], fractals[3].center_bar_idx, normalized)
+
+        result = identify_bis(
+            fractals,
+            normalized_bars=normalized,
+            bootstrap_mode="realtime",
+        )
+
+        assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
+            (0, 1, True),
+            (1, 2, False),
+        ]
+
+    @pytest.mark.parametrize("mirror", [False, True], ids=["down", "up_mirror"])
+    def test_r30_valid_reverse_breaking_previous_start_still_confirms_previous(self, mirror: bool):
+        """R30：B→C 自身合法，即使 C 跌破/突破 A，仍必须先确认 A→B。"""
+        ranges = [
+            (12, 13), (11, 12), (10, 11), (12, 13),
+            (16, 18), (18, 19), (19, 20), (17, 18),
+            (14, 16), (9, 14), (8, 12), (9, 13),
+        ]
+        descriptors = [
+            (FractalType.BOTTOM, 2),
+            (FractalType.TOP, 6),
+            (FractalType.BOTTOM, 10),
+        ]
+        fractals, normalized = self._build_case(ranges, descriptors, mirror=mirror)
+
+        result = identify_bis(
+            fractals,
+            normalized_bars=normalized,
+            bootstrap_mode="realtime",
+        )
+
+        assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
+            (0, 1, True),
+            (1, 2, False),
+        ]
+
+    @pytest.mark.parametrize("mirror", [False, True], ids=["down", "up_mirror"])
+    def test_normal_reverse_without_internal_start_break_keeps_confirmation(self, mirror: bool):
+        """无异常内部突破的正常反向笔保持原有确认行为。"""
+        ranges = [
+            (12, 13), (11, 12), (10, 11), (12, 13),
+            (16, 18), (18, 19), (19, 20), (17, 18),
+            (15, 17), (16, 18), (15, 17), (16, 18),
+        ]
+        descriptors = [
+            (FractalType.BOTTOM, 2),
+            (FractalType.TOP, 6),
+            (FractalType.BOTTOM, 10),
+        ]
+        fractals, normalized = self._build_case(ranges, descriptors, mirror=mirror)
+
+        result = identify_bis(
+            fractals,
+            normalized_bars=normalized,
+            bootstrap_mode="realtime",
+        )
+
+        assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
+            (0, 1, True),
+            (1, 2, False),
+        ]
+
+    @pytest.mark.parametrize("mirror", [False, True], ids=["down", "up_mirror"])
+    def test_invalid_reverse_candidate_does_not_block_later_extension_and_confirmation(self, mirror: bool):
+        """无效反向候选被拒绝后，继续扫描允许当前笔延伸并由后续合法反向笔确认。"""
+        ranges = [
+            (13, 14), (11, 12), (10, 11), (13, 15),
+            (16, 18), (18, 19), (19, 20), (17, 18),
+            (20, 21), (16, 18), (15, 17), (16, 18),
+            (18, 20), (20, 22), (22, 25), (21, 23),
+            (20, 22), (19, 21), (18, 20), (19, 21), (18, 19),
+        ]
+        descriptors = [
+            (FractalType.BOTTOM, 2),
+            (FractalType.TOP, 6),
+            (FractalType.BOTTOM, 10),
+            (FractalType.TOP, 14),
+            (FractalType.BOTTOM, 18),
+        ]
+        fractals, normalized = self._build_case(ranges, descriptors, mirror=mirror)
+
+        result = identify_bis(
+            fractals,
+            normalized_bars=normalized,
+            bootstrap_mode="realtime",
+        )
+
+        assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
+            (0, 3, True),
+            (3, 4, False),
+        ]
+
