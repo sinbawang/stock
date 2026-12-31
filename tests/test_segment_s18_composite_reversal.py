@@ -328,7 +328,10 @@ def test_s18_09_03690_prefix_replay_is_causal_and_monotonic() -> None:
     s09_b53 = next(s for s in segments_b53 if s.start_bi_id == 51)
     assert (s07_b53.end_bi_id, s07_b53.is_confirmed) == (39, True)
     assert (s08_b53.end_bi_id, s08_b53.is_confirmed) == (50, True)
-    assert s08_b53.stop_reason == "feature_sequence_fractal"
+    # S18-B：S08 的标准特征序列不存在有效顶分型，应由第71课分支确认
+    # （B51 先破坏 S08 最后反向极值 B49.low=140，B53 再破 B51.low=125）。
+    assert s08_b53.stop_reason == "first_bi_break_then_third_extends"
+    assert s08_b53.break_bi_id == 51
     assert (s09_b53.direction.value, s09_b53.end_bi_id, s09_b53.is_confirmed) == ("down", 53, False)
 
 

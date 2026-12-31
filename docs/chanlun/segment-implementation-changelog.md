@@ -55,6 +55,11 @@
 
 新引入回归：无（既有下游 3 个 + consumer 12 个失败均在基线复现）。仍存在理论不确定性：组合规则只覆盖 theory 严格路径；practical 仍保留 fallback 粗粒度近似（见上方 chain ratio 校准）。
 
+### 后续修订（S18-A / S18-B）
+
+- **S18-A 文档方向成立口径统一**：`segment-spec.md` §3/§5/§5.4/§6 与 `segment-implementation-guide.md` §2/§4 统一为 `first_bi_end_break ∨ lesson77_composite`；保留方向交替、首尾笔同向、前三笔重叠、起止端点方向一致；§5.4「先破第一笔开始位置 → 旧线段延续」补充前提「在突破第一笔起点之前，尚未发生其他有效严格线段破坏（包括第77课组合反转）」。
+- **S18-B S08 终结依据**：复核 `03690_day` B53 反向特征序列 `B41,B43,B45,B47,B49,B51,B53`，全序列标准化后无合法标准顶分型；旧实现 boundary=4 的 `B47/(B49+B51)/B53` 中间极值来自 B51（实际转折 B50）而切分边界对应 B48，不构成合法标准分型。`_first_bi_breaks_prior_segment_and_third_extends()` 对组合段（`composite_seed_evidence is not None`）增加「突破最后反向极值」几何（`use_last_reverse_extreme=True`，普通段保持原口径），S08 因此在 B51/B53 命中 71 课分支：`stop_reason=first_bi_break_then_third_extends`、`break_bi_id=51`、`end_price=189.6`、`high=217.0`，确认证据笔为 B53；S08 端点不变。`test_segment_s18_composite_reversal.py` S18-09 同步断言新状态码与 `break_bi_id`。
+
 ## 2026-12-30 快照：S16 practical 直接分型提前确认改用 fallback 专用码
 
 ### 问题

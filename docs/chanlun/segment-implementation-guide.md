@@ -63,18 +63,20 @@ tests: tests/test_segment.py, tests/test_segment_regression_suite.py
 - 方向交替
 - 第 1 笔和第 3 笔同向
 - 前三笔存在公共重叠区间
-- **段的方向成立**（71 课）：出现同向笔先突破第 1 笔的结束位置
+- 起止端点方向与线段方向一致（向上段 `end_price > start_price`，向下段 `end_price < start_price`）
+- **段的方向成立**：`first_bi_end_break ∨ lesson77_composite`
 
-更具体地说：
+更具体地说，方向成立允许两条合法路径：
 
-- 向上线段：必须出现一根同向向上笔的高点高于第 1 笔高点
-- 向下线段：必须出现一根同向向下笔的低点低于第 1 笔低点
+- **路径一（第一笔结束位突破）**：向上线段必须出现一根同向向上笔的高点高于第 1 笔高点；向下线段必须出现一根同向向下笔的低点低于第 1 笔低点
+- **路径二（第77课组合反转，S18）**：第 1 笔之后内部走势 A 已成立且被反向走势 R 按严格规则破坏（见 §8.6），即使尚无同向笔突破第 1 笔结束位置也成立；组合段仍须满足方向交替、首尾笔同向、前三笔重叠、端点方向一致
 
 「方向成立」不要求**第 3 笔本身**就推进：第 3 笔可能被第 1 笔完全包含（`up-down-up` 里第三笔没创新高），
-这时按 71 课继续向后看，由 `_initial_direction_established_idx()` 扫描同向笔：
+这时按 71 课继续向后看，由 `_initial_direction_established_detail()` 扫描：
 
-- 任一后续同向笔先突破第 1 笔结束位置 → 新线段成立，**该笔下标即方向成立笔**
-- 任一反向笔先突破第 1 笔开始位置 → 视为旧线段延续，该起点不得起段
+- 任一后续同向笔先突破第 1 笔结束位置 → 新线段成立，**该笔下标即方向成立笔**（`direction_basis=first_bi_end_break`）
+- 第77课组合反转成立 → 方向成立（`direction_basis=lesson77_composite`）
+- 只有在突破第 1 笔开始位置之前尚未发生其他有效严格线段破坏（包括第77课组合反转）时，任一反向笔先突破第 1 笔开始位置才视为旧线段延续，该起点不得起段
 
 方向成立笔必须纳入种子区间（`seed_end_idx = max(start_idx + 2, established_idx)`，终结判定从
 `seed_end_idx + 1` 开始）。若仍以原三笔 `start_idx + 2` 作为种子尾巴，后续笔会被当成终结
@@ -144,7 +146,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 > | --- | --- | --- |
 > | `pending` | 保留候选转折，等待后续证据；不能把“尚未证明失败”当作“已经证明成立” | `False` |
 > | `invalidated` | 反向笔先突破首笔起点（78 课第一种情况笔破坏未形成线段破坏），撤销候选，旧段继续延伸 | `False` |
-> | `established` | 后续同向笔先突破首笔结束位置，分型有效；满足其余终结条件后才确认旧段终点，并把方向成立笔纳入确认时间证据 | `True` |
+> | `established` | 后续同向笔先突破首笔结束位置，**或**第77课组合反转已经成立（二者满足其一，见 §8.6），分型有效；满足其余终结条件后才确认旧段终点，并把方向成立笔纳入确认时间证据 | `True` |
 >
 > 只有 `established` 才允许返回 `feature_sequence_fractal`（theory / practical 共用；practical 若自身已有其他证据证明反向方向成立，也继续使用该严格码）。theory 下 `pending` 输出未确认候选，待后续笔成立后再确认，避免先确认后因后续反向失效而撤销历史（违反 S13 / S06-C）；practical 下 `pending` / `invalidated` 若仍按几何分型提前确认，则必须改为 `feature_sequence_fractal_shortcut`（`fallback_confirmed`），不得复用严格 theory 状态码（S16）。回归：`test_s15_pending_reverse_direction_keeps_candidate_unconfirmed`、`test_s16_practical_geometric_fractal_uses_fallback_code_when_reverse_not_established`、`test_feature_fractal_confirmation_rejected_when_reverse_direction_invalidated`、`test_s13_first_type_failed_vs_strict_feature_fractal_boundary`。
 
@@ -170,8 +172,9 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 
 - 从转折点开始，若第一笔反向笔就破坏了前线段，且该笔延伸出三笔后第三笔破第一笔的结束位置，则新线段一定形成、前线段一定结束
 - 当前实现把这条主路径正式建模为理论确认：`_first_bi_breaks_prior_segment_and_third_extends()` 在**每个转折轮次**检测该条件（不限于 seed 后的首轮：reclaim 把段尾推进到新极值后，新极值后的第一根反向笔同样是「转折点第一笔」），满足时以 `first_bi_break_then_third_extends`（`theory_confirmed`）确认前线段结束，下一段从该转折第一笔开始
+- S18-B 破坏口径：对第77课组合线段（`direction_basis="lesson77_composite"`），第一笔破坏前线段额外接受「突破组合段最后一笔反向极值」几何（`use_last_reverse_extreme=composite_seed_evidence is not None`，`last_reverse_extreme` 由调用方传入）；普通段仍只认「突破前段第一笔起点」，避免改变既有普通段语义。03690_day S08 由此在 B51/B53 命中 71 课分支（`break_bi_id=51`，确认证据 B53）
 - 反例（2026-12-20 修复）：旧实现把判定绑死 `is_first_transition_round`（`cursor == seed_end_idx + 1`），`000651 1m 2026-12-14 13:11~12-15 10:50` 在 reclaim 后漏判 bi173 的 71 课形态，段尾被特征序列缺口错定到 bi176（40.01 > 段起点 39.90），产出「方向 down 但 end_price > start_price」的伪段；现在段尾正确确认在 bi172（39.61）。
-- 若第三笔完全落在第一笔范围内（71课复杂情形），则 `_first_bi_break_with_contained_third_confirms()` 向后扫描：后续先破第一笔结束位置时以 `first_bi_break_then_contained_third_breaks_end`（`theory_confirmed`）确认；先破第一笔开始位置时旧线段延续
+- 若第三笔完全落在第一笔范围内（71课复杂情形），则 `_first_bi_break_with_contained_third_confirms()` 向后扫描：后续先破第一笔结束位置时以 `first_bi_break_then_contained_third_breaks_end`（`theory_confirmed`）确认；在突破第一笔起点之前尚未发生其他有效严格线段破坏（包括第77课组合反转）时，先破第一笔开始位置时旧线段延续
 - 仅在 theory 模式触发；practical 模式下同一形态由 `reverse_break` 兜底覆盖
 
 ### 向上线段
@@ -623,7 +626,7 @@ pending / confirmed 共存红线：
 
 #### 真实窗口影响分类
 
-- `HK.03690 day`：S07 `B35-B39` 与 S08 `B40-B50` 按第77课组合反转重切（符合第77课）；后续 S09/S10 不变。
+- `HK.03690 day`：S07 `B35-B39` 与 S08 `B40-B50` 按第77课组合反转重切（符合第77课）；S08 反向特征序列无合法标准顶分型，由组合段 71 课口径在 B51/B53 确认（`stop_reason=first_bi_break_then_third_extends`，`break_bi_id=51`）；后续 S09/S10 不变。
 - `000651 1m`：theory 段链 7→15 段（组合反转 + reclaim 前严格缺口确认因果修正），已确认历史前缀在相邻 cutoff 间不再被未来 reclaim 快进吞掉；`test_segment_incremental_stability.py` 不再骤降。practical 仍为 6 段近似；`tests/test_segment_chain_integrity.py` 的 `MIN_PRACTICAL_THEORY_RATIO` 据此从 0.5 重新校准到 0.35（阈值仍可拦住历史 2 vs 22 = 0.09 的塌缩）。
 - 既有 `300124 1m` S0 与 `600900 1m replay` S5 保留 71 课宽松对齐（转折点下一笔尚未构成第一笔破坏时，后续同向笔仍可作为第一笔破坏），避免既有链语义回退。
 

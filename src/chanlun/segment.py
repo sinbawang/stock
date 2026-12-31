@@ -890,6 +890,9 @@ def _first_bi_breaks_prior_segment_and_third_extends(
     cursor: int,
     direction: BiDirection,
     segment_first_bi: Bi,
+    *,
+    last_reverse_extreme: Optional[float] = None,
+    use_last_reverse_extreme: bool = False,
 ) -> bool:
     """71课：转折点第一笔破坏前线段，且第三笔破第一笔结束位置。
 
@@ -897,6 +900,11 @@ def _first_bi_breaks_prior_segment_and_third_extends(
     三笔来，其中第三笔破点第一笔的结束位置，那么新的线段一定形成，前线段
     一定结束。这里只判定「第一笔破坏前线段」和「第三笔破第一笔结束位置」
     这两个几何条件是否同时成立，用于把前线段从待确认提升为理论确认。
+
+    S18-B：对第77课组合线段（`segment_direction_basis="lesson77_composite"`），
+    其第一笔跨越整个组合上/下段，突破第一笔起点往往需要回到组合段起点；
+    此时第一笔破坏前线段还应接受「突破组合段最后一笔反向极值」几何。
+    非组合段仍保持原「突破前段第一笔起点」口径，避免改变既有普通段判定。
     """
     if cursor + 2 >= len(bis):
         return False
@@ -906,8 +914,16 @@ def _first_bi_breaks_prior_segment_and_third_extends(
     if third_bi.direction != first_bi.direction:
         return False
 
-    # 第一笔破坏前线段（与 transition_pending 路径使用同一破坏口径）。
-    if not _breaks_first_bi_start(direction, first_bi, segment_first_bi):
+    first_bi_breaks_prior = _breaks_first_bi_start(direction, first_bi, segment_first_bi)
+    if (
+        not first_bi_breaks_prior
+        and use_last_reverse_extreme
+        and last_reverse_extreme is not None
+    ):
+        first_bi_breaks_prior = _reverse_breaks_last_reverse_extreme(
+            direction, first_bi, last_reverse_extreme
+        )
+    if not first_bi_breaks_prior:
         return False
 
     # 第三笔破第一笔结束位置。
@@ -2096,7 +2112,14 @@ def _extend_segment(
         if (
             not enable_fallback_reverse_break
             and allow_lesson71_turn
-            and _first_bi_breaks_prior_segment_and_third_extends(bis, cursor, direction, segment_first_bi)
+            and _first_bi_breaks_prior_segment_and_third_extends(
+                bis,
+                cursor,
+                direction,
+                segment_first_bi,
+                last_reverse_extreme=last_reverse_extreme,
+                use_last_reverse_extreme=composite_seed_evidence is not None,
+            )
         ):
             # 71课：第一笔破坏前线段，且第三笔破第一笔结束位置 → 前线段一定结束。
             # 判定不限于 seed 后的首个转折轮次：reclaim 把段尾推进到新极值后，
