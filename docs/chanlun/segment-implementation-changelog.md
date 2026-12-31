@@ -7,6 +7,32 @@
 - [segment-implementation-guide.md](segment-implementation-guide.md)
 - [segment-stop-reason-contract.md](segment-stop-reason-contract.md)
 
+## 2026-12-31 快照：S19/S20 第65/71课笔破坏统一与错位特征序列分型排除
+
+### 问题
+
+- **S19**：S18-B 把「第一笔破坏最后反向极值」只挂在第77课组合段上，形成「普通段只认跌破/突破整段起点、组合段额外认最后反向极值」的双口径。第65课原文并未要求突破整段起点，也不按线段形成方式区分笔破坏定义；普通向上段 `10→20→15→30→14→26→12` 中 B3.low=14 跌破最后反向低点 B1.low=15、B5.low=12 再破 B3.low=14，旧实现漏判 71 分支。
+- **S20**：此前 S08 的错位 `boundary_before=4` 三元素 `B47/(B49+B51)/B53` 仅靠 71 分支优先命中掩盖，公共 `_feature_sequence_break()` 仍返回错位表面顶分型；若只改 B53.low=132（第三笔完全位于 B51 内且未破 125），旧公共判定仍可能给出不合法确认依据。
+
+### 修复
+
+| 位置 | 变更 |
+| --- | --- |
+| `src/chanlun/segment.py` | 新增 `_first_bi_breaks_prior_segment()`：统一第65/71课笔破坏几何——向上线段反向笔低点跌破前段最后一笔反向低点（向下对称：向上笔高点突破最后反向高点）；不要求突破整段第一笔起点，普通段/组合段完全同口径，移除 `use_last_reverse_extreme` 组合开关。 |
+| `src/chanlun/segment.py` | 71 分支候选段尾改为 `_resolve_theory_candidate_end_idx()` 解析的同向极值笔（首笔即极值为组合段 X 时退回已确认 `end_idx`），转折对齐守卫改用 `candidate_end_idx + 1`；`first_turn_already_broke` 与简单第三笔/包含第三笔分支共享同一几何。 |
+| `src/chanlun/segment.py` | 新增 `_feature_element_boundary_aligned()`：分型中间元素极值笔必须等于 `reverse_indices[boundary_before]`；`_feature_sequence_break()` 直接拒绝错位分界表面顶/底分型（S20）。 |
+| `tests/test_segment_s19_unified_bi_break.py` | 新增 S19-01/02 普通段上下镜像 71 确认、S20-01 公共特征序列直接拒绝 S08 错位三元素、S20-02 B53.low=132 保持 S08 未确认、S20-03 追加 132→144→121 后 contained-third 确认；已加入 `scripts/run_segment_safety_gates.py` core 闸门。 |
+| 既有测试同步 | `test_segment.py`（theory 由 71 确认而非 fallback）、`test_segment_rediscrimination_matrix.py`（gap 合成夹具按 S19 走 71；`_stalled_gap_bis` 错位分型被 S20 拒绝保持未确认）、`test_segment_regression_000591.py`（000591 03-11 段改由 71 在 04-30 确认）、`test_segment_regression_300124.py`（30m practical 51-63 由错位特征分型改为 `reverse_break` 同端点）。 |
+| 文档 | 同步 `segment-spec.md` §5.1/§5.4/§5.5.5、`segment-implementation-guide.md` §4/§8.6 与本快照。 |
+
+### 验证
+
+- 新增 `tests/test_segment_s19_unified_bi_break.py`：5 passed。
+- 线段测试族（`test_segment*.py`）：300 passed。
+- core 安全闸门：152 passed；regression 安全闸门：186 passed / 2 failed（仅 `00700-day`、`01024-1m` 两个既有下游停滞失败；原 `300124-day` 已随本改动通过）。
+- consumer 闸门：91 passed / 14 failed / 2 skipped，其中相对基线 `e8d8dcc`（12 failed）新增 2 个预期下游卡片失败：`区间套 P2 · 03690 5m->1m`、`区间套 P4 · 000591 day->5m`（与 `segment-tasks.md` 预告的 S19 下游卡片重评一致，尚未更新冻结卡片）。
+- 关键真实窗口：03690_day S08 仍 `100.1→189.6`、`high=217.0`、`stop_reason=first_bi_break_then_third_extends`、`break_bi_id=51`；S20 变形 `B53.low=132` 时 S08 未确认，追加 `132→144→121` 后由 `first_bi_break_then_contained_third_breaks_end` 确认；000591_day 03-11 向下段改为 04-30 由 71 确认（`break_bi_id=82`）。
+
 ## 2026-12-31 快照：S18 第77、78课组合线段破坏与第一笔破坏失败再分辨
 
 ### 问题
@@ -58,7 +84,7 @@
 ### 后续修订（S18-A / S18-B）
 
 - **S18-A 文档方向成立口径统一**：`segment-spec.md` §3/§5/§5.4/§6 与 `segment-implementation-guide.md` §2/§4 统一为 `first_bi_end_break ∨ lesson77_composite`；保留方向交替、首尾笔同向、前三笔重叠、起止端点方向一致；§5.4「先破第一笔开始位置 → 旧线段延续」补充前提「在突破第一笔起点之前，尚未发生其他有效严格线段破坏（包括第77课组合反转）」。
-- **S18-B S08 终结依据**：复核 `03690_day` B53 反向特征序列 `B41,B43,B45,B47,B49,B51,B53`，全序列标准化后无合法标准顶分型；旧实现 boundary=4 的 `B47/(B49+B51)/B53` 中间极值来自 B51（实际转折 B50）而切分边界对应 B48，不构成合法标准分型。`_first_bi_breaks_prior_segment_and_third_extends()` 对组合段（`composite_seed_evidence is not None`）增加「突破最后反向极值」几何（`use_last_reverse_extreme=True`，普通段保持原口径），S08 因此在 B51/B53 命中 71 课分支：`stop_reason=first_bi_break_then_third_extends`、`break_bi_id=51`、`end_price=189.6`、`high=217.0`，确认证据笔为 B53；S08 端点不变。`test_segment_s18_composite_reversal.py` S18-09 同步断言新状态码与 `break_bi_id`。
+- **S18-B S08 终结依据**：复核 `03690_day` B53 反向特征序列 `B41,B43,B45,B47,B49,B51,B53`，全序列标准化后无合法标准顶分型；旧实现 boundary=4 的 `B47/(B49+B51)/B53` 中间极值来自 B51（实际转折 B50）而切分边界对应 B48，不构成合法标准分型。`_first_bi_breaks_prior_segment_and_third_extends()` 曾对组合段（`composite_seed_evidence is not None`）增加「突破最后反向极值」几何（S19 后已统一为普通/组合段同一判据，见顶部快照），S08 因此在 B51/B53 命中 71 课分支：`stop_reason=first_bi_break_then_third_extends`、`break_bi_id=51`、`end_price=189.6`、`high=217.0`，确认证据笔为 B53；S08 端点不变。`test_segment_s18_composite_reversal.py` S18-09 同步断言新状态码与 `break_bi_id`。
 
 ## 2026-12-30 快照：S16 practical 直接分型提前确认改用 fallback 专用码
 

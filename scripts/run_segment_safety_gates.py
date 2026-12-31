@@ -23,6 +23,7 @@ SEGMENT_SAFETY_GATES = [
             "tests/test_segment.py",
             "tests/test_segment_rediscrimination_matrix.py",
             "tests/test_segment_s18_composite_reversal.py",
+            "tests/test_segment_s19_unified_bi_break.py",
             "tests/test_zhongshu_contract.py",
             "tests/test_analysis_contract.py",
         ],

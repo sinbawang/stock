@@ -65,7 +65,7 @@ def test_300124_30m_segments_keep_tail_state() -> None:
         ("up", 30, 36, "reverse_break", True, (305, 393)),
         ("down", 37, 39, "reverse_break", True, (393, 427)),
         ("up", 40, 50, "reverse_break", True, (427, 533)),
-        ("down", 51, 63, "feature_sequence_fractal", True, (533, 660)),
+        ("down", 51, 63, "reverse_break", True, (533, 660)),
         ("up", 64, 66, "reverse_break", True, (660, 683)),
         ("down", 67, 69, "reverse_break", True, (683, 745)),
         ("up", 70, 76, "feature_sequence_fractal", True, (745, 822)),

@@ -149,8 +149,11 @@ class TestIdentifySegments:
 
         assert practical[0].stop_reason == "same_direction_not_extending"
         assert practical[0].is_confirmed is False
-        assert theory[0].stop_reason != "reverse_break"
-        assert theory[0].is_confirmed is False
+        # S19：theory 不走 fallback，而是按统一 71 几何确认（B3 跌破前段最后反向低点
+        # B1.low=103，B5 再破 B3.low=101）。
+        assert theory[0].stop_reason == "first_bi_break_then_third_extends"
+        assert theory[0].is_confirmed is True
+        assert theory[0].break_bi_id == 3
 
     def test_theory_termination_mode_does_not_emit_same_direction_fallback(self):
         bis = [

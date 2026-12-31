@@ -157,6 +157,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 - **S04 分界点豁免**：`_contains(...)` 在 `belongs_to_prior_segment` 与 `belongs_to_new_segment` 之间直接返回 `False`；`_boundary_feature_sequence_triplet()` 按假设转折点切分前后两段分别标准化，e₁↔e₂ 不合并，转折点之后 e₂↔e₃ 等同性质元素仍按段方向合并
 - 第二种情况的第二特征序列由 `_second_feature_sequence_gap_break_detail()` 单独构造，所有元素均为同一侧 `belongs_to_new_segment=True`，因此整段严格做包含处理，不受第一种情况边界豁免影响
 - 合并后的元素继续参与后续分型判断
+- **S20 分界一致性约束**：`_feature_element_boundary_aligned()` 要求分型中间元素的实际极值笔就是分界后的第一根反向笔；若包含合并把极值移到更晚的反向笔（例如 03690_day S08 的 boundary_before=4 将 B49+B51 合并后极值落在 B51，而分界对应候选转折 B48），`_feature_sequence_break()` 直接跳过该三元素。该约束直接落在公共特征序列判定函数，不依赖 `_evaluate_theory_stop()` 的反向方向校验或 71 课分支优先级。
 
 - 向上线段：抽取段内向下笔作为反向特征序列；若连续三个反向元素形成顶分型，且前两个元素之间没有缺口，则线段在该顶分型高点处终结
 - 向下线段：抽取段内向上笔作为反向特征序列；若连续三个反向元素形成底分型，且前两个元素之间没有缺口，则线段在该底分型低点处终结
@@ -172,7 +173,7 @@ theory 模式先看反向特征序列是否已经形成可直接确认的严格�
 
 - 从转折点开始，若第一笔反向笔就破坏了前线段，且该笔延伸出三笔后第三笔破第一笔的结束位置，则新线段一定形成、前线段一定结束
 - 当前实现把这条主路径正式建模为理论确认：`_first_bi_breaks_prior_segment_and_third_extends()` 在**每个转折轮次**检测该条件（不限于 seed 后的首轮：reclaim 把段尾推进到新极值后，新极值后的第一根反向笔同样是「转折点第一笔」），满足时以 `first_bi_break_then_third_extends`（`theory_confirmed`）确认前线段结束，下一段从该转折第一笔开始
-- S18-B 破坏口径：对第77课组合线段（`direction_basis="lesson77_composite"`），第一笔破坏前线段额外接受「突破组合段最后一笔反向极值」几何（`use_last_reverse_extreme=composite_seed_evidence is not None`，`last_reverse_extreme` 由调用方传入）；普通段仍只认「突破前段第一笔起点」，避免改变既有普通段语义。03690_day S08 由此在 B51/B53 命中 71 课分支（`break_bi_id=51`，确认证据 B53）
+- S19 统一破坏口径：`_first_bi_breaks_prior_segment()` 按第65/71课统一几何判定：向上段反向笔低点跌破前段最后一笔反向低点（向下段对称：向上笔高点突破最后一笔反向高点），不要求突破整段第一笔起点，普通段与第77课组合段使用完全同一判据，不再使用 `lesson77_composite` 分支开关。候选段尾取候选窗口内同向极值笔（`_resolve_theory_candidate_end_idx`）；仅当首笔即为极值（组合段初始 X）时退回当前 `end_idx`，避免 `gap invalidated`/弱同向扫描的临时 `end_idx` 把非转折笔当成 71 第一笔（S02-B `test_s02b_lesson71_first_bi_turn_must_match_candidate_tail` 保持不触发）。03690_day S08 与 S19 普通段反例（10→20→15→30→14→26→12）均由同一几何在 B51/B53 与 B3/B5 命中 71 分支（S08 `break_bi_id=51`，确认证据 B53）
 - 反例（2026-12-20 修复）：旧实现把判定绑死 `is_first_transition_round`（`cursor == seed_end_idx + 1`），`000651 1m 2026-12-14 13:11~12-15 10:50` 在 reclaim 后漏判 bi173 的 71 课形态，段尾被特征序列缺口错定到 bi176（40.01 > 段起点 39.90），产出「方向 down 但 end_price > start_price」的伪段；现在段尾正确确认在 bi172（39.61）。
 - 若第三笔完全落在第一笔范围内（71课复杂情形），则 `_first_bi_break_with_contained_third_confirms()` 向后扫描：后续先破第一笔结束位置时以 `first_bi_break_then_contained_third_breaks_end`（`theory_confirmed`）确认；在突破第一笔起点之前尚未发生其他有效严格线段破坏（包括第77课组合反转）时，先破第一笔开始位置时旧线段延续
 - 仅在 theory 模式触发；practical 模式下同一形态由 `reverse_break` 兜底覆盖

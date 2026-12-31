@@ -802,6 +802,27 @@ def _feature_element_pivot_index(
     return min(element.source_indices, key=lambda idx: (bis[idx].low, bis[idx].high, idx))
 
 
+def _feature_element_boundary_aligned(
+    bis: List[Bi],
+    reverse_indices: List[int],
+    boundary_before: int,
+    middle_element: _FeatureSequenceElement,
+    direction: BiDirection,
+) -> bool:
+    """S20：特征序列分型的实际极值必须来自分界后的第一根反向笔。
+
+    `_boundary_feature_sequence_triplet()` 按假设转折点切分前后元素。若分界后
+    的第一标准元素因包含关系合并了更晚的反向笔，且合并后的极值点落在更晚的
+    反向笔上（`pivot_idx != reverse_indices[boundary_before]`），说明价格在假设
+    转折之后先越过了该转折极值，该三元素只是「错位分界表面分型」，不得作为
+    严格特征序列分型确认旧线段。
+    """
+    if boundary_before <= 0 or boundary_before >= len(reverse_indices):
+        return False
+    pivot_idx = _feature_element_pivot_index(bis, middle_element, direction)
+    return pivot_idx == reverse_indices[boundary_before]
+
+
 def _feature_sequence_break(
     bis: List[Bi],
     reverse_indices: List[int],
@@ -826,6 +847,14 @@ def _feature_sequence_break(
             continue
         if not _feature_sequence_fractal_state(
             left_element, middle_element, right_element, direction
+        ):
+            continue
+        if not _feature_element_boundary_aligned(
+            bis,
+            reverse_indices,
+            boundary_before,
+            middle_element,
+            direction,
         ):
             continue
         pivot_idx = _feature_element_pivot_index(bis, middle_element, direction)
@@ -885,6 +914,28 @@ def _breaks_first_bi_start(direction: BiDirection, candidate_bi: Bi, first_bi: B
     return candidate_bi.high > first_bi.high
 
 
+def _first_bi_breaks_prior_segment(
+    direction: BiDirection,
+    first_bi: Bi,
+    last_reverse_extreme: Optional[float],
+    segment_first_bi: Optional[Bi] = None,
+) -> bool:
+    """S19：统一第65/71课的「第一笔破坏前线段」几何。
+
+    第65课对向上线段：反向笔跌破前段最后一笔反向低点（最近反向低点）即为
+    笔破坏；向下段对称（向上笔突破最后一笔反向高点）。该定义不要求跌破/
+    突破整条线段的起点，也不区分普通线段与第77课组合线段。
+
+    `last_reverse_extreme` 缺失时回退到旧「突破前段第一笔起点」口径，仅用于
+    历史调用兼容；`segment_first_bi` 仅作兼容保留。
+    """
+    if last_reverse_extreme is not None:
+        return _reverse_breaks_last_reverse_extreme(direction, first_bi, last_reverse_extreme)
+    if segment_first_bi is not None:
+        return _breaks_first_bi_start(direction, first_bi, segment_first_bi)
+    return False
+
+
 def _first_bi_breaks_prior_segment_and_third_extends(
     bis: List[Bi],
     cursor: int,
@@ -892,7 +943,6 @@ def _first_bi_breaks_prior_segment_and_third_extends(
     segment_first_bi: Bi,
     *,
     last_reverse_extreme: Optional[float] = None,
-    use_last_reverse_extreme: bool = False,
 ) -> bool:
     """71课：转折点第一笔破坏前线段，且第三笔破第一笔结束位置。
 
@@ -901,10 +951,8 @@ def _first_bi_breaks_prior_segment_and_third_extends(
     一定结束。这里只判定「第一笔破坏前线段」和「第三笔破第一笔结束位置」
     这两个几何条件是否同时成立，用于把前线段从待确认提升为理论确认。
 
-    S18-B：对第77课组合线段（`segment_direction_basis="lesson77_composite"`），
-    其第一笔跨越整个组合上/下段，突破第一笔起点往往需要回到组合段起点；
-    此时第一笔破坏前线段还应接受「突破组合段最后一笔反向极值」几何。
-    非组合段仍保持原「突破前段第一笔起点」口径，避免改变既有普通段判定。
+    S19：第一笔破坏统一采用 `_first_bi_breaks_prior_segment()` 的第65/71课
+    几何（前段最后一笔反向极值），普通线段与组合线段不再分叉。
     """
     if cursor + 2 >= len(bis):
         return False
@@ -914,16 +962,12 @@ def _first_bi_breaks_prior_segment_and_third_extends(
     if third_bi.direction != first_bi.direction:
         return False
 
-    first_bi_breaks_prior = _breaks_first_bi_start(direction, first_bi, segment_first_bi)
-    if (
-        not first_bi_breaks_prior
-        and use_last_reverse_extreme
-        and last_reverse_extreme is not None
+    if not _first_bi_breaks_prior_segment(
+        direction,
+        first_bi,
+        last_reverse_extreme,
+        segment_first_bi,
     ):
-        first_bi_breaks_prior = _reverse_breaks_last_reverse_extreme(
-            direction, first_bi, last_reverse_extreme
-        )
-    if not first_bi_breaks_prior:
         return False
 
     # 第三笔破第一笔结束位置。
@@ -2102,13 +2146,30 @@ def _extend_segment(
         # - 但若转折点下一笔（end_idx+1）已经构成“第一笔破坏”，后续同向笔
         #   不能再被当作新的“第一笔破坏”重复进入 71 课分支（否则会在
         #   A/R 尚未形成时提前确认旧段，违背第71/77课适用边界）。
-        first_turn_bi = bis[end_idx + 1] if end_idx + 1 < len(bis) else None
+        # S19：71 课破坏几何统一使用候选段自身窗口的最后一笔反向极值，
+        # 不能用扫描过程中被弱同向笔推高的 last_reverse_extreme，否则会把
+        # 候选转折之后的第三笔误当成新的「第一笔破坏」。
+        # 候选段尾优先取窗口内同向极值笔（普通段遇到 gap invalidated 的
+        # 临时 end_idx 时避免误把弱同向笔当作转折）；若首笔即为极值
+        # （如第77课组合段的初始 X），则使用当前已确认的段端点 end_idx。
+        candidate_tail_idx = _resolve_theory_candidate_end_idx(bis, seed_start_idx, end_idx)
+        if candidate_tail_idx is None or candidate_tail_idx <= seed_start_idx:
+            candidate_tail_idx = end_idx
+        _, candidate_last_reverse_extreme = _segment_extremes(
+            bis, seed_start_idx, candidate_tail_idx
+        )
+        candidate_end_idx = candidate_tail_idx
+        first_turn_bi = bis[candidate_end_idx + 1] if candidate_end_idx + 1 < len(bis) else None
         first_turn_already_broke = (
             first_turn_bi is not None
             and first_turn_bi.direction != direction
-            and _breaks_first_bi_start(direction, first_turn_bi, segment_first_bi)
+            and _first_bi_breaks_prior_segment(
+                direction,
+                first_turn_bi,
+                candidate_last_reverse_extreme,
+            )
         )
-        allow_lesson71_turn = cursor == end_idx + 1 or not first_turn_already_broke
+        allow_lesson71_turn = cursor == candidate_end_idx + 1 or not first_turn_already_broke
         if (
             not enable_fallback_reverse_break
             and allow_lesson71_turn
@@ -2117,8 +2178,7 @@ def _extend_segment(
                 cursor,
                 direction,
                 segment_first_bi,
-                last_reverse_extreme=last_reverse_extreme,
-                use_last_reverse_extreme=composite_seed_evidence is not None,
+                last_reverse_extreme=candidate_last_reverse_extreme,
             )
         ):
             # 71课：第一笔破坏前线段，且第三笔破第一笔结束位置 → 前线段一定结束。
@@ -2140,7 +2200,7 @@ def _extend_segment(
                 bis,
                 cursor,
                 direction,
-                last_reverse_extreme,
+                candidate_last_reverse_extreme,
                 evidence_indices=contained_third_evidence,
             )
         ):

@@ -596,11 +596,14 @@ def test_gap_false_outcome_has_priority_over_late_true_candidate() -> None:
 
 
 def test_theory_gap_requires_second_feature_fractal_while_practical_keeps_shortcut() -> None:
-    """S06：theory 必须等第二特征序列完整分型；practical 才保留 71 课捷径近似。
+    """S06/S19：该合成夹具在 S19 统一 71 几何下先命中 71 分支；practical 保留捷径近似。
 
-    06088 5m S8 合成夹具中，第二特征序列（up 笔）经严格包含处理后尚未形成完整
-    顶分型，因此 theory 不能按“先破终点”提前确认；practical 仍按工程捷径给出
-    gap 再分辨 / reverse_break 结果。
+    06088 5m S8 夹具：向下段候选尾 B4 后，反向第一笔 B5(up 5.76~6.06) 突破
+    前段最后反向高点 B3=5.87，第三笔 B7(5.915~6.065) 又突破 B5 高点 6.06，
+    因此 theory 按统一 71 分支确认旧段在 B4 结束；practical 仍按 gap 捷径给出
+    reverse_break 结果。纯缺口第二特征序列等待场景由 `_stalled_gap_bis` 与
+    `test_weak_down_rebound_after_gap_is_practical_only_while_theory_waits_for_fractal`
+    覆盖。
     """
     bis = [
         _bi(0, BiDirection.DOWN, 6.330, 5.890),
@@ -621,8 +624,10 @@ def test_theory_gap_requires_second_feature_fractal_while_practical_keeps_shortc
 
     theory = identify_segments(bis, termination_mode="theory")
     assert theory[0].direction == BiDirection.DOWN
-    assert theory[0].is_confirmed is False
-    assert theory[0].stop_reason == "exhausted_confirmed_bis"
+    assert theory[0].is_confirmed is True
+    assert theory[0].stop_reason == "first_bi_break_then_third_extends"
+    assert theory[0].end_bi_id == 4
+    assert theory[0].break_bi_id == 5
 
     practical = identify_segments(bis, termination_mode="practical")
     assert practical[0].direction == BiDirection.DOWN
@@ -729,17 +734,19 @@ def test_theory_mode_looks_ahead_two_reverse_bis_for_stalled_down_gap_fractal() 
 
 
 def test_theory_continues_after_stalled_gap_until_strict_feature_fractal() -> None:
-    """S02/S06：theory 不在弱同向停扫；继续扫描到 bi15 形成严格底分型后确认。
+    """S02/S06/S20：theory 不在弱同向停扫；该夹具的后期分型因 S20 错位被拒绝，保持未确认。
 
-    候选极值仍保持在 bi8 的新低；后续扫描发现更晚的严格特征序列分型后，
-    确认原向下段结束。practical 保留旧捷径行为作为工程近似。
+    候选极值仍保持在 bi8 的新低；S20 后分界后中间元素（B9+B11+B13）的极值
+    来自 B13（low=4.95 < B9.low=4.955），属于错位分界表面底分型，不能确认旧段。
+    theory 继续扫描但窗口内无合法严格分型，最终保持 exhausted_confirmed_bis；
+    practical 保留旧捷径行为作为工程近似。
     """
     bis = _stalled_gap_bis()
 
     theory = identify_segments(bis, termination_mode="theory")
     assert theory[0].direction == BiDirection.DOWN
-    assert theory[0].is_confirmed is True
-    assert theory[0].stop_reason == "feature_sequence_fractal"
+    assert theory[0].is_confirmed is False
+    assert theory[0].stop_reason == "exhausted_confirmed_bis"
     assert theory[0].theory_candidate_end_bi_id == 8
 
     practical = identify_segments(bis, termination_mode="practical")
@@ -785,7 +792,8 @@ def test_theory_keeps_scanning_weak_same_direction_in_non_first_segment() -> Non
     theory = identify_segments(bis, termination_mode="theory")
     assert len(theory) == 2
     assert theory[0].direction == BiDirection.DOWN
-    assert theory[0].is_confirmed is True
+    assert theory[0].is_confirmed is False
+    assert theory[0].stop_reason == "exhausted_confirmed_bis"
     assert theory[1].direction == BiDirection.UP
     assert theory[1].is_confirmed is False
     assert theory[1].end_bi_id == 23

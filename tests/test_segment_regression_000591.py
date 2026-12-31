@@ -38,17 +38,13 @@ def test_000591_day_segments_do_not_regress_to_oversized_single_leg() -> None:
 
 
 def test_000591_day_2026_q2_theory_follows_lesson67_feature_sequence() -> None:
-    """决策（2026-12-01）：线段划分以 67 课特征序列为最终基线。
+    """S19 统一 71 破坏口径后：000591 03-11 向下段在 04-30 由 71 分支确认。
 
-    65 课「有重叠的连续三笔形成线段 / 线段被另一个线段破坏」是 67 课之前的
-    概括；67 课明确把它精确化为特征序列分型，并声明「以后关于线段的划分，
-    都以此精确的定义为基础」。
-
-    000591 这一段向下线段的向上特征序列为 bi106(5.16~5.70)、
-    bi108(4.96~6.32)、bi110(5.66~6.50)：bi106 被 bi108 包含，标准化后
-    无底分型，故按 67 课不确认 04-30 转折，向下线段延续到 2026-07-09。
-    practical 的 `reverse_break` 会切出 03-11~04-30 + 04-30~05-29，
-    那是更宽的 fallback 口径，不作为 theory 基线。
+    旧口径只认「跌破前段起点」，因此 bi82 突破最后反向高点 bi80=5.70 不触发
+    71，只能等待 67 特征序列；但 bi80 被 bi82 包含后标准化无底分型，旧测试
+    据此要求延续到 07-09。S19 按第65/71课统一原始极值几何：bi82 up 6.32
+    突破 bi80 高点 5.70，bi84 up 6.50 再破 bi82 高点 6.32，因此 04-30 转折
+    由 `first_bi_break_then_third_extends` 确认（break=bi82）。
     """
 
     theory = identify_segments_from_csv(SAMPLE_DAY_CSV, termination_mode="theory")
@@ -58,9 +54,10 @@ def test_000591_day_2026_q2_theory_follows_lesson67_feature_sequence() -> None:
         if segment.direction.value == "down"
         and segment.start_ts.date() == date(2026, 3, 11)
     )
-    assert theory_down.end_ts.date() == date(2026, 7, 9)
-    assert theory_down.stop_reason == "exhausted_confirmed_bis"
-    assert not any(
+    assert theory_down.end_ts.date() == date(2026, 4, 30)
+    assert theory_down.stop_reason == "first_bi_break_then_third_extends"
+    assert theory_down.break_bi_id == 82
+    assert any(
         segment.direction.value == "up"
         and segment.start_ts.date() == date(2026, 4, 30)
         for segment in theory
