@@ -138,8 +138,9 @@ class Bi:
     low: float                   # 笔的最低价
     norm_bar_range: tuple        # (start_idx, end_idx) 标准化 K 线覆盖范围
     is_confirmed: bool = False   # 是否已出现新形成的结构有效反向笔证据（R07；不要求反向笔自身确认）
-    # 确认本笔的**反向分型右侧确认 bar** 首次可观测时间（= 本笔第一次可被下游结构使用的 K 线时刻）。
+    # 确认本笔的**首次合法反向确认事件**可观测时间（= 本笔第一次可被下游结构使用的 K 线时刻）。
     # 与 `end_ts`（笔尾极值时间）不同：确认不得早于 end_ts / detected_ts；未确认时为 None。
+    # R38-C：后续反向笔延伸或候选过滤不得将该时间向后改写，证据分型同步保留。
     confirmed_ts: Optional[datetime] = None
     # 笔尾分型最早可识别时间（右邻确认 K 线 ts_start）；不早于 `end_ts`，不因后续包含合并漂移。
     detected_ts: Optional[datetime] = None
@@ -147,6 +148,8 @@ class Bi:
     formed_ts: Optional[datetime] = None
     # 首次出现在对外输出笔链的时间（发布/历史回放审计层填充；不得等同于 formed_ts）。
     first_output_ts: Optional[datetime] = None
+    # R38-C：首次合法确认本笔的反向分型 ID；与 confirmed_ts 同步保留。
+    confirmation_evidence_fx_id: Optional[int] = None
 
     def __post_init__(self):
         if self.detected_ts is None:

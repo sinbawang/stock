@@ -327,6 +327,7 @@ elif new_low == old_low:
 - 未确认笔：`Bi.extreme_ts <= Bi.detected_ts <= Bi.formed_ts`，且 `Bi.confirmed_ts = None`。
 - **R38-B 输出时间分离**：审计层 `first_output_ts >= formed_ts`；`formed_ts` 记录首次合法成立事件，即使该笔随即因起点突破挂起（例如 F131->F134 在 09:40 成立、11:10 才首次输出并确认），也不得丢失首次成立证据，不得把首次输出时间回填为成立时间。
 - **R38-B-1 事务提交事件**：R36 重建/替代事务处于 `recovery_snapshot` 探测态且最终未获确认时，该次强制探测会被回滚，不产生合法 FORM；提交后的 `formed_ts` 取真实确认提交时间（例如 B34 为 15:40、B113 为 10:30），但不得将正常非事务笔的 `formed_ts` 统一推迟到 `first_output_ts` 或 `confirmed_ts`。
+- **R38-C 首次确认事件保留**：`Bi.confirmed_ts` 与 `Bi.confirmation_evidence_fx_id` 必须对应本笔首次合法反向确认事件。若反向笔 B→C 首次合法 FORMED 时已确认 A→B，后续 B→C 延伸为 B→D 且 C 被同类更强候选 D 淘汰，不得把 `confirmed_ts` 推迟到 D 的识别时间，也不得把确认证据改为 D。仅当 C 在历史事件时刻真实处于过滤序列、B→C 结构有效且通过 R37 自身起点检查、C 的淘汰事件晚于确认事件时才保留 C；R38 延迟资格、R36-A 事件顺序、R38-B-1 事务回滚均不得被越过。最终反向笔端点仍按当前几何记录（可与首次确认证据不同）。
 - 已确认笔的 `confirmed_ts` 不得因后续普通包含合并而改变（R21 / INV12）。
 - 确认时间统一使用完整因果时间：`confirmed_ts >= reverse_fractal.detected_ts`，不得在笔层直接取右邻 K 线 `ts_start` 而忽略确认分型的 `unknown_resolved_ts` 等延迟证据；不得在笔层重新计算分型识别时间（R28）。
 - **R38-A 恢复候选时间因果**：候选分型保留原始 `extreme_ts` 与 `detected_ts`，但恢复事件不得自动把历史 `detected_ts` 当作其重新获得端点资格的时间；依赖恢复候选作为笔端点或反向确认证据的笔，`confirmed_ts` 不得早于该必要恢复证据首次可用的时间。若该候选在更早的历史前缀中曾合法进入过滤结果，则保留该更早合法确认时间，不得机械推迟到最终恢复时刻。

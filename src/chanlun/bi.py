@@ -823,6 +823,157 @@ def _collect_restored_candidate_eligibility(
     return eligibility
 
 
+def _resolve_first_confirmation_event(
+    start_fx: Fractal,
+    end_fx: Fractal,
+    final_confirm_fx: Fractal,
+    final_confirmed_ts: Optional[datetime],
+    raw_fractals: Optional[List[Fractal]],
+    candidate_blockers: Optional[dict[int, int]],
+    raw_by_id: Optional[dict[int, Fractal]],
+    raw_order: Optional[dict[int, int]],
+    normalized_bars: Optional[List[NormalizedBar]],
+    eligibility_ts_by_id: Optional[dict[int, datetime]],
+) -> tuple[Optional[datetime], Optional[int]]:
+    """R38-C：保留本笔首次合法反向确认事件（时间与证据分型同步）。
+
+    最终过滤结果可能把历史首次确认候选 C 因后续同类更强候选 D 淘汰，
+    而当前笔 A->B 在 C 出现时已经由 B->C 合法 FORMED 并确认。此时确认时间
+    与证据应保留 C 的历史事件，而不是漂移到 D 的识别时间。
+
+    仅当 C 仍按真实历史前缀处于过滤序列、满足结构有效笔/R37 起点检查，
+    且其淘汰事件晚于确认事件时才恢复；不以原始距离或时间最小值直接猜测。
+    """
+    fallback = (final_confirmed_ts, final_confirm_fx.fx_id)
+    if (
+        final_confirmed_ts is None
+        or not raw_fractals
+        or not candidate_blockers
+        or raw_by_id is None
+        or raw_order is None
+        or normalized_bars is None
+    ):
+        return fallback
+
+    final_evidence = raw_by_id.get(final_confirm_fx.fx_id)
+    if final_evidence is None:
+        return fallback
+    if final_evidence.center_bar_idx <= end_fx.center_bar_idx:
+        return fallback
+
+    end_pos = raw_order.get(end_fx.fx_id)
+    final_pos = raw_order.get(final_evidence.fx_id)
+    if end_pos is None or final_pos is None or final_pos <= end_pos:
+        return fallback
+
+    observed_cache: dict[int, datetime] = {}
+
+    def _observed(item: Fractal) -> datetime:
+        cached = observed_cache.get(item.fx_id)
+        if cached is None:
+            cached = _fractal_confirmed_ts(item, normalized_bars)
+            observed_cache[item.fx_id] = cached
+        return cached
+
+    def _active_at(item: Fractal, event_ts: datetime) -> bool:
+        blocker_id = candidate_blockers.get(item.fx_id)
+        if blocker_id is None:
+            return True
+        blocker_item = raw_by_id.get(blocker_id)
+        return blocker_item is not None and _observed(blocker_item) > event_ts
+
+    start_effective_ts = _endpoint_effective_ts(
+        start_fx, normalized_bars, eligibility_ts_by_id
+    )
+    end_effective_ts = _endpoint_effective_ts(
+        end_fx, normalized_bars, eligibility_ts_by_id
+    )
+
+    candidates: list[tuple[datetime, int, int]] = []
+    for pos in range(end_pos + 1, final_pos):
+        candidate = raw_fractals[pos]
+        if candidate.fx_type != final_evidence.fx_type:
+            continue
+        eligible_ts = (
+            eligibility_ts_by_id.get(candidate.fx_id)
+            if eligibility_ts_by_id
+            else None
+        )
+        if eligible_ts is not None and eligible_ts > _observed(candidate):
+            continue
+
+        cursor = candidate.fx_id
+        seen: set[int] = set()
+        reaches_final = False
+        while cursor in candidate_blockers and cursor not in seen:
+            seen.add(cursor)
+            cursor = candidate_blockers[cursor]
+            if cursor == final_evidence.fx_id:
+                reaches_final = True
+                break
+        if not reaches_final:
+            continue
+
+        direct_blocker_id = candidate_blockers.get(candidate.fx_id)
+        blocker = (
+            raw_by_id.get(direct_blocker_id)
+            if direct_blocker_id is not None
+            else None
+        )
+        if blocker is None:
+            continue
+        blocker_ts = _observed(blocker)
+        if blocker_ts <= _observed(candidate):
+            continue
+
+        candidate_effective_ts = _endpoint_effective_ts(
+            candidate, normalized_bars, eligibility_ts_by_id
+        )
+        event_ts = max(
+            start_effective_ts,
+            end_effective_ts,
+            candidate_effective_ts,
+        )
+        if blocker_ts <= event_ts or event_ts >= final_confirmed_ts:
+            continue
+        if not _active_at(start_fx, event_ts) or not _active_at(
+            end_fx, event_ts
+        ):
+            continue
+
+        between = [
+            item
+            for item in raw_fractals[end_pos + 1 : pos]
+            if _observed(item) <= event_ts and _active_at(item, event_ts)
+        ]
+        if any(
+            item.fx_type == end_fx.fx_type
+            and _is_more_extreme(end_fx, item)
+            for item in between
+        ):
+            continue
+        if not _is_structurally_valid_pen_pair(
+            end_fx, candidate, normalized_bars
+        ):
+            continue
+        active_window = [end_fx, *between, candidate]
+        if _reverse_candidate_start_broken(
+            end_fx,
+            active_window,
+            0,
+            len(active_window) - 1,
+            normalized_bars,
+            raw_fractals=raw_fractals,
+        ):
+            continue
+        candidates.append((event_ts, pos, candidate.fx_id))
+
+    if not candidates:
+        return fallback
+    first_ts, _, first_fx_id = min(candidates, key=lambda item: (item[0], item[1]))
+    return first_ts, first_fx_id
+
+
 def _extend_until_reversal(
     fractals: List[Fractal],
     end_idx: int,
@@ -1355,8 +1506,10 @@ def _identify_bis_from_start(
         # R28：确认时间统一使用完整因果时间，不早于本笔可识别时间与确认依据
         # （反向分型）的可观测时间。
         confirmed_ts = None
+        confirmation_evidence_fx_id = None
         if is_confirmed and confirm_idx is not None:
             confirm_fx = candidate_fractals[confirm_idx]
+            confirmation_evidence_fx_id = confirm_fx.fx_id
             confirmed_ts = _fractal_confirmed_ts(
                 confirm_fx, normalized_bars
             )
@@ -1381,6 +1534,29 @@ def _identify_bis_from_start(
             # 未提交前的强制探测即使端点结构有效也已被事务回滚，不得提前记 formed_ts。
             formed_ts = confirmed_ts
 
+        if (
+            is_confirmed
+            and confirmed_ts is not None
+            and confirm_idx is not None
+            and recovery_snapshot is None
+        ):
+            # R38-C：若最终确认依据只是后续延伸端点，保留历史首次合法
+            # 反向确认事件及其证据分型，避免 confirmed_ts 向后漂移。
+            confirmed_ts, confirmation_evidence_fx_id = (
+                _resolve_first_confirmation_event(
+                    start_fx,
+                    end_fx,
+                    candidate_fractals[confirm_idx],
+                    confirmed_ts,
+                    raw_fractals,
+                    candidate_blockers,
+                    raw_by_id,
+                    raw_order,
+                    normalized_bars,
+                    eligibility_ts_by_id,
+                )
+            )
+
         direction = BiDirection.UP if start_fx.fx_type == FractalType.BOTTOM else BiDirection.DOWN
 
         bi = Bi(
@@ -1397,6 +1573,7 @@ def _identify_bis_from_start(
             detected_ts=detected_ts,
             formed_ts=formed_ts,
             confirmed_ts=confirmed_ts,
+            confirmation_evidence_fx_id=confirmation_evidence_fx_id,
         )
 
         bis.append(bi)
