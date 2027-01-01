@@ -508,8 +508,8 @@ class TestR38AConfirmationTimeCausality:
 
     def test_r38a_00175_corrects_recovery_backfill_and_preserves_historical_valid_times(self):
         raw_fractals, filtered, _, bis = _load_00175_full_pipeline()
-        assert len(bis) == 116
-        assert sum(1 for bi in bis if bi.is_confirmed) == 115
+        assert len(bis) == 117
+        assert sum(1 for bi in bis if bi.is_confirmed) == 116
         by_pair = {(bi.start_fx_id, bi.end_fx_id): bi for bi in bis}
 
         # 恢复候选作为当前笔终点、反向确认证据为自然过滤候选的普通场景。

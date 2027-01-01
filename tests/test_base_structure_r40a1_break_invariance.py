@@ -330,7 +330,7 @@ class TestR40A1BreakInvariance:
         _, _, _, at_0945 = _strict_snapshot(
             datetime(2026, 11, 19, 9, 45)
         )
-        assert len(at_0935) == 3
+        assert len(at_0935) == 4
         assert _event_for(at_0935, (14, 19)) is None
         event_0945 = _event_for(at_0945, (14, 19))
         assert event_0945 is not None

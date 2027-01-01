@@ -108,8 +108,8 @@ class TestR40Diagnosis:
             datetime(2027, 1, 1), mode="realtime", strict=False
         )
         assert _pairs(realtime) == _pairs(offline)
-        assert len(realtime) == 116
-        assert sum(1 for item in realtime if item.is_confirmed) == 115
+        assert len(realtime) == 117
+        assert sum(1 for item in realtime if item.is_confirmed) == 116
 
     def test_00175_strict_frozen_anchor_keeps_prefix_and_stalls(self):
         _, _, _, at_1015 = _snapshot(
@@ -117,8 +117,8 @@ class TestR40Diagnosis:
             mode="realtime",
             strict=True,
         )
-        assert len(at_1015) == 22
-        assert sum(1 for item in at_1015 if item.is_confirmed) == 21
+        assert len(at_1015) == 23
+        assert sum(1 for item in at_1015 if item.is_confirmed) == 22
         assert (69, 72) in _confirmed(at_1015)
 
         for cutoff in (
@@ -131,8 +131,8 @@ class TestR40Diagnosis:
             _, _, _, strict_bis = _snapshot(
                 cutoff, mode="realtime", strict=True
             )
-            assert len(strict_bis) == 21
-            assert sum(1 for item in strict_bis if item.is_confirmed) == 21
+            assert len(strict_bis) == 22
+            assert sum(1 for item in strict_bis if item.is_confirmed) == 22
             assert _pairs(strict_bis)[-1] == (69, 72)
             assert (69, 74) not in _pairs(strict_bis)
 
@@ -158,10 +158,10 @@ class TestR40Diagnosis:
         assert structures[0].is_active is True
         assert structures[0].restart_reason is None
         assert structures[0].restart_detected_ts is None
-        assert len(structures[0].bis) == 21
+        assert len(structures[0].bis) == 22
         assert sum(
             1 for item in structures[0].bis if item.is_confirmed
-        ) == 21
+        ) == 22
 
     def test_00175_first_break_prefix_has_no_restart(self):
         bars = [

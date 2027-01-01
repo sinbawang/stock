@@ -231,8 +231,8 @@ class TestR38CConfirmationStability:
             list(_load_00175_raw_bars()),
             bootstrap_mode=bootstrap_mode,
         )
-        assert len(bis) == 116
-        assert sum(1 for item in bis if item.is_confirmed) == 115
+        assert len(bis) == 117
+        assert sum(1 for item in bis if item.is_confirmed) == 116
         by_pair = {(item.start_fx_id, item.end_fx_id): item for item in bis}
 
         expected = {

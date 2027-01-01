@@ -262,8 +262,8 @@ class TestR36StartBreak:
     def test_r36_real_00175_windows_and_modes(self):
         raw_fractals, filtered, normalized, bis = _run_00175_pipeline()
         by_pair = {(item.start_fx_id, item.end_fx_id): item for item in bis}
-        assert len(bis) == 116
-        assert sum(1 for item in bis if item.is_confirmed) == 115
+        assert len(bis) == 117
+        assert sum(1 for item in bis if item.is_confirmed) == 116
 
         # B21：F74 突破 F72 起点，离线修正前笔端点并重建连续链。
         assert (69, 74) in by_pair

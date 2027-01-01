@@ -110,8 +110,8 @@ class TestR38BTimeSemantics:
     def test_00175_r38b_key_time_fields_and_first_output(self):
         raw_bars = list(_load_00175_raw_bars())
         _, _, _, bis = _run_pipeline(raw_bars)
-        assert len(bis) == 116
-        assert sum(1 for item in bis if item.is_confirmed) == 115
+        assert len(bis) == 117
+        assert sum(1 for item in bis if item.is_confirmed) == 116
         by_pair = {
             (item.start_fx_id, item.end_fx_id): item for item in bis
         }

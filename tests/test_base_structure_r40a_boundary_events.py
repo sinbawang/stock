@@ -84,8 +84,8 @@ class TestR40ABoundaryEvents:
             datetime(2026, 11, 24, 10, 15), strict=True
         )
         assert getattr(at_1015, "frozen_boundary_events", []) == []
-        assert len(at_1015) == 22
-        assert sum(1 for item in at_1015 if item.is_confirmed) == 21
+        assert len(at_1015) == 23
+        assert sum(1 for item in at_1015 if item.is_confirmed) == 22
         assert (at_1015[-2].start_fx_id, at_1015[-2].end_fx_id) == (69, 72)
         assert at_1015[-2].confirmed_ts == datetime(2026, 11, 24, 10, 15)
         assert at_1015[-2].confirmation_evidence_fx_id == 73
@@ -93,7 +93,7 @@ class TestR40ABoundaryEvents:
         _, _, _, at_1035 = _snapshot_00175(
             datetime(2026, 11, 24, 10, 35), strict=True
         )
-        assert len(at_1035) == 21
+        assert len(at_1035) == 22
         event_1035 = _snapshot_event(at_1035)
         assert (
             event_1035.frozen_start_fx_id,
@@ -153,7 +153,7 @@ class TestR40ABoundaryEvents:
         _, _, _, at_1200 = _snapshot_00175(
             datetime(2026, 11, 24, 12, 0), strict=True
         )
-        assert len(at_1200) == 21
+        assert len(at_1200) == 22
         event_1200 = _snapshot_event(at_1200)
         extreme_1200 = event_1200.break_extreme
         assert extreme_1200.fx_id == 74
@@ -223,8 +223,8 @@ class TestR40ABoundaryEvents:
         structure = structures[0]
         assert structure.is_active is True
         assert structure.restart_reason is None
-        assert len(structure.bis) == 21
-        assert sum(1 for item in structure.bis if item.is_confirmed) == 21
+        assert len(structure.bis) == 22
+        assert sum(1 for item in structure.bis if item.is_confirmed) == 22
         assert len(structure.frozen_boundary_events) == 1
         event = structure.frozen_boundary_events[0]
         assert event.first_break.break_price == 13.49
@@ -241,8 +241,8 @@ class TestR40ABoundaryEvents:
                 bootstrap_mode=mode,
                 strict_frozen_anchor=False,
             )
-            assert len(continuous) == 116
-            assert sum(1 for item in continuous if item.is_confirmed) == 115
+            assert len(continuous) == 117
+            assert sum(1 for item in continuous if item.is_confirmed) == 116
             assert getattr(continuous, "frozen_boundary_events", []) == []
 
         strict = identify_bis(
@@ -252,8 +252,8 @@ class TestR40ABoundaryEvents:
             bootstrap_mode="realtime",
             strict_frozen_anchor=True,
         )
-        assert len(strict) == 21
-        assert sum(1 for item in strict if item.is_confirmed) == 21
+        assert len(strict) == 22
+        assert sum(1 for item in strict if item.is_confirmed) == 22
 
     @pytest.mark.parametrize("mirror", [False, True], ids=["down", "up_mirror"])
     def test_strict_boundary_event_mirror_and_distinct_times(self, mirror: bool):

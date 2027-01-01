@@ -1370,6 +1370,7 @@ def _extend_until_reversal(
     eligibility_ts_by_id: Optional[dict[int, datetime]] = None,
     observe_start_break_without_bars: bool = False,
     previous_start_fx: Optional[Fractal] = None,
+    break_details: Optional[dict] = None,
 ) -> tuple[int, bool, int | None, bool, List[Fractal], Optional[Fractal]]:
     """
     从候选终点 end_idx 开始，向后寻找：
@@ -1385,6 +1386,10 @@ def _extend_until_reversal(
     - R36：所有模式都观察未确认笔起点被突破的价格事实；突破后先记录待定，
       继续等待是否出现合法反向确认（R30 优先），若始终没有合法反向确认，
       再返回 invalid_start=True 并携带最早的端点资格型突破证据。
+    - R41-A-3：首笔与非首笔统一观察起点突破（含尾端右邻标准 K 检查）；
+      常规首笔不再因中间分型提前截断扫描，而由调用方按挂起/失效区分处理。
+    - R41-A-5：移除首笔按绝对 center_bar_idx 的立即失效特殊逻辑；
+      immediate_start_break 仅保留无标准 K 明细合成/Bootstrap 路径的兼容行为。
     返回: (最终终点索引, 是否已确认, 确认该笔的反向分型索引, 是否突破起点,
           可恢复候选, 起点突破证据分型)
 
@@ -1412,6 +1417,8 @@ def _extend_until_reversal(
     def _record_start_break(candidate_fx: Optional[Fractal] = None) -> None:
         nonlocal start_break_pending, start_break_fx
         start_break_pending = True
+        if break_details is not None:
+            break_details["start_break_pending"] = True
         if (
             candidate_fx is not None
             and start_break_fx is None
@@ -1488,6 +1495,8 @@ def _extend_until_reversal(
     # 即撤销该候选起点；即使突破 K 线所属分型已被窗口冲突排除成笔端点资格。
     # R38-A：笔形成前（任一端点尚未取得端点资格）的价格突破不得倒灌撤销。
     if _has_start_break_until(best_fx.center_bar_idx):
+        if break_details is not None:
+            break_details["pre_formation_start_break"] = True
         return best_idx, False, None, True, [], None
 
     k = end_idx + 1
@@ -1497,6 +1506,8 @@ def _extend_until_reversal(
         if fx.fx_type == best_fx.fx_type:
             if start_break_pending or _has_start_break_until(fx.center_bar_idx):
                 if immediate_start_break:
+                    if break_details is not None:
+                        break_details["leading_boundary_start_break"] = True
                     return best_idx, False, None, True, [], None
                 _record_start_break()
                 k += 1
@@ -1534,8 +1545,12 @@ def _extend_until_reversal(
         ):
             if _breaks_start_extreme(fx):
                 if immediate_start_break:
+                    if break_details is not None:
+                        break_details["leading_boundary_start_break"] = True
                     return best_idx, False, None, True, [], None
                 _record_start_break(fx)
+                if break_details is not None:
+                    break_details["invalid_reverse_candidate_break"] = True
             k += 1
             continue
 
@@ -1598,8 +1613,12 @@ def _extend_until_reversal(
 
         if _breaks_start_extreme(fx):
             if immediate_start_break:
+                if break_details is not None:
+                    break_details["leading_boundary_start_break"] = True
                 return best_idx, False, None, True, [], None
             _record_start_break(fx)
+            if break_details is not None:
+                break_details["invalid_reverse_candidate_break"] = True
 
         k += 1
 
@@ -1613,6 +1632,9 @@ def _extend_until_reversal(
                 tail_end_idx, fractals[-1].center_bar_idx + 2
             )
         if _has_start_break_until(tail_end_idx):
+            if break_details is not None:
+                break_details["start_break_pending"] = True
+                break_details["trailing_start_break"] = True
             return best_idx, False, None, True, [], None
 
     return best_idx, False, None, False, [], None
@@ -1779,6 +1801,7 @@ def _identify_bis_from_start(
                     previous_start_fx = raw_by_id.get(
                         bis[-1].start_fx_id
                     )
+            break_details: dict = {}
             (
                 end_idx,
                 is_confirmed,
@@ -1794,10 +1817,14 @@ def _identify_bis_from_start(
                 pending_reverse_mode,
                 raw_fractals=raw_fractals,
                 candidate_blockers=candidate_blockers,
-                immediate_start_break=(bi_id == 0),
+                # R41-A-5：移除按 center_bar_idx < MIN_EXTREME_GAP 的首笔
+                # 立即失效；无标准K明细的合成/Bootstrap 路径保留兼容行为。
+                # 带标准K明细的常规首笔统一走 R41-A-3 挂起/重评/确认状态机。
+                immediate_start_break=(bi_id == 0 and normalized_bars is None),
                 eligibility_ts_by_id=eligibility_ts_by_id,
                 observe_start_break_without_bars=strict_frozen_anchor,
                 previous_start_fx=previous_start_fx,
+                break_details=break_details,
             )
             if restorable:
                 existing_ids = {fx.fx_id for fx in candidate_fractals}
@@ -1873,6 +1900,20 @@ def _identify_bis_from_start(
             # 已有已确认前缀时，离线连续模式允许在未冻结重评范围内用突破极值
             # 重建上一笔，严格冻结模式则保留已确认前缀并挂起尾段。
             if bi_id == 0:
+                first_pen_pending = bool(
+                    break_details.get("start_break_pending")
+                    and not break_details.get("pre_formation_start_break")
+                    and not break_details.get(
+                        "invalid_reverse_candidate_break"
+                    )
+                    and not break_details.get(
+                        "leading_boundary_start_break"
+                    )
+                )
+                if first_pen_pending:
+                    # R41-A-3：已合法成立的首笔遭起点突破后挂起，隐藏对外
+                    # 输出并保留原起点，后续前缀可重新评估；不得提前推进。
+                    break
                 i += 1
                 continue
             if recovery_snapshot is not None:
