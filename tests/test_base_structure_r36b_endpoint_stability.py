@@ -6,7 +6,12 @@ from datetime import datetime
 
 import pytest
 
-from chanlun.bi import identify_bis
+from chanlun.bi import (
+    _bars_break_start_extreme_since,
+    _extend_until_reversal,
+    _reverse_candidate_start_broken,
+    identify_bis,
+)
 from chanlun.fractal import filter_consecutive_fractals, identify_fractals
 from chanlun.models import FractalType
 from chanlun.normalize import normalize_bars
@@ -190,3 +195,154 @@ class TestR36BEndpointStability:
             assert pair not in final_pairs
         for prev, curr in zip(final_bis, final_bis[1:]):
             assert prev.end_fx_id == curr.start_fx_id
+
+    def test_00175_f134_same_timestamp_confirms_b35_before_b36_hangs(self):
+        def snapshot(cutoff: datetime):
+            bars = [
+                item
+                for item in _load_00175_raw_bars()
+                if item.ts <= cutoff
+            ]
+            normalized = normalize_bars(bars)
+            raw = identify_fractals(normalized)
+            filtered = filter_consecutive_fractals(raw)
+            bis = identify_bis(
+                filtered,
+                normalized,
+                pending_reverse_mode="effective_only",
+                bootstrap_mode="offline",
+                strict_frozen_anchor=False,
+            )
+            return normalized, raw, filtered, bis
+
+        cutoff_0940 = datetime(2026, 11, 30, 9, 40)
+        normalized, raw, filtered, bis_0940 = snapshot(cutoff_0940)
+        raw_by_id = {item.fx_id: item for item in raw}
+        index_by_id = {item.fx_id: idx for idx, item in enumerate(filtered)}
+
+        f131 = raw_by_id[131]
+        f134 = raw_by_id[134]
+        n276 = normalized[276]
+        assert f134.center_bar_idx == 275
+        assert n276.idx == f134.center_bar_idx + 1
+        assert n276.ts_start == cutoff_0940
+        assert n276.low == 13.16
+        assert n276.low < f131.low == 13.33
+
+        # F134 左邻/自身区间内尚未突破 F131，但 F134 右邻 N276 在同秒突破。
+        assert _bars_break_start_extreme_since(
+            f131, 275, normalized, None
+        ) is False
+        assert _bars_break_start_extreme_since(
+            f131, 276, normalized, None
+        ) is True
+
+        i131 = index_by_id[131]
+        i134 = index_by_id[134]
+        assert _reverse_candidate_start_broken(
+            f131,
+            filtered,
+            i131,
+            i134,
+            normalized,
+            eligibility_ts_by_id={},
+            raw_fractals=getattr(filtered, "raw_fractals", None),
+        ) is False
+
+        # 同一 09:40 前缀内：B35 先由 F131->F134 合法确认；
+        # 随后 B36(F131->F134) 被同根右邻 N276 的起点突破挂起。
+        b35_result = _extend_until_reversal(
+            filtered,
+            i131,
+            raw_by_id[128],
+            normalized,
+            "effective_only",
+            raw_fractals=getattr(filtered, "raw_fractals", None),
+            candidate_blockers=getattr(filtered, "blockers", None),
+            eligibility_ts_by_id={},
+        )
+        assert filtered[b35_result[0]].fx_id == 131
+        assert b35_result[1] is True
+        assert filtered[b35_result[2]].fx_id == 134
+        assert b35_result[3] is False
+
+        b36_result = _extend_until_reversal(
+            filtered,
+            i134,
+            f131,
+            normalized,
+            "effective_only",
+            raw_fractals=getattr(filtered, "raw_fractals", None),
+            candidate_blockers=getattr(filtered, "blockers", None),
+            eligibility_ts_by_id={},
+        )
+        assert filtered[b36_result[0]].fx_id == 134
+        assert b36_result[1] is False
+        assert b36_result[2] is None
+        assert b36_result[3] is True
+
+        pairs_0940 = {
+            (item.start_fx_id, item.end_fx_id): item
+            for item in bis_0940
+        }
+        assert pairs_0940[(128, 131)].is_confirmed
+        assert pairs_0940[(128, 131)].confirmed_ts == cutoff_0940
+        assert (131, 134) not in pairs_0940
+
+        # 10:00 与 11:05 仍未形成 B36；11:10 F141 出现后 B36 才确认。
+        for cutoff in (
+            datetime(2026, 11, 30, 10, 0),
+            datetime(2026, 11, 30, 11, 5),
+        ):
+            norm_cut, raw_cut, filtered_cut, bis_cut = snapshot(cutoff)
+            raw_cut_by_id = {item.fx_id: item for item in raw_cut}
+            idx_by_id = {
+                item.fx_id: idx for idx, item in enumerate(filtered_cut)
+            }
+            res = _extend_until_reversal(
+                filtered_cut,
+                idx_by_id[134],
+                raw_cut_by_id[131],
+                norm_cut,
+                "effective_only",
+                raw_fractals=getattr(filtered_cut, "raw_fractals", None),
+                candidate_blockers=getattr(filtered_cut, "blockers", None),
+                eligibility_ts_by_id={},
+            )
+            assert res[1] is False
+            assert res[3] is True
+            assert not any(
+                (item.start_fx_id, item.end_fx_id) == (131, 134)
+                for item in bis_cut
+            )
+
+        cutoff_1110 = datetime(2026, 11, 30, 11, 10)
+        norm_1110, raw_1110, filtered_1110, bis_1110 = snapshot(
+            cutoff_1110
+        )
+        raw_1110_by_id = {item.fx_id: item for item in raw_1110}
+        idx_1110 = {
+            item.fx_id: idx for idx, item in enumerate(filtered_1110)
+        }
+        res_1110 = _extend_until_reversal(
+            filtered_1110,
+            idx_1110[134],
+            raw_1110_by_id[131],
+            norm_1110,
+            "effective_only",
+            raw_fractals=getattr(filtered_1110, "raw_fractals", None),
+            candidate_blockers=getattr(filtered_1110, "blockers", None),
+            eligibility_ts_by_id={},
+        )
+        assert res_1110[1] is True
+        assert filtered_1110[res_1110[2]].fx_id == 141
+        assert res_1110[3] is False
+
+        pairs_1110 = {
+            (item.start_fx_id, item.end_fx_id): item
+            for item in bis_1110
+        }
+        assert pairs_1110[(128, 131)].is_confirmed
+        assert pairs_1110[(128, 131)].confirmed_ts == cutoff_0940
+        assert pairs_1110[(131, 134)].is_confirmed
+        assert pairs_1110[(131, 134)].confirmed_ts == cutoff_1110

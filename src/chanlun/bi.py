@@ -1342,14 +1342,6 @@ def _identify_bis_from_start(
                 if eligible_ts is not None and eligible_ts > confirmed_ts:
                     confirmed_ts = eligible_ts
 
-        if (
-            bi_id == 0
-            and not is_confirmed
-            and end_idx < len(candidate_fractals) - 1
-        ):
-            i += 1
-            continue
-
         if recovery_snapshot is not None and not is_confirmed:
             # R36：离线重建若尚不能确认，不得用未确认替代笔抹去已有已确认前缀。
             bis[:], bi_id = recovery_snapshot

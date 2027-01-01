@@ -129,14 +129,18 @@ class TestR38LocalCandidateReevaluation:
         assert filtered.blockers[4] == 6
         assert filtered.blockers[2] == 4
 
-        # 无 provenance 等价于 R37 行为：C 被拒且缺少替代端点，无法确认首笔。
+        # 无 provenance 等价于 R37 行为：C 被拒且缺少替代端点，无法确认首笔；
+        # R39：已合法 FORM 的首笔 0->1 不得因后续无效反向候选而消失。
         r37_result = identify_bis(
             list(filtered),
             normalized,
             pending_reverse_mode="effective_only",
             bootstrap_mode="realtime",
         )
-        assert r37_result == []
+        assert [
+            (bi.start_fx_id, bi.end_fx_id, bi.is_confirmed)
+            for bi in r37_result
+        ] == [(0, 1, False)]
 
         result = identify_bis(
             filtered,
