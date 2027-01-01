@@ -359,6 +359,27 @@ def _endpoint_effective_ts(
     return ts
 
 
+def _pen_formed_ts(
+    start_fx: Fractal,
+    end_fx: Fractal,
+    normalized_bars: Optional[List[NormalizedBar]],
+    eligibility_ts_by_id: Optional[dict[int, datetime]] = None,
+) -> datetime:
+    """R38-B：笔首次满足完整结构有效条件的事件时间。
+
+    起点与终点均需达到各自首次端点有效时间（自然 detected 或 R38 恢复资格）；
+    两端点结构有效条件全部成立的最早事件取二者较晚者。该时间不包含反向确认，
+    也不代表首次对外输出时间。
+    """
+    start_effective = _endpoint_effective_ts(
+        start_fx, normalized_bars, eligibility_ts_by_id
+    )
+    end_effective = _endpoint_effective_ts(
+        end_fx, normalized_bars, eligibility_ts_by_id
+    )
+    return max(start_effective, end_effective)
+
+
 def _bars_break_start_extreme_since(
     start_fx: Fractal,
     end_center_idx: int,
@@ -1325,6 +1346,12 @@ def _identify_bis_from_start(
             break
         end_fx = candidate_fractals[end_idx]
         detected_ts = _fractal_confirmed_ts(end_fx, normalized_bars)
+        formed_ts = _pen_formed_ts(
+            start_fx,
+            end_fx,
+            normalized_bars,
+            eligibility_ts_by_id,
+        )
         # R28：确认时间统一使用完整因果时间，不早于本笔可识别时间与确认依据
         # （反向分型）的可观测时间。
         confirmed_ts = None
@@ -1349,6 +1376,11 @@ def _identify_bis_from_start(
             forced_recovery_fx_id = None
             break
 
+        if recovery_snapshot is not None and confirmed_ts is not None:
+            # R38-B-1：R36 前笔端点重建事务仅在确认提交时才成为合法 FORM；
+            # 未提交前的强制探测即使端点结构有效也已被事务回滚，不得提前记 formed_ts。
+            formed_ts = confirmed_ts
+
         direction = BiDirection.UP if start_fx.fx_type == FractalType.BOTTOM else BiDirection.DOWN
 
         bi = Bi(
@@ -1363,6 +1395,7 @@ def _identify_bis_from_start(
             norm_bar_range=(start_fx.center_bar_idx, end_fx.center_bar_idx),
             is_confirmed=is_confirmed,
             detected_ts=detected_ts,
+            formed_ts=formed_ts,
             confirmed_ts=confirmed_ts,
         )
 

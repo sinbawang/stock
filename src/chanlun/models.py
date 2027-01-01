@@ -143,10 +143,16 @@ class Bi:
     confirmed_ts: Optional[datetime] = None
     # 笔尾分型最早可识别时间（右邻确认 K 线 ts_start）；不早于 `end_ts`，不因后续包含合并漂移。
     detected_ts: Optional[datetime] = None
+    # 当前笔首次满足完整结构有效条件的时间（含端点资格/R38恢复证据；不依赖反向确认）。
+    formed_ts: Optional[datetime] = None
+    # 首次出现在对外输出笔链的时间（发布/历史回放审计层填充；不得等同于 formed_ts）。
+    first_output_ts: Optional[datetime] = None
 
     def __post_init__(self):
         if self.detected_ts is None:
             self.detected_ts = self.end_ts
+        if self.formed_ts is None:
+            self.formed_ts = self.detected_ts
 
     @property
     def extreme_ts(self) -> datetime:

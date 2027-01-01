@@ -314,6 +314,8 @@ elif new_low == old_low:
 | --- | --- | --- |
 | `extreme_ts` | 极值实际发生/来源时间 | 分型为 `Fractal.extreme_ts`（即 `Fractal.ts`；顶分型取中心标准 K 线的 `ts_high`，底分型取 `ts_low`）；笔为 `Bi.extreme_ts`（即笔尾 `end_ts`） |
 | `detected_ts` | 结构首次可被确定性识别的时间 | 分型为 `Fractal.detected_ts` = 中心标准 K 线右邻确认 K 线的 `ts_start`（首个来源原始 K 线完成时间，R21）；笔为 `Bi.detected_ts` = 笔尾分型的 `detected_ts` |
+| `formed_ts` | 当前笔首次满足完整结构有效条件的时间 | `Bi.formed_ts` 取真实结构成立事件：起终点结构条件成立且两端点均达到各自首次端点有效时间（自然 detected 或 R38 恢复候选的 `endpoint_eligible_ts`）的事件时刻；包含必要端点资格及恢复证据，但不要求反向确认；R36 前笔端点重建/替代事务若因未能确认或起点突破失败而回滚，探测阶段的端点资格满足不构成合法 FORM，`formed_ts` 取事务真实提交事件；不得用最终几何倒推，也不得简单等同于 `detected_ts` 或 `confirmed_ts` |
+| `first_output_ts` | 当前笔首次出现在对外输出笔链的时间 | 由发布/历史前缀回放审计层记录；不得直接等同于内部 `formed_ts`。若笔在首次成立后曾失效挂起、后续重新成立并输出，`formed_ts` 保留首次合法成立事件，`first_output_ts` 记录首次对外出现时间；生产全量重算不得为此逐根全量重算 |
 | `confirmed_ts` | 笔首次满足全部确认条件的可观测时间 | 笔为 `Bi.confirmed_ts` = `max(Bi.detected_ts, reverse_fractal.detected_ts, confirmation_evidence_available_ts)`；无其他延迟条件时可简化为 `max(Bi.detected_ts, reverse_fractal.detected_ts)`；涉及 R38 恢复候选时 `confirmation_evidence_available_ts` 还必须包含相关端点/确认证据候选首次取得端点资格的时间（R38-A）；未确认时为 `None`；已确认后不得因后续普通包含合并改变（R21 / R28） |
 
 > 关键区分（R21）：右邻标准 K 线的 `ts_end` 是“当前右邻标准 K 线最后来源时间”，会随后续包含合并增长；`detected_ts` / `confirmed_ts` 是“首次可观测时间”，取右邻标准 K 线的 `ts_start`，不随普通包含合并漂移。本项目选择按时间顺序处理已完成原始 K 线时即可识别的口径，不额外等待右邻标准 K 线完全冻结。
@@ -321,8 +323,10 @@ elif new_low == old_low:
 约束：
 
 - 单个分型：`Fractal.extreme_ts <= Fractal.detected_ts`。
-- 已确认笔：`Bi.extreme_ts <= Bi.detected_ts <= Bi.confirmed_ts`，即 `end_ts <= detected_ts <= confirmed_ts`。
-- 未确认笔：`Bi.confirmed_ts = None`。
+- 已确认笔：`Bi.extreme_ts <= Bi.detected_ts <= Bi.formed_ts <= Bi.confirmed_ts`，即 `end_ts <= detected_ts <= formed_ts <= confirmed_ts`。
+- 未确认笔：`Bi.extreme_ts <= Bi.detected_ts <= Bi.formed_ts`，且 `Bi.confirmed_ts = None`。
+- **R38-B 输出时间分离**：审计层 `first_output_ts >= formed_ts`；`formed_ts` 记录首次合法成立事件，即使该笔随即因起点突破挂起（例如 F131->F134 在 09:40 成立、11:10 才首次输出并确认），也不得丢失首次成立证据，不得把首次输出时间回填为成立时间。
+- **R38-B-1 事务提交事件**：R36 重建/替代事务处于 `recovery_snapshot` 探测态且最终未获确认时，该次强制探测会被回滚，不产生合法 FORM；提交后的 `formed_ts` 取真实确认提交时间（例如 B34 为 15:40、B113 为 10:30），但不得将正常非事务笔的 `formed_ts` 统一推迟到 `first_output_ts` 或 `confirmed_ts`。
 - 已确认笔的 `confirmed_ts` 不得因后续普通包含合并而改变（R21 / INV12）。
 - 确认时间统一使用完整因果时间：`confirmed_ts >= reverse_fractal.detected_ts`，不得在笔层直接取右邻 K 线 `ts_start` 而忽略确认分型的 `unknown_resolved_ts` 等延迟证据；不得在笔层重新计算分型识别时间（R28）。
 - **R38-A 恢复候选时间因果**：候选分型保留原始 `extreme_ts` 与 `detected_ts`，但恢复事件不得自动把历史 `detected_ts` 当作其重新获得端点资格的时间；依赖恢复候选作为笔端点或反向确认证据的笔，`confirmed_ts` 不得早于该必要恢复证据首次可用的时间。若该候选在更早的历史前缀中曾合法进入过滤结果，则保留该更早合法确认时间，不得机械推迟到最终恢复时刻。
