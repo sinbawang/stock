@@ -278,13 +278,6 @@ class TestR36A1Regression:
         assert fractals[third[0]].fx_id == 5
         assert third[1] is False
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "R36-A-1 反例：孤立延迟反向候选在资格生效前已被更低价格突破，"
-            "但当前 _reverse_candidate_start_broken 仍返回 False 并确认前笔"
-        ),
-    )
     @pytest.mark.parametrize("mirror", [False, True], ids=["down", "up_mirror"])
     def test_isolated_reverse_candidate_cannot_ignore_pre_qualification_break(
         self, mirror: bool
