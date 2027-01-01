@@ -64,6 +64,9 @@ class NormalizedBar:
     # 同价极值按 R16 最新来源口径取索引最大的来源；合成/手工对象可为 None。
     high_src_idx: Optional[int] = None
     low_src_idx: Optional[int] = None
+    # R40-A-1：合并前的原始 K 线序列，用于还原首次实际突破时的标准K快照，
+    # 不改变高/低极值仍按最新来源（R16）更新的规则。
+    source_bars: List["Bar"] = field(default_factory=list)
 
     def __post_init__(self):
         if self.high < self.low:
@@ -170,6 +173,68 @@ class Bi:
 
 
 @dataclass
+class FrozenBreakSnapshot:
+    """R40-A：严格冻结边界首次价格突破快照（写入后不再改写）。"""
+
+    direction: str  # "above"（顶分型起点被向上突破）或 "below"
+    threshold_price: float
+    break_price: float
+    observed_ts: datetime
+    normalized_bar_idx: int
+    normalized_bar_high: float
+    normalized_bar_low: float
+    normalized_bar_ts_start: datetime
+    normalized_bar_ts_end: datetime
+    normalized_bar_ts_high: Optional[datetime] = None
+    normalized_bar_ts_low: Optional[datetime] = None
+    normalized_bar_direction: Optional[str] = None
+    normalized_bar_src_indices: List[int] = field(default_factory=list)
+    raw_source_idx: Optional[int] = None
+    raw_source_ts: Optional[datetime] = None
+    raw_source_price: Optional[float] = None
+
+
+@dataclass
+class FrozenBreakExtremeCandidate:
+    """R40-A：与首次突破对应的候选极值分型及其资格事件。"""
+
+    fx_id: Optional[int] = None
+    fx_type: Optional[str] = None
+    price: Optional[float] = None
+    extreme_ts: Optional[datetime] = None
+    center_bar_idx: Optional[int] = None
+    detected_ts: Optional[datetime] = None
+    natural_endpoint_eligible_ts: Optional[datetime] = None
+    restored_endpoint_eligible_ts: Optional[datetime] = None
+    endpoint_eligible_ts: Optional[datetime] = None
+    endpoint_eligibility_source: Optional[str] = None
+    applied_to_structure: bool = False
+
+
+@dataclass
+class FrozenBoundaryEvent:
+    """R40-A：strict_frozen_anchor 冻结边界与挂起事件记录。"""
+
+    frozen_bi_id: int
+    frozen_start_fx_id: int
+    frozen_end_fx_id: int
+    frozen_confirmed_ts: Optional[datetime]
+    frozen_confirmation_evidence_fx_id: Optional[int]
+    suspended_start_fx_id: int
+    suspended_end_fx_id: Optional[int]
+    suspended_stage: str
+    suspended_reason: str
+    # R40-A-1：结构挂起/冻结事件时间；与 first_break.observed_ts（价格首次越界时间）独立。
+    boundary_event_ts: Optional[datetime] = None
+    first_break: Optional[FrozenBreakSnapshot] = None
+    break_extreme: Optional[FrozenBreakExtremeCandidate] = None
+    break_extreme_history: List[FrozenBreakExtremeCandidate] = field(
+        default_factory=list
+    )
+    strict_frozen_anchor: bool = True
+
+
+@dataclass
 class BiStructure:
     """独立笔结构段（R27）：用于分隔历史已发布结构与重启后的当前活跃结构。"""
     structure_id: int
@@ -177,6 +242,9 @@ class BiStructure:
     is_active: bool = True
     restart_reason: Optional[str] = None
     restart_detected_ts: Optional[datetime] = None
+    frozen_boundary_events: List[FrozenBoundaryEvent] = field(
+        default_factory=list
+    )
 
 
 @dataclass

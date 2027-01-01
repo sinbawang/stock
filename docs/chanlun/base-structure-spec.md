@@ -999,6 +999,29 @@ D → E → F → G → H → I       （当前活跃，is_active=True）
 
 **重启发布时间约束（R28）**：当结构依赖重启时，历史几何终点可能早已出现，但系统直到后续证据充分（§6.13.1 方案 B）才知道需要重启；首次实时发布时间必须满足 `first_realtime_publish_ts >= restart_detected_ts`，不得早于重启边界首次可确认时间。
 
+### 8.6 冻结边界与突破事件上下文记录（R40-A）
+
+`strict_frozen_anchor=True` 挂起尾段时，除保留既有笔序列外，必须记录 `FrozenBoundaryEvent` 供后续结构重启使用；该记录只做审计与事件上下文补充，不改变笔划分、确认状态、确认时间或确认证据。
+
+| 记录项 | 字段（或等价信息） | 约束 |
+| --- | --- | --- |
+| 最后一根冻结笔 | `frozen_bi_id` / `frozen_start_fx_id` / `frozen_end_fx_id` / `frozen_confirmed_ts` / `frozen_confirmation_evidence_fx_id` | 必须是已确认的冻结前缀最后一笔；不得引用后续重写端点 |
+| 失效的未确认笔 | `suspended_start_fx_id` / `suspended_end_fx_id` / `suspended_stage` / `suspended_reason` | 记录被挂起的候选笔起点/终点及严格冻结阻止重建的原因 |
+| 首次价格突破 | `first_break`：`threshold_price`、`break_price`、`observed_ts`、标准K（索引/高低/起止时间/ts_high/ts_low/方向/来源索引）及原始K来源（索引/时间/价格） | R40-A-1：按合并前原始K来源逐根还原首次实际越界时的标准K状态；快照写入后不得被后续包含合并、同价极值最新来源更新或更强极值改写；未取得来源时才退化使用当前标准K字段 |
+| 结构挂起时间 | `boundary_event_ts` | 与价格首次越界 `first_break.observed_ts` 独立；表示冻结笔已确认且结构挂起事件可成立的时刻，不得把价格首次越界时间直接当作挂起时间 |
+| 突破极值候选 | `break_extreme`：分型 ID/类型/价格/极值时间、`detected_ts`、自然/恢复端点资格时间、`endpoint_eligible_ts`、`endpoint_eligibility_source`、`applied_to_structure` | 价格突破、分型识别、端点资格生效三类事件必须分别记录；未取得字段保持 `None` |
+| 候选更新轨迹 | `break_extreme_history` | 候选尚未取得端点资格时允许被后续更强同类极值更新；取得资格后更晚识别的更强极值不得回写该边界候选 |
+
+**R40-A-1 来源追溯约束**：`NormalizedBar.source_bars` 保存该标准K合并前的原始K序列，仅用于还原首次突破当时的标准K快照；normalize 的高/低极值及 `ts_high`/`ts_low`/`high_src_idx`/`low_src_idx` 仍按 R16 同价取最新规则计算，不因来源追溯改变。真实回归要求 00175 的 B8 首次突破固定为 `2026-11-19 15:05 / 13.55 / raw_idx=146`，B13 固定为 `2026-11-20 14:45 / 13.19 / raw_idx=208`，不得随后续包含合并漂移至 15:10 或 14:55。B3 价格于 `11-19 09:35` 已跌破 13.48，但结构冻结/挂起事件时间 `boundary_event_ts` 为 `09:45`，二者必须独立记录。
+
+资格来源区分：
+
+- `natural_filtered`：候选在自然历史过滤结果中取得端点资格；
+- `r38_local_restore`：候选通过 R38 局部恢复取得端点资格；
+- 严格冻结记录只记录各自重算实际观测到的资格事件，`applied_to_structure` 表示该资格是否真正用于改变当前输出笔结构；连续理论模式（`strict_frozen_anchor=False`）允许使用资格改写端点，严格冻结模式仅记录并保持冻结前缀，两者不得互相复用资格结论。
+
+事件记录通过 `BiList.frozen_boundary_events`（`identify_bis` 返回值）和 `BiStructure.frozen_boundary_events`（`identify_bi_structures` 历史结构）暴露。
+
 ## 9. 正反例与验收标准
 
 ### 9.1 正例与反例库

@@ -257,6 +257,7 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
                 ts_start=bar.ts,
                 ts_end=bar.ts,
                 src_indices=[i],
+                source_bars=[bar],
                 direction=None,
                 high_src_idx=i,
                 low_src_idx=i,
@@ -312,6 +313,9 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
                             ts_high=comp_ts_high,
                             ts_low=comp_ts_low,
                             src_indices=[source_map[j] for j in comp_local_src],
+                            source_bars=[
+                                bars[source_map[j]] for j in comp_local_src
+                            ],
                             direction=comp_direction,
                             unknown_resolved_ts=resolution_ts,
                         )
@@ -380,6 +384,7 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
                     ts_high=current_ts_high,
                     ts_low=current_ts_low,
                     src_indices=src_indices.copy(),
+                    source_bars=[bars[j] for j in src_indices],
                     direction=current_direction,
                     unknown_resolved_ts=current_unknown_resolved_ts,
                 )
@@ -418,6 +423,7 @@ def normalize_bars(bars: List[Bar]) -> List[NormalizedBar]:
             ts_high=current_ts_high,
             ts_low=current_ts_low,
             src_indices=src_indices,
+            source_bars=[bars[j] for j in src_indices],
             direction=current_direction,
             unknown_resolved_ts=current_unknown_resolved_ts,
         )

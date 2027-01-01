@@ -9,7 +9,17 @@
 from datetime import datetime
 from typing import List, Literal, Optional
 from .fractal import filter_consecutive_fractals
-from .models import Fractal, Bi, BiStructure, FractalType, BiDirection, NormalizedBar
+from .models import (
+    Fractal,
+    Bi,
+    BiStructure,
+    FrozenBreakSnapshot,
+    FrozenBreakExtremeCandidate,
+    FrozenBoundaryEvent,
+    FractalType,
+    BiDirection,
+    NormalizedBar,
+)
 
 
 # §6.4 新笔口径（2007-09-18 修订）：
@@ -27,6 +37,16 @@ BOOTSTRAP_MODE_OFFLINE = "offline"
 BOOTSTRAP_MODE_REALTIME = "realtime"
 BootstrapMode = Literal["offline", "realtime"]
 RESTART_REASON_FROZEN_ANCHOR_BREAK = "frozen_anchor_break"
+
+
+class BiList(list):
+    """笔列表；严格冻结模式下附带 R40-A 边界事件记录。"""
+
+    def __init__(self, items=(), *, frozen_boundary_events=None):
+        super().__init__(items)
+        self.frozen_boundary_events: List[FrozenBoundaryEvent] = list(
+            frozen_boundary_events or []
+        )
 
 
 def _is_more_extreme(base: Fractal, candidate: Fractal) -> bool:
@@ -974,6 +994,369 @@ def _resolve_first_confirmation_event(
     return first_ts, first_fx_id
 
 
+def _iter_normalized_source_states(bar: NormalizedBar):
+    """R40-A-1：还原合并过程中每加入一根原始 K 后的标准 K 状态。"""
+    if not bar.source_bars or len(bar.source_bars) != len(bar.src_indices):
+        return
+    direction = bar.direction
+    state_high = state_low = 0.0
+    ts_start = ts_end = ts_high = ts_low = bar.ts_start
+    high_src_idx = low_src_idx = bar.src_indices[0]
+    src_prefix: List[int] = []
+    for pos, (raw_idx, source_bar) in enumerate(
+        zip(bar.src_indices, bar.source_bars)
+    ):
+        if pos == 0:
+            state_high = source_bar.high
+            state_low = source_bar.low
+            ts_start = ts_end = ts_high = ts_low = source_bar.ts
+            high_src_idx = low_src_idx = raw_idx
+        else:
+            prev_high, prev_low = state_high, state_low
+            if direction == "up":
+                state_high = max(prev_high, source_bar.high)
+                state_low = max(prev_low, source_bar.low)
+                if source_bar.high >= prev_high:
+                    ts_high = source_bar.ts
+                    high_src_idx = raw_idx
+                if source_bar.low >= prev_low:
+                    ts_low = source_bar.ts
+                    low_src_idx = raw_idx
+            elif direction == "down":
+                state_high = min(prev_high, source_bar.high)
+                state_low = min(prev_low, source_bar.low)
+                if source_bar.high <= prev_high:
+                    ts_high = source_bar.ts
+                    high_src_idx = raw_idx
+                if source_bar.low <= prev_low:
+                    ts_low = source_bar.ts
+                    low_src_idx = raw_idx
+            else:
+                state_high = max(prev_high, source_bar.high)
+                state_low = min(prev_low, source_bar.low)
+                if source_bar.high >= prev_high:
+                    ts_high = source_bar.ts
+                    high_src_idx = raw_idx
+                if source_bar.low <= prev_low:
+                    ts_low = source_bar.ts
+                    low_src_idx = raw_idx
+            ts_end = source_bar.ts
+        src_prefix.append(raw_idx)
+        yield (
+            state_high,
+            state_low,
+            ts_start,
+            ts_end,
+            ts_high,
+            ts_low,
+            high_src_idx,
+            low_src_idx,
+            list(src_prefix),
+        )
+
+
+def _frozen_first_break_snapshot(
+    start_fx: Fractal,
+    normalized_bars: Optional[List[NormalizedBar]],
+) -> Optional[FrozenBreakSnapshot]:
+    """R40-A：记录冻结锚点端点首次实际价格突破的标准K快照。
+
+    R40-A-1：按标准化 K 的原始来源逐根还原合并过程，锁定首次实际越界时的
+    时间、价格、原始K索引及当时标准K状态；后续包含合并或同价极值来源更新
+    不得改写该快照。未取得来源时退化为当前标准K字段。
+    """
+    if (
+        not normalized_bars
+        or not _fractal_matches_normalized_bars(start_fx, normalized_bars)
+    ):
+        return None
+    is_top = start_fx.fx_type == FractalType.TOP
+    threshold = start_fx.high if is_top else start_fx.low
+    left = max(0, start_fx.center_bar_idx + 1)
+    for bar in normalized_bars[left:]:
+        source_states = list(_iter_normalized_source_states(bar))
+        if source_states:
+            for (
+                bar_high,
+                bar_low,
+                ts_start,
+                ts_end,
+                ts_high,
+                ts_low,
+                high_src_idx,
+                low_src_idx,
+                src_prefix,
+            ) in source_states:
+                if is_top and bar_high > threshold:
+                    return FrozenBreakSnapshot(
+                        direction="above",
+                        threshold_price=threshold,
+                        break_price=bar_high,
+                        observed_ts=ts_end,
+                        normalized_bar_idx=bar.idx,
+                        normalized_bar_high=bar_high,
+                        normalized_bar_low=bar_low,
+                        normalized_bar_ts_start=ts_start,
+                        normalized_bar_ts_end=ts_end,
+                        normalized_bar_ts_high=ts_high,
+                        normalized_bar_ts_low=ts_low,
+                        normalized_bar_direction=bar.direction,
+                        normalized_bar_src_indices=src_prefix,
+                        raw_source_idx=high_src_idx,
+                        raw_source_ts=ts_high,
+                        raw_source_price=bar_high,
+                    )
+                if not is_top and bar_low < threshold:
+                    return FrozenBreakSnapshot(
+                        direction="below",
+                        threshold_price=threshold,
+                        break_price=bar_low,
+                        observed_ts=ts_end,
+                        normalized_bar_idx=bar.idx,
+                        normalized_bar_high=bar_high,
+                        normalized_bar_low=bar_low,
+                        normalized_bar_ts_start=ts_start,
+                        normalized_bar_ts_end=ts_end,
+                        normalized_bar_ts_high=ts_high,
+                        normalized_bar_ts_low=ts_low,
+                        normalized_bar_direction=bar.direction,
+                        normalized_bar_src_indices=src_prefix,
+                        raw_source_idx=low_src_idx,
+                        raw_source_ts=ts_low,
+                        raw_source_price=bar_low,
+                    )
+            continue
+
+        bar_ts = bar.ts_end or bar.ts_start
+        if is_top and bar.high > threshold:
+            source_idx = bar.high_src_idx
+            if source_idx is None and bar.src_indices:
+                source_idx = max(bar.src_indices)
+            return FrozenBreakSnapshot(
+                direction="above",
+                threshold_price=threshold,
+                break_price=bar.high,
+                observed_ts=bar_ts,
+                normalized_bar_idx=bar.idx,
+                normalized_bar_high=bar.high,
+                normalized_bar_low=bar.low,
+                normalized_bar_ts_start=bar.ts_start,
+                normalized_bar_ts_end=bar.ts_end,
+                normalized_bar_ts_high=bar.ts_high or bar_ts,
+                normalized_bar_ts_low=bar.ts_low or bar_ts,
+                normalized_bar_direction=bar.direction,
+                normalized_bar_src_indices=list(bar.src_indices),
+                raw_source_idx=source_idx,
+                raw_source_ts=bar.ts_high or bar_ts,
+                raw_source_price=bar.high,
+            )
+        if not is_top and bar.low < threshold:
+            source_idx = bar.low_src_idx
+            if source_idx is None and bar.src_indices:
+                source_idx = min(bar.src_indices)
+            return FrozenBreakSnapshot(
+                direction="below",
+                threshold_price=threshold,
+                break_price=bar.low,
+                observed_ts=bar_ts,
+                normalized_bar_idx=bar.idx,
+                normalized_bar_high=bar.high,
+                normalized_bar_low=bar.low,
+                normalized_bar_ts_start=bar.ts_start,
+                normalized_bar_ts_end=bar.ts_end,
+                normalized_bar_ts_high=bar.ts_high or bar_ts,
+                normalized_bar_ts_low=bar.ts_low or bar_ts,
+                normalized_bar_direction=bar.direction,
+                normalized_bar_src_indices=list(bar.src_indices),
+                raw_source_idx=source_idx,
+                raw_source_ts=bar.ts_low or bar_ts,
+                raw_source_price=bar.low,
+            )
+    return None
+
+
+def _frozen_break_extreme_candidates(
+    start_fx: Fractal,
+    candidate_fractals: List[Fractal],
+    raw_fractals: Optional[List[Fractal]],
+    candidate_blockers: Optional[dict[int, int]],
+    raw_by_id: Optional[dict[int, Fractal]],
+    raw_order: Optional[dict[int, int]],
+    normalized_bars: Optional[List[NormalizedBar]],
+    eligibility_ts_by_id: Optional[dict[int, datetime]],
+) -> tuple[
+    Optional[FrozenBreakExtremeCandidate],
+    List[FrozenBreakExtremeCandidate],
+]:
+    """R40-A：按可观测顺序选择突破极值分型候选。
+
+    候选在取得端点资格前可由后续更强同类极值更新；一旦存在有效端点资格，
+    其后才识别的更强极值不用于回写该冻结边界候选。检测时间、价格突破时间
+    与端点资格时间分别记录；未取得的信息保持 None。
+    """
+    source = raw_fractals if raw_fractals else candidate_fractals
+    seen_ids: set[int] = set()
+    pool: list[
+        tuple[
+            Fractal,
+            tuple[Optional[datetime], int, int],
+            FrozenBreakExtremeCandidate,
+        ]
+    ] = []
+    for item in source:
+        if item.fx_id in seen_ids:
+            continue
+        seen_ids.add(item.fx_id)
+        if item.center_bar_idx <= start_fx.center_bar_idx:
+            continue
+        if item.fx_type != start_fx.fx_type:
+            continue
+        if not _is_more_extreme(start_fx, item):
+            continue
+        detected_ts = _fractal_confirmed_ts(item, normalized_bars)
+        natural_ts = None
+        if (
+            candidate_blockers is not None
+            and raw_by_id is not None
+            and raw_order is not None
+        ):
+            natural_ts = _natural_candidate_eligible_ts(
+                item,
+                candidate_blockers,
+                raw_by_id,
+                raw_order,
+                normalized_bars,
+            )
+        elif any(
+            candidate.fx_id == item.fx_id
+            for candidate in candidate_fractals
+        ):
+            natural_ts = detected_ts
+        restored_map_ts = (
+            eligibility_ts_by_id.get(item.fx_id)
+            if eligibility_ts_by_id
+            else None
+        )
+        restored_only_ts = None
+        if restored_map_ts is not None and (
+            natural_ts is None or restored_map_ts < natural_ts
+        ):
+            restored_only_ts = restored_map_ts
+        if natural_ts is not None and restored_only_ts is None:
+            endpoint_eligible_ts = natural_ts
+            eligibility_source = "natural_filtered"
+        elif restored_only_ts is not None:
+            endpoint_eligible_ts = restored_only_ts
+            eligibility_source = "r38_local_restore"
+        else:
+            endpoint_eligible_ts = None
+            eligibility_source = None
+        info = FrozenBreakExtremeCandidate(
+            fx_id=item.fx_id,
+            fx_type=item.fx_type.value,
+            price=item.price,
+            extreme_ts=item.ts,
+            center_bar_idx=item.center_bar_idx,
+            detected_ts=detected_ts,
+            natural_endpoint_eligible_ts=natural_ts,
+            restored_endpoint_eligible_ts=restored_only_ts,
+            endpoint_eligible_ts=endpoint_eligible_ts,
+            endpoint_eligibility_source=eligibility_source,
+            applied_to_structure=False,
+        )
+        sort_key = (
+            detected_ts or item.ts,
+            item.center_bar_idx,
+            item.fx_id,
+        )
+        pool.append((item, sort_key, info))
+
+    pool.sort(key=lambda entry: entry[1])
+    selected_fx: Optional[Fractal] = None
+    selected_info: Optional[FrozenBreakExtremeCandidate] = None
+    history: List[FrozenBreakExtremeCandidate] = []
+    for item, sort_key, info in pool:
+        observed_ts = sort_key[0]
+        if selected_info is not None and selected_fx is not None:
+            if (
+                selected_info.endpoint_eligible_ts is not None
+                and observed_ts is not None
+                and observed_ts > selected_info.endpoint_eligible_ts
+            ):
+                break
+            if not _is_more_extreme(selected_fx, item):
+                continue
+        selected_fx = item
+        selected_info = info
+        history.append(info)
+    return selected_info, history
+
+
+def _build_frozen_boundary_event(
+    bis: List[Bi],
+    start_fx: Fractal,
+    end_fx: Optional[Fractal],
+    normalized_bars: Optional[List[NormalizedBar]],
+    candidate_fractals: List[Fractal],
+    raw_fractals: Optional[List[Fractal]],
+    candidate_blockers: Optional[dict[int, int]],
+    raw_by_id: Optional[dict[int, Fractal]],
+    raw_order: Optional[dict[int, int]],
+    eligibility_ts_by_id: Optional[dict[int, datetime]],
+    *,
+    stage: str,
+    reason: str,
+) -> Optional[FrozenBoundaryEvent]:
+    if not bis:
+        return None
+    frozen = bis[-1]
+    first_break = _frozen_first_break_snapshot(start_fx, normalized_bars)
+    break_extreme, history = _frozen_break_extreme_candidates(
+        start_fx,
+        candidate_fractals,
+        raw_fractals,
+        candidate_blockers,
+        raw_by_id,
+        raw_order,
+        normalized_bars,
+        eligibility_ts_by_id,
+    )
+    boundary_times = [frozen.confirmed_ts]
+    if (
+        first_break is not None
+        and first_break.observed_ts is not None
+    ):
+        boundary_times.append(first_break.observed_ts)
+    for endpoint in (start_fx, end_fx):
+        if endpoint is None:
+            continue
+        detected_ts = _fractal_confirmed_ts(endpoint, normalized_bars)
+        if detected_ts is not None:
+            boundary_times.append(detected_ts)
+    boundary_event_ts = max(
+        (value for value in boundary_times if value is not None),
+        default=None,
+    )
+    return FrozenBoundaryEvent(
+        frozen_bi_id=frozen.bi_id,
+        frozen_start_fx_id=frozen.start_fx_id,
+        frozen_end_fx_id=frozen.end_fx_id,
+        frozen_confirmed_ts=frozen.confirmed_ts,
+        frozen_confirmation_evidence_fx_id=(
+            frozen.confirmation_evidence_fx_id
+        ),
+        suspended_start_fx_id=start_fx.fx_id,
+        suspended_end_fx_id=end_fx.fx_id if end_fx is not None else None,
+        suspended_stage=stage,
+        suspended_reason=reason,
+        boundary_event_ts=boundary_event_ts,
+        first_break=first_break,
+        break_extreme=break_extreme,
+        break_extreme_history=history,
+        strict_frozen_anchor=True,
+    )
+
+
 def _extend_until_reversal(
     fractals: List[Fractal],
     end_idx: int,
@@ -1322,6 +1705,7 @@ def _identify_bis_from_start(
     pending_reverse_mode: Literal["any", "effective_only"],
     start_idx: int,
     strict_frozen_anchor: bool = False,
+    frozen_boundary_sink: Optional[List[FrozenBoundaryEvent]] = None,
 ) -> List[Bi]:
     """从指定分型索引开始识别笔。"""
     if start_idx >= len(fractals) - 1:
@@ -1460,6 +1844,25 @@ def _identify_bis_from_start(
             if start_superseded and bi_id > 0:
                 # R12 / R14：已有冻结前缀时，冻结终点不得被更强同类型起点替换；
                 # 尾段挂起，禁止跳过分型输出断链笔。
+                if strict_frozen_anchor and frozen_boundary_sink is not None:
+                    event = _build_frozen_boundary_event(
+                        bis,
+                        start_fx,
+                        None,
+                        normalized_bars,
+                        candidate_fractals,
+                        raw_fractals,
+                        candidate_blockers,
+                        raw_by_id,
+                        raw_order,
+                        eligibility_ts_by_id,
+                        stage="start_superseded",
+                        reason=(
+                            "start_superseded_blocked_by_strict_frozen_anchor"
+                        ),
+                    )
+                    if event is not None:
+                        frozen_boundary_sink.append(event)
                 break
             i += 1
             continue
@@ -1494,6 +1897,30 @@ def _identify_bis_from_start(
                     forced_recovery_fx_id = candidate_fractals[break_idx].fx_id
                     forced_end_idx = break_idx
                     continue
+            if strict_frozen_anchor and frozen_boundary_sink is not None:
+                suspended_end_fx = (
+                    candidate_fractals[end_idx]
+                    if 0 <= end_idx < len(candidate_fractals)
+                    else None
+                )
+                event = _build_frozen_boundary_event(
+                    bis,
+                    start_fx,
+                    suspended_end_fx,
+                    normalized_bars,
+                    candidate_fractals,
+                    raw_fractals,
+                    candidate_blockers,
+                    raw_by_id,
+                    raw_order,
+                    eligibility_ts_by_id,
+                    stage="invalid_start",
+                    reason=(
+                        "strict_frozen_anchor_blocks_previous_pen_rebuild"
+                    ),
+                )
+                if event is not None:
+                    frozen_boundary_sink.append(event)
             break
         end_fx = candidate_fractals[end_idx]
         detected_ts = _fractal_confirmed_ts(end_fx, normalized_bars)
@@ -1596,16 +2023,19 @@ def _identify_bis_core(
     bootstrap_initial_start: bool = True,
     bootstrap_mode: BootstrapMode = BOOTSTRAP_MODE_OFFLINE,
     strict_frozen_anchor: bool = False,
+    frozen_boundary_sink: Optional[List[FrozenBoundaryEvent]] = None,
 ) -> List[Bi]:
     if len(fractals) < 2:
         return []
 
+    best_sink: List[FrozenBoundaryEvent] = []
     best_bis = _identify_bis_from_start(
         fractals,
         normalized_bars,
         pending_reverse_mode,
         start_idx=0,
         strict_frozen_anchor=strict_frozen_anchor,
+        frozen_boundary_sink=best_sink,
     )
 
     if (
@@ -1613,17 +2043,21 @@ def _identify_bis_core(
         or bootstrap_mode == BOOTSTRAP_MODE_REALTIME
         or len(fractals) <= 3
     ):
+        if frozen_boundary_sink is not None:
+            frozen_boundary_sink.extend(best_sink)
         return best_bis
 
     best_start_idx = 0
     scan_end = min(len(fractals) - 1, MAX_INITIAL_START_SCAN)
     for candidate_start_idx in range(1, scan_end):
+        candidate_sink: List[FrozenBoundaryEvent] = []
         candidate_bis = _identify_bis_from_start(
             fractals,
             normalized_bars,
             pending_reverse_mode,
             start_idx=candidate_start_idx,
             strict_frozen_anchor=strict_frozen_anchor,
+            frozen_boundary_sink=candidate_sink,
         )
         if _is_better_initial_bis(
             best_bis,
@@ -1632,8 +2066,11 @@ def _identify_bis_core(
             candidate_start_idx,
         ):
             best_bis = candidate_bis
+            best_sink = candidate_sink
             best_start_idx = candidate_start_idx
 
+    if frozen_boundary_sink is not None:
+        frozen_boundary_sink.extend(best_sink)
     return best_bis
 
 
@@ -1642,6 +2079,7 @@ def _tail_mixed_bis(
     normalized_bars: Optional[List[NormalizedBar]],
     bootstrap_mode: BootstrapMode = BOOTSTRAP_MODE_OFFLINE,
     strict_frozen_anchor: bool = False,
+    frozen_boundary_sink: Optional[List[FrozenBoundaryEvent]] = None,
 ) -> List[Bi]:
     base_bis = _identify_bis_core(
         fractals,
@@ -1649,6 +2087,7 @@ def _tail_mixed_bis(
         PENDING_REVERSE_MODE_ANY,
         bootstrap_mode=bootstrap_mode,
         strict_frozen_anchor=strict_frozen_anchor,
+        frozen_boundary_sink=frozen_boundary_sink,
     )
     if not base_bis or base_bis[-1].is_confirmed:
         return base_bis
@@ -1668,6 +2107,7 @@ def _tail_mixed_bis(
         bootstrap_initial_start=False,
         bootstrap_mode=bootstrap_mode,
         strict_frozen_anchor=strict_frozen_anchor,
+        frozen_boundary_sink=frozen_boundary_sink,
     )
     if not suffix_bis:
         return base_bis
@@ -1718,21 +2158,26 @@ def identify_bis(
     if bootstrap_mode not in {BOOTSTRAP_MODE_OFFLINE, BOOTSTRAP_MODE_REALTIME}:
         raise ValueError(f"Unsupported bootstrap_mode: {bootstrap_mode}")
 
+    boundary_events: List[FrozenBoundaryEvent] = []
     if pending_reverse_mode == PENDING_REVERSE_MODE_TAIL_MIXED:
-        return _tail_mixed_bis(
+        result = _tail_mixed_bis(
             fractals,
             normalized_bars,
             bootstrap_mode=bootstrap_mode,
             strict_frozen_anchor=strict_frozen_anchor,
+            frozen_boundary_sink=boundary_events,
         )
+        return BiList(result, frozen_boundary_events=boundary_events)
 
-    return _identify_bis_core(
+    result = _identify_bis_core(
         fractals,
         normalized_bars,
         pending_reverse_mode,
         bootstrap_mode=bootstrap_mode,
         strict_frozen_anchor=strict_frozen_anchor,
+        frozen_boundary_sink=boundary_events,
     )
+    return BiList(result, frozen_boundary_events=boundary_events)
 
 
 def identify_bi_structures(
@@ -1762,10 +2207,23 @@ def identify_bi_structures(
         strict_frozen_anchor=True,
     )
 
+    realtime_events = list(
+        getattr(realtime_bis, "frozen_boundary_events", [])
+    )
+    offline_events = list(
+        getattr(offline_bis, "frozen_boundary_events", [])
+    )
     if not realtime_bis:
         if not offline_bis:
             return []
-        return [BiStructure(structure_id=0, bis=offline_bis, is_active=True)]
+        return [
+            BiStructure(
+                structure_id=0,
+                bis=offline_bis,
+                is_active=True,
+                frozen_boundary_events=offline_events,
+            )
+        ]
 
     restarted = (
         bool(offline_bis)
@@ -1773,15 +2231,28 @@ def identify_bi_structures(
         and offline_bis[0].is_confirmed
     )
     if not restarted:
-        return [BiStructure(structure_id=0, bis=realtime_bis, is_active=True)]
+        return [
+            BiStructure(
+                structure_id=0,
+                bis=realtime_bis,
+                is_active=True,
+                frozen_boundary_events=realtime_events,
+            )
+        ]
 
     return [
-        BiStructure(structure_id=0, bis=realtime_bis, is_active=False),
+        BiStructure(
+            structure_id=0,
+            bis=realtime_bis,
+            is_active=False,
+            frozen_boundary_events=realtime_events,
+        ),
         BiStructure(
             structure_id=1,
             bis=offline_bis,
             is_active=True,
             restart_reason=RESTART_REASON_FROZEN_ANCHOR_BREAK,
             restart_detected_ts=offline_bis[0].confirmed_ts,
+            frozen_boundary_events=offline_events,
         ),
     ]
