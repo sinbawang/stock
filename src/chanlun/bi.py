@@ -346,24 +346,172 @@ def _bars_break_start_extreme(
     return False
 
 
+def _endpoint_effective_ts(
+    fx: Fractal,
+    normalized_bars: Optional[List[NormalizedBar]],
+    eligibility_ts_by_id: Optional[dict[int, datetime]] = None,
+) -> datetime:
+    ts = _fractal_confirmed_ts(fx, normalized_bars)
+    if eligibility_ts_by_id:
+        eligible_ts = eligibility_ts_by_id.get(fx.fx_id)
+        if eligible_ts is not None and eligible_ts > ts:
+            ts = eligible_ts
+    return ts
+
+
+def _bars_break_start_extreme_since(
+    start_fx: Fractal,
+    end_center_idx: int,
+    normalized_bars: Optional[List[NormalizedBar]],
+    not_before_ts: Optional[datetime],
+) -> bool:
+    if not_before_ts is None:
+        return _bars_break_start_extreme(
+            start_fx, end_center_idx, normalized_bars
+        )
+    if (
+        not normalized_bars
+        or end_center_idx <= start_fx.center_bar_idx
+        or not _fractal_matches_normalized_bars(start_fx, normalized_bars)
+    ):
+        return False
+
+    left = max(0, start_fx.center_bar_idx + 1)
+    right = min(len(normalized_bars), end_center_idx + 1)
+    for bar in normalized_bars[left:right]:
+        bar_ts = bar.ts_end or bar.ts_start
+        if bar_ts is not None and bar_ts < not_before_ts:
+            continue
+        if start_fx.fx_type == FractalType.BOTTOM:
+            if bar.low < start_fx.low:
+                return True
+        else:
+            if bar.high > start_fx.high:
+                return True
+    return False
+
+
 def _reverse_candidate_start_broken(
     best_fx: Fractal,
     fractals: List[Fractal],
     best_idx: int,
     reverse_idx: int,
     normalized_bars: Optional[List[NormalizedBar]],
+    eligibility_ts_by_id: Optional[dict[int, datetime]] = None,
+    raw_fractals: Optional[List[Fractal]] = None,
 ) -> bool:
-    """R37：候选反向笔 best_fx → reverse_fx 自身起点在成立前是否已失效。
+    """R37/R36-A：候选反向笔 best_fx → reverse_fx 自身起点在成立前是否已失效。
 
     优先使用全部标准 K 线检查区间内部极值；缺少可复核标准 K 线时退化为
     检查候选起点与反向端点之间的分型极值，保持合成测试兼容。
+
+    R36-A：若 reverse_fx 的端点资格生效时间晚于其原始检测时间，则几何终点
+    之后、资格生效之前已经发生的标准 K 线起点突破不能被忽略；但资格生效后
+    的价格事件不追溯否定已在先成立的反向结构。
     """
     reverse_fx = fractals[reverse_idx]
     if _bars_break_start_extreme(best_fx, reverse_fx.center_bar_idx, normalized_bars):
         return True
-    if normalized_bars and _fractal_matches_normalized_bars(best_fx, normalized_bars):
+    reverse_eligible_ts = None
+    if eligibility_ts_by_id:
+        reverse_eligible_ts = eligibility_ts_by_id.get(reverse_fx.fx_id)
+    reverse_detected_ts = _fractal_confirmed_ts(reverse_fx, normalized_bars)
+    delayed_eligibility = bool(
+        reverse_eligible_ts is not None
+        and reverse_eligible_ts > reverse_detected_ts
+    )
+    if (
+        normalized_bars
+        and _fractal_matches_normalized_bars(best_fx, normalized_bars)
+    ):
+        if delayed_eligibility:
+            if raw_fractals:
+                for candidate in raw_fractals:
+                    if candidate.center_bar_idx <= reverse_fx.center_bar_idx:
+                        continue
+                    candidate_ts = _endpoint_effective_ts(
+                        candidate,
+                        normalized_bars,
+                        eligibility_ts_by_id,
+                    )
+                    if candidate_ts >= reverse_eligible_ts:
+                        continue
+                    if best_fx.fx_type == FractalType.BOTTOM:
+                        if candidate.low < best_fx.low:
+                            return True
+                    else:
+                        if candidate.high > best_fx.high:
+                            return True
+                return False
+            best_eligible_ts = None
+            if eligibility_ts_by_id:
+                best_eligible_ts = eligibility_ts_by_id.get(best_fx.fx_id)
+            if best_eligible_ts is None:
+                best_eligible_ts = _fractal_confirmed_ts(
+                    best_fx, normalized_bars
+                )
+            stop_center: Optional[int] = None
+            previous_center = reverse_fx.center_bar_idx
+            candidates_after_reverse = sorted(
+                (
+                    candidate
+                    for candidate in fractals
+                    if candidate.center_bar_idx > reverse_fx.center_bar_idx
+                ),
+                key=lambda item: item.center_bar_idx,
+            )
+            for candidate in candidates_after_reverse:
+                candidate_ts = _endpoint_effective_ts(
+                    candidate,
+                    normalized_bars,
+                    eligibility_ts_by_id,
+                )
+                if (
+                    candidate.fx_type == best_fx.fx_type
+                    and _is_more_extreme(best_fx, candidate)
+                ):
+                    if candidate_ts < reverse_eligible_ts:
+                        return True
+                    if stop_center is None:
+                        stop_center = previous_center + 1
+                previous_center = candidate.center_bar_idx
+            for bar_idx in range(
+                reverse_fx.center_bar_idx + 1, len(normalized_bars)
+            ):
+                if stop_center is not None and bar_idx >= stop_center:
+                    break
+                bar = normalized_bars[bar_idx]
+                bar_ts = bar.ts_start or bar.ts_end
+                if bar_ts is not None and bar_ts > reverse_eligible_ts:
+                    break
+                if (
+                    bar_ts is not None
+                    and best_eligible_ts is not None
+                    and bar_ts < best_eligible_ts
+                ):
+                    continue
+                if best_fx.fx_type == FractalType.BOTTOM:
+                    if bar.low < best_fx.low:
+                        return True
+                else:
+                    if bar.high > best_fx.high:
+                        return True
         return False
-    for idx in range(best_idx + 1, reverse_idx + 1):
+    for idx in range(best_idx + 1, len(fractals)):
+        if idx > reverse_idx and delayed_eligibility:
+            candidate_fx = fractals[idx]
+            candidate_ts = _endpoint_effective_ts(
+                candidate_fx,
+                normalized_bars,
+                eligibility_ts_by_id,
+            )
+            if (
+                reverse_eligible_ts is not None
+                and candidate_ts > reverse_eligible_ts
+            ):
+                continue
+        elif idx > reverse_idx:
+            break
         candidate = fractals[idx]
         if best_fx.fx_type == FractalType.BOTTOM:
             if candidate.low < best_fx.low:
@@ -621,7 +769,10 @@ def _extend_until_reversal(
     check_start_break: bool = True,
     raw_fractals: Optional[List[Fractal]] = None,
     candidate_blockers: Optional[dict[int, int]] = None,
-) -> tuple[int, bool, int | None, bool, List[Fractal]]:
+    immediate_start_break: bool = False,
+    eligibility_ts_by_id: Optional[dict[int, datetime]] = None,
+    observe_start_break_without_bars: bool = False,
+) -> tuple[int, bool, int | None, bool, List[Fractal], Optional[Fractal]]:
     """
     从候选终点 end_idx 开始，向后寻找：
     - 同类更极值分型则替换终点（笔延伸）
@@ -633,30 +784,94 @@ def _extend_until_reversal(
     - 一旦确认条件成立即冻结当前终点，更强同类终点不得无条件替换旧终点
     - R30：反向候选到达时先校验完整结构有效反向笔；成立则立即确认，
       不得先按“反向极值突破起点”撤销当前候选
-    - §6.10：未确认笔若被反向极值突破起点极值（向上笔起点被更低底跌破 /
-      向下笔起点被更高顶突破），返回 invalid_start=True 供上层撤销候选并重评起点
-    返回: (最终终点索引, 是否已确认, 确认该笔的反向分型索引, 是否突破起点)
+    - R36：所有模式都观察未确认笔起点被突破的价格事实；突破后先记录待定，
+      继续等待是否出现合法反向确认（R30 优先），若始终没有合法反向确认，
+      再返回 invalid_start=True 并携带最早的端点资格型突破证据。
+    返回: (最终终点索引, 是否已确认, 确认该笔的反向分型索引, 是否突破起点,
+          可恢复候选, 起点突破证据分型)
 
     第三个返回值是**确认事件**发生的分型下标：调用方据此落 `Bi.confirmed_ts`，
     得到「本笔第一次可被下游结构使用」的 K 线时间（晚于笔尾 `end_ts`）。
+    `check_start_break` 仅保留调用兼容；价格突破事实在所有模式下都会观察。
     """
+    del check_start_break
     best_idx = end_idx
     best_fx = fractals[best_idx]
     pending_reverse: Optional[Fractal] = None
     pending_reverse_idx: Optional[int] = None
+    start_break_pending = False
+    start_break_fx: Optional[Fractal] = None
+
+    def _formation_ts() -> Optional[datetime]:
+        values = []
+        if eligibility_ts_by_id:
+            for endpoint in (start_fx, best_fx):
+                eligible_ts = eligibility_ts_by_id.get(endpoint.fx_id)
+                if eligible_ts is not None:
+                    values.append(eligible_ts)
+        return max(values) if values else None
+
+    def _record_start_break(candidate_fx: Optional[Fractal] = None) -> None:
+        nonlocal start_break_pending, start_break_fx
+        start_break_pending = True
+        if (
+            candidate_fx is not None
+            and start_break_fx is None
+            and candidate_fx.fx_type == start_fx.fx_type
+            and _is_more_extreme(start_fx, candidate_fx)
+        ):
+            start_break_fx = candidate_fx
+
+    def _has_start_break_until(
+        end_center_idx: int, formation_ts: Optional[datetime] = None
+    ) -> bool:
+        effective_formation = (
+            formation_ts if formation_ts is not None else _formation_ts()
+        )
+        if _bars_break_start_extreme_since(
+            start_fx, end_center_idx, normalized_bars, effective_formation
+        ):
+            return True
+        if not normalized_bars:
+            return False
+        for candidate in fractals:
+            if candidate.center_bar_idx <= start_fx.center_bar_idx:
+                continue
+            if candidate.center_bar_idx > end_center_idx:
+                continue
+            if (
+                effective_formation is not None
+                and _endpoint_effective_ts(
+                    candidate, normalized_bars, eligibility_ts_by_id
+                )
+                < effective_formation
+            ):
+                continue
+            if start_fx.fx_type == FractalType.BOTTOM:
+                if candidate.low < start_fx.low:
+                    return True
+            else:
+                if candidate.high > start_fx.high:
+                    return True
+        return False
 
     # §6.10 / R13：候选笔起点到候选终点之间任意标准 K 线突破起点极值，
     # 即撤销该候选起点；即使突破 K 线所属分型已被窗口冲突排除成笔端点资格。
-    if check_start_break and _bars_break_start_extreme(start_fx, best_fx.center_bar_idx, normalized_bars):
-        return best_idx, False, None, True, []
+    # R38-A：笔形成前（任一端点尚未取得端点资格）的价格突破不得倒灌撤销。
+    if _has_start_break_until(best_fx.center_bar_idx):
+        return best_idx, False, None, True, [], None
 
     k = end_idx + 1
     while k < len(fractals):
         fx = fractals[k]
 
         if fx.fx_type == best_fx.fx_type:
-            if check_start_break and _bars_break_start_extreme(start_fx, fx.center_bar_idx, normalized_bars):
-                return best_idx, False, None, True, []
+            if start_break_pending or _has_start_break_until(fx.center_bar_idx):
+                if immediate_start_break:
+                    return best_idx, False, None, True, [], None
+                _record_start_break()
+                k += 1
+                continue
             # §5.5：仅在后同类严格更极端时替换；相等时保留较早者（等价取舍取最早）。
             if _is_more_extreme(best_fx, fx):
                 best_idx = k
@@ -667,19 +882,21 @@ def _extend_until_reversal(
             continue
 
         def _breaks_start_extreme(candidate_fx: Fractal) -> bool:
-            if not check_start_break:
-                return False
             # §6.10 / R13：反向极值突破起点极值（仅在反向端点不能成立为有效确认时撤销）。
             # 极值观察范围为当前起点至候选之间的全部标准 K 线，而非仅端点分型。
+            # R38-A：只采纳笔形成之后才可观测的突破证据，避免未来恢复资格倒灌。
+            formation_ts = _formation_ts()
+            if normalized_bars:
+                return _has_start_break_until(
+                    candidate_fx.center_bar_idx, formation_ts
+                )
+            if not (
+                immediate_start_break or observe_start_break_without_bars
+            ):
+                return False
             if start_fx.fx_type == FractalType.BOTTOM:
-                if candidate_fx.low < start_fx.low:
-                    return True
-            else:
-                if candidate_fx.high > start_fx.high:
-                    return True
-            return _bars_break_start_extreme(
-                start_fx, candidate_fx.center_bar_idx, normalized_bars
-            )
+                return candidate_fx.low < start_fx.low
+            return candidate_fx.high > start_fx.high
 
         reverse_has_gap = _has_enough_pen_gap(best_fx, fx, normalized_bars)
         if (
@@ -687,7 +904,9 @@ def _extend_until_reversal(
             and not reverse_has_gap
         ):
             if _breaks_start_extreme(fx):
-                return best_idx, False, None, True, []
+                if immediate_start_break:
+                    return best_idx, False, None, True, [], None
+                _record_start_break(fx)
             k += 1
             continue
 
@@ -704,44 +923,64 @@ def _extend_until_reversal(
             best_idx,
             pending_reverse_idx,
             normalized_bars,
+            eligibility_ts_by_id=eligibility_ts_by_id,
+            raw_fractals=raw_fractals,
         ):
             # R38：R37 正确拒绝无效反向候选后，不能只在固定过滤序列中继续
             # 等待更极端端点；若该候选的淘汰依赖链包含此前被窗口冲突/同类
             # 比较淘汰的未冻结候选，则先回退重评这些候选。
-            restorable = _collect_restorable_candidates(
-                pending_reverse,
-                start_fx,
-                fractals,
-                raw_fractals,
-                candidate_blockers,
-            )
-            if restorable:
-                return (
-                    best_idx,
-                    False,
-                    None,
-                    False,
-                    _RestorableCandidates(
-                        restorable,
-                        start_fx=start_fx,
-                        best_fx=best_fx,
-                        rejected_fx=pending_reverse,
-                    ),
+            # R36：当前笔起点已被突破时，该候选笔已注定失效，不再为其做
+            # 跨区间候选恢复，避免把后续无关窗口提前卷入局部重评。
+            if not start_break_pending:
+                restorable = _collect_restorable_candidates(
+                    pending_reverse,
+                    start_fx,
+                    fractals,
+                    raw_fractals,
+                    candidate_blockers,
                 )
+                if restorable:
+                    return (
+                        best_idx,
+                        False,
+                        None,
+                        False,
+                        _RestorableCandidates(
+                            restorable,
+                            start_fx=start_fx,
+                            best_fx=best_fx,
+                            rejected_fx=pending_reverse,
+                        ),
+                        None,
+                    )
             pending_reverse = None
             pending_reverse_idx = None
         # R30：完整反向新笔成立时优先确认；不得先按“突破起点”撤销当前候选。
         elif pending_reverse is not None and _is_structurally_valid_pen_pair(
             best_fx, pending_reverse, normalized_bars
         ):
-            return best_idx, True, pending_reverse_idx, False, []
+            return best_idx, True, pending_reverse_idx, False, [], None
 
         if _breaks_start_extreme(fx):
-            return best_idx, False, None, True, []
+            if immediate_start_break:
+                return best_idx, False, None, True, [], None
+            _record_start_break(fx)
 
         k += 1
 
-    return best_idx, False, None, False, []
+    if start_break_pending:
+        return best_idx, False, None, True, [], start_break_fx
+
+    if not immediate_start_break and normalized_bars:
+        tail_end_idx = len(normalized_bars) - 1
+        if raw_fractals is None and fractals:
+            tail_end_idx = min(
+                tail_end_idx, fractals[-1].center_bar_idx + 2
+            )
+        if _has_start_break_until(tail_end_idx):
+            return best_idx, False, None, True, [], None
+
+    return best_idx, False, None, False, [], None
 
 
 def _score_bi_sequence(bis: List[Bi]) -> tuple[int, int]:
@@ -779,6 +1018,52 @@ def _is_better_initial_bis(
     return candidate_start_idx < current_start_idx
 
 
+def _rebuild_previous_pen_for_start_break(
+    bis: List[Bi],
+    fractals: List[Fractal],
+    start_fx: Fractal,
+    break_fx: Optional[Fractal],
+    normalized_bars: Optional[List[NormalizedBar]],
+) -> Optional[tuple[int, int]]:
+    """R36：离线连续模式下，用突破极值重建上一笔并重置当前失效笔。"""
+    if not bis or break_fx is None or normalized_bars is None:
+        return None
+    prev_bi = bis[-1]
+    if not prev_bi.is_confirmed or prev_bi.end_fx_id != start_fx.fx_id:
+        return None
+    if break_fx.fx_type != start_fx.fx_type or not _is_more_extreme(
+        start_fx, break_fx
+    ):
+        return None
+
+    prev_start_idx = next(
+        (
+            idx
+            for idx, fx in enumerate(fractals)
+            if fx.fx_id == prev_bi.start_fx_id
+        ),
+        None,
+    )
+    break_idx = next(
+        (
+            idx
+            for idx, fx in enumerate(fractals)
+            if fx.fx_id == break_fx.fx_id
+        ),
+        None,
+    )
+    if prev_start_idx is None or break_idx is None or break_idx <= prev_start_idx:
+        return None
+    prev_start_fx = fractals[prev_start_idx]
+    if not _is_structurally_valid_pen_pair(
+        prev_start_fx, break_fx, normalized_bars
+    ):
+        return None
+
+    bis.pop()
+    return prev_start_idx, break_idx
+
+
 def _identify_bis_from_start(
     fractals: List[Fractal],
     normalized_bars: Optional[List[NormalizedBar]],
@@ -811,6 +1096,9 @@ def _identify_bis_from_start(
     bis: List[Bi] = []
     bi_id = 0
     i = start_idx
+    forced_end_idx: Optional[int] = None
+    forced_recovery_fx_id: Optional[int] = None
+    recovery_snapshot: Optional[tuple[List[Bi], int]] = None
 
     while i < len(candidate_fractals) - 1:
         start_fx = candidate_fractals[i]
@@ -820,27 +1108,45 @@ def _identify_bis_from_start(
             continue
 
         while True:
-            end_idx, start_superseded = _find_first_opposite(
-                candidate_fractals,
-                i,
-                start_fx,
-                normalized_bars,
-                bootstrap_first_pen=(bi_id == 0),
-            )
+            if forced_end_idx is not None:
+                end_idx, start_superseded = forced_end_idx, False
+                forced_end_idx = None
+            elif forced_recovery_fx_id is not None:
+                end_idx = next(
+                    idx
+                    for idx, fx in enumerate(candidate_fractals)
+                    if fx.fx_id == forced_recovery_fx_id
+                )
+                start_superseded = False
+            else:
+                end_idx, start_superseded = _find_first_opposite(
+                    candidate_fractals,
+                    i,
+                    start_fx,
+                    normalized_bars,
+                    bootstrap_first_pen=(bi_id == 0),
+                )
             if end_idx < 0:
                 break
 
-            end_idx, is_confirmed, confirm_idx, invalid_start, restorable = (
-                _extend_until_reversal(
-                    candidate_fractals,
-                    end_idx,
-                    start_fx,
-                    normalized_bars,
-                    pending_reverse_mode,
-                    check_start_break=(bi_id == 0 or strict_frozen_anchor),
-                    raw_fractals=raw_fractals,
-                    candidate_blockers=candidate_blockers,
-                )
+            (
+                end_idx,
+                is_confirmed,
+                confirm_idx,
+                invalid_start,
+                restorable,
+                start_break_fx,
+            ) = _extend_until_reversal(
+                candidate_fractals,
+                end_idx,
+                start_fx,
+                normalized_bars,
+                pending_reverse_mode,
+                raw_fractals=raw_fractals,
+                candidate_blockers=candidate_blockers,
+                immediate_start_break=(bi_id == 0),
+                eligibility_ts_by_id=eligibility_ts_by_id,
+                observe_start_break_without_bars=strict_frozen_anchor,
             )
             if restorable:
                 existing_ids = {fx.fx_id for fx in candidate_fractals}
@@ -894,11 +1200,33 @@ def _identify_bis_from_start(
         if invalid_start:
             # §6.10 / §6.11 / R14：当前候选起点被反向极值突破。
             # 尚未形成首笔时立即重置起点，继续向后重评候选；
-            # 已有已确认前缀时，其终点已冻结，不能替换为突破极值，也不能输出
-            # 与该冻结终点断开的不连续尾段，因此直接保留前缀并挂起尾段。
+            # 已有已确认前缀时，离线连续模式允许在未冻结重评范围内用突破极值
+            # 重建上一笔，严格冻结模式则保留已确认前缀并挂起尾段。
             if bi_id == 0:
                 i += 1
                 continue
+            if recovery_snapshot is not None:
+                bis[:], bi_id = recovery_snapshot
+                recovery_snapshot = None
+                forced_recovery_fx_id = None
+                break
+            if not strict_frozen_anchor:
+                snapshot_before = (list(bis), bi_id)
+                rebuilt = _rebuild_previous_pen_for_start_break(
+                    bis,
+                    candidate_fractals,
+                    start_fx,
+                    start_break_fx,
+                    normalized_bars,
+                )
+                if rebuilt is not None:
+                    prev_start_idx, break_idx = rebuilt
+                    recovery_snapshot = snapshot_before
+                    bi_id -= 1
+                    i = prev_start_idx
+                    forced_recovery_fx_id = candidate_fractals[break_idx].fx_id
+                    forced_end_idx = break_idx
+                    continue
             break
         end_fx = candidate_fractals[end_idx]
         detected_ts = _fractal_confirmed_ts(end_fx, normalized_bars)
@@ -927,6 +1255,13 @@ def _identify_bis_from_start(
             i += 1
             continue
 
+        if recovery_snapshot is not None and not is_confirmed:
+            # R36：离线重建若尚不能确认，不得用未确认替代笔抹去已有已确认前缀。
+            bis[:], bi_id = recovery_snapshot
+            recovery_snapshot = None
+            forced_recovery_fx_id = None
+            break
+
         direction = BiDirection.UP if start_fx.fx_type == FractalType.BOTTOM else BiDirection.DOWN
 
         bi = Bi(
@@ -946,6 +1281,8 @@ def _identify_bis_from_start(
 
         bis.append(bi)
         bi_id += 1
+        recovery_snapshot = None
+        forced_recovery_fx_id = None
 
         if not is_confirmed:
             break

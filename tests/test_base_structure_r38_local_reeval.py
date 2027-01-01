@@ -144,12 +144,13 @@ class TestR38LocalCandidateReevaluation:
             pending_reverse_mode="effective_only",
             bootstrap_mode="realtime",
         )
+        # R36：候选 5 跌破已成立未确认笔 1->4 的起点，离线重评恢复连续结构
+        # 0->5->6；该恢复事件在候选 5 取得端点资格时确认，不能再停留在旧 0->1。
         assert [(bi.start_fx_id, bi.end_fx_id, bi.is_confirmed) for bi in result] == [
-            (0, 1, True),
-            (1, 6, False),
+            (0, 5, True),
+            (5, 6, False),
         ]
-        # 确认依据是更早已成立的合法反向候选 R(c10)，不是被拒的 C(c18)。
-        assert result[0].confirmed_ts == normalized[11].ts_start
+        assert result[0].confirmed_ts == normalized[19].ts_start
 
     @pytest.mark.parametrize("mirror", [False, True], ids=["down", "up_mirror"])
     def test_r38_does_not_restore_candidate_whose_blocker_is_still_valid_or_unrelated(
@@ -226,7 +227,7 @@ class TestR38LocalCandidateReevaluation:
             )
 
         assert all(result == results[0] for result in results)
-        assert results[0][0][:3] == (0, 1, True)
+        assert results[0][0][:3] == (0, 5, True)
         assert [fx.fx_id for fx in filtered] == original_ids
         stable = filter_consecutive_fractals(filtered)
         assert [fx.fx_id for fx in stable] == original_ids
@@ -333,8 +334,8 @@ def test_r38_00175_5m_f393_f474_window_recovers_local_structure():
     assert (393, 474) not in pairs
     assert _chain_between(bis, 393, 474) == [
         (393, 398),
-        (398, 409),
-        (409, 418),
+        (398, 413),
+        (413, 418),
         (418, 433),
         (433, 434),
         (434, 437),
@@ -345,8 +346,8 @@ def test_r38_00175_5m_f393_f474_window_recovers_local_structure():
         (455, 456),
         (456, 461),
         (461, 464),
-        (464, 467),
-        (467, 474),
+        (464, 471),
+        (471, 474),
     ]
     # F394 原始候选被仍然有效的 F393 窗口阻塞（不同类窗口重叠），不得恢复为端点。
     assert 394 not in endpoints
@@ -473,8 +474,8 @@ class TestR38AConfirmationTimeCausality:
             bootstrap_mode="realtime",
         )
         assert result[0].is_confirmed
-        assert result[0].confirmed_ts == normalized[11].ts_start
-        assert result[0].confirmed_ts < normalized[19].ts_start
+        # R36 重评后该窗口形成 0->5，确认时间取恢复候选首次取得资格的证据时刻。
+        assert result[0].confirmed_ts == normalized[19].ts_start
 
     def test_r38a_ordinary_pen_without_recovery_keeps_identical_confirmation_times(self):
         """无 R38 恢复的普通笔，确认时间与 R37 行为完全一致。"""
@@ -519,8 +520,10 @@ class TestR38AConfirmationTimeCausality:
             (117, 118): datetime(2026, 11, 27, 13, 20),
             (298, 305): datetime(2026, 12, 15, 13, 20),
             (305, 308): datetime(2026, 12, 15, 13, 20),
-            (398, 409): datetime(2026, 12, 28, 10, 35),
-            (409, 418): datetime(2026, 12, 28, 10, 35),
+            (398, 413): datetime(2026, 12, 28, 10, 35),
+            (413, 418): datetime(2026, 12, 28, 10, 35),
+            (464, 471): datetime(2026, 12, 31, 10, 30),
+            (471, 474): datetime(2026, 12, 31, 11, 35),
         }
         for pair, confirmed_ts in expected.items():
             bi = by_pair[pair]
@@ -532,7 +535,6 @@ class TestR38AConfirmationTimeCausality:
             (13, 14): datetime(2026, 11, 18, 14, 45),
             (114, 117): datetime(2026, 11, 27, 11, 5),
             (393, 398): datetime(2026, 12, 23, 10, 55),
-            (464, 467): datetime(2026, 12, 30, 15, 50),
         }
         for pair, confirmed_ts in preserved.items():
             bi = by_pair[pair]
@@ -583,8 +585,8 @@ class TestR38AConfirmationTimeCausality:
             (datetime(2026, 12, 15, 11, 5), datetime(2026, 12, 15, 13, 20), (298, 305)),
             (datetime(2026, 12, 15, 11, 55), datetime(2026, 12, 15, 13, 20), (305, 308)),
             (datetime(2026, 12, 15, 13, 15), datetime(2026, 12, 15, 13, 20), (298, 305)),
-            (datetime(2026, 12, 23, 15, 20), datetime(2026, 12, 28, 10, 35), (398, 409)),
-            (datetime(2026, 12, 24, 11, 5), datetime(2026, 12, 28, 10, 35), (409, 418)),
+            (datetime(2026, 12, 24, 9, 35), datetime(2026, 12, 28, 10, 35), (398, 413)),
+            (datetime(2026, 12, 24, 11, 5), datetime(2026, 12, 28, 10, 35), (413, 418)),
         ]
         for before, at, pair in checks:
             assert not confirmed_pair(before, pair)
