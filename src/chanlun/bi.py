@@ -2221,57 +2221,397 @@ def identify_bis(
     return BiList(result, frozen_boundary_events=boundary_events)
 
 
-def identify_bi_structures(
-    fractals: List[Fractal],
-    normalized_bars: Optional[List[NormalizedBar]] = None,
-    pending_reverse_mode: PendingReverseMode = PENDING_REVERSE_MODE_EFFECTIVE_ONLY,
-) -> List[BiStructure]:
-    """R27：分离历史保留结构与当前活跃结构，并标记结构重启边界。
+def _reconstruct_raw_bars_from_normalized(
+    normalized_bars: Optional[List[NormalizedBar]],
+) -> Optional[list]:
+    """R41-B：从标准化 K 的来源原始 K 还原当前前缀原始序列。
 
-    - 历史结构：realtime 模式输出（锁定历史起点，不因未来数据重评分）。
-    - 活跃结构：当发生冻结锚点突破且满足 R26 方案 B（新锚点第一笔已确认）时，
-      由理论重算（offline）输出重启后的新结构，不改变历史结构。
-    - 未发生重启时，返回单个 is_active=True 的活跃结构。
+    仅当每个标准化 K 都携带完整 source_bars/src_indices 时可用；否则返回
+    None，由合成/手工测试的时间步回退路径处理。
     """
-    realtime_bis = identify_bis(
-        fractals,
-        normalized_bars,
+    if not normalized_bars:
+        return None
+    bar_map = {}
+    total = 0
+    for bar in normalized_bars:
+        if (
+            not bar.source_bars
+            or not bar.src_indices
+            or len(bar.source_bars) != len(bar.src_indices)
+        ):
+            return None
+        for raw_idx, source_bar in zip(bar.src_indices, bar.source_bars):
+            if source_bar is None or raw_idx in bar_map:
+                return None
+            bar_map[raw_idx] = source_bar
+            total += 1
+    if total == 0 or len(bar_map) != total:
+        return None
+    if sorted(bar_map) != list(range(total)):
+        return None
+    return [bar_map[idx] for idx in range(total)]
+
+
+def _iter_bi_structure_replay_steps(
+    fractals: List[Fractal],
+    normalized_bars: Optional[List[NormalizedBar]],
+):
+    """R41-B：按历史前缀生成因果重放输入。
+
+    真实标准化数据优先从 source_bars 还原原始 K 并逐根重算 normalize/
+    fractal/filter，避免从最终 normalized/raw 直接截断。手工合成数据没有
+    来源原始 K 时，按可观测 bar/fractal 步进回放。
+    """
+    raw_bars = _reconstruct_raw_bars_from_normalized(normalized_bars)
+    if raw_bars is not None:
+        from .fractal import identify_fractals
+        from .normalize import normalize_bars
+
+        for idx in range(len(raw_bars)):
+            prefix_bars = raw_bars[: idx + 1]
+            prefix_normalized = normalize_bars(prefix_bars)
+            prefix_raw = identify_fractals(prefix_normalized)
+            prefix_filtered = filter_consecutive_fractals(prefix_raw)
+            yield (
+                prefix_raw,
+                prefix_normalized,
+                prefix_filtered,
+                prefix_bars[-1].ts,
+            )
+        return
+
+    raw_pool = list(getattr(fractals, "raw_fractals", None) or fractals)
+    if normalized_bars:
+        for bar_idx in range(len(normalized_bars)):
+            prefix_raw = [
+                item
+                for item in raw_pool
+                if item.center_bar_idx + 1 <= bar_idx
+            ]
+            prefix_filtered = filter_consecutive_fractals(prefix_raw)
+            yield (
+                prefix_raw,
+                normalized_bars[: bar_idx + 1],
+                prefix_filtered,
+                normalized_bars[bar_idx].ts_start,
+            )
+        return
+
+    for end in range(1, len(raw_pool) + 1):
+        prefix_raw = raw_pool[:end]
+        prefix_filtered = filter_consecutive_fractals(prefix_raw)
+        last = prefix_raw[-1]
+        yield (
+            prefix_raw,
+            None,
+            prefix_filtered,
+            last.detected_ts or last.ts,
+        )
+
+
+def _continue_bi_structure_candidate(
+    anchor_fx: Fractal,
+    raw_prefix: List[Fractal],
+    normalized_prefix: Optional[List[NormalizedBar]],
+    pending_reverse_mode: PendingReverseMode,
+) -> Optional[Bi]:
+    """R41-B：从突破极值锚点独立重新过滤并识别首批候选笔。"""
+    suffix_raw = [
+        item
+        for item in raw_prefix
+        if item.center_bar_idx >= anchor_fx.center_bar_idx
+    ]
+    suffix_filtered = filter_consecutive_fractals(suffix_raw)
+    candidate_bis = identify_bis(
+        suffix_filtered,
+        normalized_prefix,
         pending_reverse_mode,
         bootstrap_mode=BOOTSTRAP_MODE_REALTIME,
-        strict_frozen_anchor=True,
+        strict_frozen_anchor=False,
     )
-    offline_bis = identify_bis(
-        fractals,
-        normalized_bars,
-        pending_reverse_mode,
-        bootstrap_mode=BOOTSTRAP_MODE_OFFLINE,
-        strict_frozen_anchor=True,
+    return next(
+        (
+            item
+            for item in candidate_bis
+            if item.start_fx_id == anchor_fx.fx_id and item.is_confirmed
+        ),
+        None,
     )
 
-    realtime_events = list(
-        getattr(realtime_bis, "frozen_boundary_events", [])
-    )
-    offline_events = list(
-        getattr(offline_bis, "frozen_boundary_events", [])
-    )
-    if not realtime_bis:
-        if not offline_bis:
-            return []
-        return [
-            BiStructure(
-                structure_id=0,
-                bis=offline_bis,
-                is_active=True,
-                frozen_boundary_events=offline_events,
+
+def _identify_bi_structures_causal(
+    fractals: List[Fractal],
+    normalized_bars: Optional[List[NormalizedBar]],
+    pending_reverse_mode: PendingReverseMode,
+) -> List[BiStructure]:
+    """R41-B：严格冻结模式下按因果前缀执行独立结构重启仲裁。"""
+    structures: List[BiStructure] = []
+    active = {
+        "anchor_id": None,
+        "anchor_center": None,
+        "restart_reason": None,
+        "restart_detected_ts": None,
+        "published_ts": None,
+        "bis": [],
+        "events": [],
+    }
+    pending = None
+    any_step = False
+
+    for (
+        raw_prefix,
+        normalized_prefix,
+        filtered_prefix,
+        prefix_time,
+    ) in _iter_bi_structure_replay_steps(fractals, normalized_bars):
+        any_step = True
+
+        for _ in range(32):
+            if active["anchor_id"] is None:
+                segment_filtered = filtered_prefix
+            else:
+                segment_raw = [
+                    item
+                    for item in raw_prefix
+                    if item.center_bar_idx >= active["anchor_center"]
+                ]
+                segment_filtered = filter_consecutive_fractals(segment_raw)
+            strict_bis = identify_bis(
+                segment_filtered,
+                normalized_prefix,
+                pending_reverse_mode,
+                bootstrap_mode=BOOTSTRAP_MODE_REALTIME,
+                strict_frozen_anchor=True,
             )
-        ]
+            strict_events = list(
+                getattr(strict_bis, "frozen_boundary_events", [])
+            )
+            active["bis"] = list(strict_bis)
+            active["events"] = strict_events
+            raw_by_id = {item.fx_id: item for item in raw_prefix}
+            current_events = {
+                (
+                    item.frozen_start_fx_id,
+                    item.frozen_end_fx_id,
+                    item.suspended_start_fx_id,
+                    item.suspended_end_fx_id,
+                ): item
+                for item in strict_events
+            }
 
-    restarted = (
-        bool(offline_bis)
-        and offline_bis[0].start_fx_id != realtime_bis[0].start_fx_id
-        and offline_bis[0].is_confirmed
-    )
-    if not restarted:
+            if pending is not None:
+                current_event = current_events.get(pending["key"])
+                if current_event is not None:
+                    pending["event"] = current_event
+                    pending["frozen_bis"] = list(strict_bis)
+                    pending["frozen_events"] = list(strict_events)
+                    extreme = current_event.break_extreme
+                    if extreme is not None and extreme.fx_id is not None:
+                        if pending["eligibility_effective_ts"] is None:
+                            anchor_item = raw_by_id.get(extreme.fx_id)
+                            pending["anchor_id"] = extreme.fx_id
+                            pending["anchor_center"] = (
+                                anchor_item.center_bar_idx
+                                if anchor_item is not None
+                                else extreme.center_bar_idx
+                            )
+                            if extreme.endpoint_eligible_ts is not None:
+                                pending["eligibility_observed_ts"] = prefix_time
+                                pending["eligibility_effective_ts"] = max(
+                                    extreme.endpoint_eligible_ts,
+                                    prefix_time,
+                                )
+                                pending["eligibility_source"] = (
+                                    extreme.endpoint_eligibility_source
+                                )
+                else:
+                    suspended_start = pending["key"][2]
+                    suspended_end = pending["key"][3]
+                    recovered = next(
+                        (
+                            item
+                            for item in strict_bis
+                            if item.start_fx_id == suspended_start
+                            and item.end_fx_id == suspended_end
+                            and item.is_confirmed
+                        ),
+                        None,
+                    )
+                    recovery_ts = (
+                        recovered.confirmed_ts
+                        if recovered is not None
+                        and recovered.confirmed_ts is not None
+                        else prefix_time
+                    )
+                    if (
+                        pending["recovery_ts"] is None
+                        or recovery_ts < pending["recovery_ts"]
+                    ):
+                        pending["recovery_ts"] = recovery_ts
+                    pending["recovery_prefix"] = prefix_time
+
+            elif strict_events:
+                event = strict_events[0]
+                key = (
+                    event.frozen_start_fx_id,
+                    event.frozen_end_fx_id,
+                    event.suspended_start_fx_id,
+                    event.suspended_end_fx_id,
+                )
+                pending = {
+                    "key": key,
+                    "event": event,
+                    "frozen_bis": list(strict_bis),
+                    "frozen_events": list(strict_events),
+                    "first_seen_prefix": prefix_time,
+                    "anchor_id": None,
+                    "anchor_center": None,
+                    "eligibility_observed_ts": None,
+                    "eligibility_effective_ts": None,
+                    "eligibility_source": None,
+                    "candidate_first_ts": None,
+                    "candidate_first_prefix": None,
+                    "candidate_bi": None,
+                    "candidate_evidence_fx_id": None,
+                    "last_candidate_raw_len": None,
+                    "recovery_ts": None,
+                    "recovery_prefix": None,
+                }
+                extreme = event.break_extreme
+                if extreme is not None and extreme.fx_id is not None:
+                    anchor_item = raw_by_id.get(extreme.fx_id)
+                    pending["anchor_id"] = extreme.fx_id
+                    pending["anchor_center"] = (
+                        anchor_item.center_bar_idx
+                        if anchor_item is not None
+                        else extreme.center_bar_idx
+                    )
+                    if extreme.endpoint_eligible_ts is not None:
+                        pending["eligibility_observed_ts"] = prefix_time
+                        pending["eligibility_effective_ts"] = max(
+                            extreme.endpoint_eligible_ts, prefix_time
+                        )
+                        pending["eligibility_source"] = (
+                            extreme.endpoint_eligibility_source
+                        )
+
+            if pending is None:
+                break
+
+            if (
+                pending["eligibility_effective_ts"] is not None
+                and pending["candidate_first_ts"] is None
+                and pending.get("last_candidate_raw_len") != len(raw_prefix)
+            ):
+                pending["last_candidate_raw_len"] = len(raw_prefix)
+                anchor_fx = raw_by_id.get(pending["anchor_id"])
+                if anchor_fx is not None:
+                    candidate = _continue_bi_structure_candidate(
+                        anchor_fx,
+                        raw_prefix,
+                        normalized_prefix,
+                        pending_reverse_mode,
+                    )
+                    if candidate is not None:
+                        candidate_ts = candidate.confirmed_ts or prefix_time
+                        candidate_ts = max(
+                            candidate_ts,
+                            pending["eligibility_effective_ts"],
+                            prefix_time,
+                        )
+                        pending["candidate_first_ts"] = candidate_ts
+                        pending["candidate_first_prefix"] = prefix_time
+                        pending["candidate_bi"] = candidate
+                        pending["candidate_evidence_fx_id"] = (
+                            candidate.confirmation_evidence_fx_id
+                        )
+
+            recovery_ts = pending["recovery_ts"]
+            candidate_ts = pending["candidate_first_ts"]
+            if recovery_ts is not None and (
+                candidate_ts is None or recovery_ts <= candidate_ts
+            ):
+                # 原结构恢复优先（含同刻工程约定），不重启。
+                pending = None
+                break
+
+            if candidate_ts is None:
+                break
+
+            # 独立首笔已合法 CONFIRMED，且早于原结构恢复/原结构尚未恢复：
+            # 永久冻结当前结构并发布基于突破极值锚点的新活跃结构。
+            frozen_events = pending["frozen_events"] or [pending["event"]]
+            structures.append(
+                BiStructure(
+                    structure_id=len(structures),
+                    bis=list(pending["frozen_bis"]),
+                    is_active=False,
+                    restart_reason=active["restart_reason"],
+                    restart_detected_ts=active["restart_detected_ts"],
+                    frozen_boundary_events=frozen_events,
+                )
+            )
+            anchor_id = pending["anchor_id"]
+            anchor_center = pending["anchor_center"]
+            anchor_fx = raw_by_id.get(anchor_id)
+            if anchor_fx is not None:
+                anchor_center = anchor_fx.center_bar_idx
+            active = {
+                "anchor_id": anchor_id,
+                "anchor_center": anchor_center,
+                "restart_reason": RESTART_REASON_FROZEN_ANCHOR_BREAK,
+                "restart_detected_ts": candidate_ts,
+                "published_ts": prefix_time,
+                "restart_boundary_key": pending["key"],
+                "restart_anchor_fx_id": anchor_id,
+                "restart_evidence_fx_id": pending[
+                    "candidate_evidence_fx_id"
+                ],
+                "restart_candidate_formed_ts": (
+                    pending["candidate_bi"].formed_ts
+                    if pending["candidate_bi"] is not None
+                    else None
+                ),
+                "bis": [],
+                "events": [],
+            }
+            pending = None
+            # 同前缀发布后立即按新锚点重算新活跃结构输出。
+            continue
+
+    if not any_step:
+        realtime_bis = identify_bis(
+            fractals,
+            normalized_bars,
+            pending_reverse_mode,
+            bootstrap_mode=BOOTSTRAP_MODE_REALTIME,
+            strict_frozen_anchor=True,
+        )
+        realtime_events = list(
+            getattr(realtime_bis, "frozen_boundary_events", [])
+        )
+        if not realtime_bis:
+            offline_bis = identify_bis(
+                fractals,
+                normalized_bars,
+                pending_reverse_mode,
+                bootstrap_mode=BOOTSTRAP_MODE_OFFLINE,
+                strict_frozen_anchor=True,
+            )
+            if not offline_bis:
+                return []
+            return [
+                BiStructure(
+                    structure_id=0,
+                    bis=offline_bis,
+                    is_active=True,
+                    frozen_boundary_events=list(
+                        getattr(
+                            offline_bis, "frozen_boundary_events", []
+                        )
+                    ),
+                )
+            ]
         return [
             BiStructure(
                 structure_id=0,
@@ -2281,19 +2621,46 @@ def identify_bi_structures(
             )
         ]
 
-    return [
+    if not structures and not active["bis"]:
+        offline_bis = identify_bis(
+            fractals,
+            normalized_bars,
+            pending_reverse_mode,
+            bootstrap_mode=BOOTSTRAP_MODE_OFFLINE,
+            strict_frozen_anchor=True,
+        )
+        if not offline_bis:
+            return []
+        return [
+            BiStructure(
+                structure_id=0,
+                bis=offline_bis,
+                is_active=True,
+                frozen_boundary_events=list(
+                    getattr(offline_bis, "frozen_boundary_events", [])
+                ),
+            )
+        ]
+
+    structures.append(
         BiStructure(
-            structure_id=0,
-            bis=realtime_bis,
-            is_active=False,
-            frozen_boundary_events=realtime_events,
-        ),
-        BiStructure(
-            structure_id=1,
-            bis=offline_bis,
+            structure_id=len(structures),
+            bis=list(active["bis"]),
             is_active=True,
-            restart_reason=RESTART_REASON_FROZEN_ANCHOR_BREAK,
-            restart_detected_ts=offline_bis[0].confirmed_ts,
-            frozen_boundary_events=offline_events,
-        ),
-    ]
+            restart_reason=active["restart_reason"],
+            restart_detected_ts=active["restart_detected_ts"],
+            frozen_boundary_events=list(active["events"]),
+        )
+    )
+    return structures
+
+
+def identify_bi_structures(
+    fractals: List[Fractal],
+    normalized_bars: Optional[List[NormalizedBar]] = None,
+    pending_reverse_mode: PendingReverseMode = PENDING_REVERSE_MODE_EFFECTIVE_ONLY,
+) -> List[BiStructure]:
+    """R27/R41-B：严格冻结边界触发的独立笔结构重启与历史冻结。"""
+    return _identify_bi_structures_causal(
+        fractals, normalized_bars, pending_reverse_mode
+    )

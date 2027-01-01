@@ -219,9 +219,9 @@ class TestR40ABoundaryEvents:
             normalized,
             pending_reverse_mode="effective_only",
         )
-        assert len(structures) == 1
+        assert len(structures) == 4
         structure = structures[0]
-        assert structure.is_active is True
+        assert structure.is_active is False
         assert structure.restart_reason is None
         assert len(structure.bis) == 22
         assert sum(1 for item in structure.bis if item.is_confirmed) == 22
@@ -231,6 +231,10 @@ class TestR40ABoundaryEvents:
         assert event.break_extreme.fx_id == 74
         assert event.break_extreme.endpoint_eligibility_source == (
             "r38_local_restore"
+        )
+        assert structures[-1].is_active is True
+        assert all(
+            not item.is_active for item in structures[:-1]
         )
 
         for mode in ("offline", "realtime"):

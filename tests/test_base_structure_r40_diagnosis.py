@@ -145,7 +145,7 @@ class TestR40Diagnosis:
         assert (69, 74) in _pairs(continuous)
         assert (69, 72) not in _pairs(continuous)
 
-    def test_00175_identify_bi_structures_has_no_independent_restart(self):
+    def test_00175_identify_bi_structures_restarts_after_frozen_boundaries(self):
         normalized, _, filtered, _ = _snapshot(
             datetime(2027, 1, 1), mode="realtime", strict=False
         )
@@ -154,14 +154,31 @@ class TestR40Diagnosis:
             normalized,
             pending_reverse_mode="effective_only",
         )
-        assert len(structures) == 1
-        assert structures[0].is_active is True
-        assert structures[0].restart_reason is None
-        assert structures[0].restart_detected_ts is None
-        assert len(structures[0].bis) == 22
+        assert len(structures) == 4
+        historical = structures[0]
+        assert historical.is_active is False
+        assert historical.restart_reason is None
+        assert historical.restart_detected_ts is None
+        assert len(historical.bis) == 22
         assert sum(
-            1 for item in structures[0].bis if item.is_confirmed
+            1 for item in historical.bis if item.is_confirmed
         ) == 22
+        assert _pairs(historical.bis)[-1] == (69, 72)
+        restarted = structures[1:]
+        assert all(item.is_active is False for item in restarted[:-1])
+        assert restarted[-1].is_active is True
+        assert all(
+            item.restart_reason == "frozen_anchor_break"
+            for item in restarted
+        )
+        assert [item.restart_detected_ts for item in restarted] == [
+            datetime(2026, 11, 25, 9, 50),
+            datetime(2026, 11, 30, 9, 40),
+            datetime(2026, 12, 31, 11, 35),
+        ]
+        assert _pairs(restarted[0].bis)[0] == (74, 77)
+        assert _pairs(restarted[1].bis)[0] == (128, 131)
+        assert _pairs(restarted[2].bis) == [(471, 474), (474, 477)]
 
     def test_00175_first_break_prefix_has_no_restart(self):
         bars = [
